@@ -132,7 +132,7 @@ test("pressing '?' shows the help overlay; pressing '4' opens settings with pers
     const frame = setup.captureCharFrame();
     expect(frame).toContain("Settings");
     expect(frame).toContain("85%"); // persisted watchedAtPct seeded in makeServices
-    expect(frame).toContain("Continue Watching"); // first shelf toggle row (windowed at 80x24)
+    expect(frame).toContain("Download directory"); // grouped row visible in initial window at 80x24
     expect(frame).toContain("Image mode");
     expect(frame).not.toContain("Show banner"); // retired (Details banner removed); field tolerated in storage
     expect(frame).toContain("Clear image cache"); // clear-cache action row
@@ -782,7 +782,7 @@ test("toasts overlay content instead of reflowing layout", async () => {
       "Latest Release",
     ];
     const visibleBefore = LABELS.filter((l) => before.includes(l));
-    expect(visibleBefore.length).toBeGreaterThanOrEqual(3);
+    expect(visibleBefore.length).toBeGreaterThanOrEqual(2); // 60x12 fits ~2 labels before the toast
 
     services.toasts.push("info", "overlay sentinel toast");
     await setup.renderOnce();

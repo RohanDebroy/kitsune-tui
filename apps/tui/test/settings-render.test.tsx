@@ -329,6 +329,22 @@ test("settings column is capped at wide terminals (no far-edge value void)", asy
   }
 });
 
+test("blank line separates each group label from the previous group", async () => {
+  const s = seeded();
+  const setup = await testRender(screen(s), { width: 80, height: 40 });
+  try {
+    await setup.renderOnce();
+    const frameLines = setup.captureCharFrame().split("\n");
+    for (const header of ["IMAGES", "DOWNLOADS", "HOME SHELVES", "MAINTENANCE"]) {
+      const idx = frameLines.findIndex((l) => l.includes(header));
+      expect(idx).toBeGreaterThan(0);
+      expect(frameLines[idx - 1].trim()).toBe("");
+    }
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
 test("keys are ignored while the native picker is open", async () => {
   const s = seeded();
   const start = join(s.base, "anime");

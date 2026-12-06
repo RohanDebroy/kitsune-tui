@@ -1090,9 +1090,15 @@ export function SettingsScreen(props: {
 
   // Visual lines = section headers + rows; windowed at small heights so every
   // row stays reachable (QueueScreen windowedSlice pattern).
-  const lines: ({ kind: "header"; title: string } | { kind: "row"; key: string; label: string; value: string; index: number })[] = [];
+  const lines: (
+    | { kind: "spacer" }
+    | { kind: "header"; title: string }
+    | { kind: "row"; key: string; label: string; value: string; index: number }
+  )[] = [];
   let flatIndex = 0;
-  for (const section of sections) {
+  for (let si = 0; si < sections.length; si++) {
+    const section = sections[si]!;
+    if (si > 0) lines.push({ kind: "spacer" });
     lines.push({ kind: "header", title: section.title });
     for (const row of section.rows) {
       lines.push({ kind: "row", key: row.key, label: row.label, value: formatAny(row.key), index: flatIndex++ });
@@ -1108,8 +1114,10 @@ export function SettingsScreen(props: {
   return (
     <box flexDirection="column" padding={1}>
       {lineStart > 0 ? <text fg="#5b6a7a">▲ {lineStart} above</text> : null}
-      {lineSlice.map((line) =>
-        line.kind === "header" ? (
+      {lineSlice.map((line, li) =>
+        line.kind === "spacer" ? (
+          <box key={`sp-${lineStart + li}`} height={1} />
+        ) : line.kind === "header" ? (
           <text key={`h-${line.title}`} fg="#5b6a7a">
             {"  "}
             {line.title}
