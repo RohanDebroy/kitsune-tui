@@ -70,6 +70,15 @@ export class ProviderStateRepo {
     return row ? toRow(row) : null;
   }
 
+  list(): ProviderStateRow[] {
+    return this.db
+      .query<ProviderStateDbRow, []>(
+        "SELECT provider, enabled, priority, failure_count, cooldown_until FROM provider_state ORDER BY provider",
+      )
+      .all()
+      .map(toRow);
+  }
+
   /** Patch-style upsert: creates with defaults (enabled, priority 100) when absent. */
   upsert(
     provider: string,

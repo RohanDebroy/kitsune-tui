@@ -5,13 +5,14 @@ import { join } from "node:path";
 import { testRender } from "@opentui/react/test-utils";
 import { Aggregator, Registry, type Fetcher, type PageData, type Provider } from "@tui-stream/core";
 import { createLuciferProvider } from "@tui-stream/provider-lucifer";
-import { openDb, runMigrations, FeedCacheRepo, DownloadRepo, PlayableRepo, ProgressRepo, ProviderRefRepo, SettingsRepo, ShelfLayoutRepo, TitleRepo, WatchedRepo, WatchlistRepo } from "@tui-stream/storage";
+import { openDb, runMigrations, FeedCacheRepo, DownloadRepo, PlayableRepo, ProgressRepo, ProviderRefRepo, ProviderStateRepo, SettingsRepo, ShelfLayoutRepo, TitleRepo, WatchedRepo, WatchlistRepo } from "@tui-stream/storage";
 import { App, type AppServices } from "../src/ui/App";
 import { SearchService } from "../src/services/search";
 import { DetailsService } from "../src/services/details";
 import { PlaybackService } from "../src/services/playback";
 import { DownloadService } from "../src/services/downloads";
 import { ImageService } from "../src/services/images";
+import { ToastService } from "../src/services/toasts";
 import { FeedService } from "../src/services/feed";
 import { HomeService } from "../src/services/home";
 import { FakeMpv } from "./fake-mpv";
@@ -19,10 +20,11 @@ import { FakeMpv } from "./fake-mpv";
 const IMG_BYTES = Uint8Array.from(atob("UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA"), (c) => c.charCodeAt(0));
 import { readFileSync } from "node:fs";
 
-function makeServices(): AppServices {
+function makeServices(seedDb?: (db: import("bun:sqlite").Database) => void): AppServices {
   const path = join(mkdtempSync(join(tmpdir(), "tui-stream-app-")), "app.db");
   const db = openDb(path);
   runMigrations(db);
+  seedDb?.(db);
   const settings = new SettingsRepo(db);
   settings.set({ watchedAtPct: 85 });
   const deadFetcher = {
@@ -79,7 +81,7 @@ function makeServices(): AppServices {
     downloads: new DownloadRepo(db),
     settings,
   });
-  return { search, settings, shelves, details, playback, downloads, images: new ImageService({ fetchFn: async () => new Response(IMG_BYTES), cacheDir: join(tmpdir(), `tui-stream-img-${Date.now()}`) }), home, queueCount: 0 };
+  return { search, settings, shelves, details, playback, downloads, images: new ImageService({ fetchFn: async () => new Response(IMG_BYTES), cacheDir: join(tmpdir(), `tui-stream-img-${Date.now()}`) }), home, queueCount: 0, toasts: new ToastService(), providerStates: new ProviderStateRepo(db), providers: [{ id: "lucifer-donghua", label: "lucifer" }] };
 }
 
 test("shell shows header tabs and home empty state at 80x24", async () => {
@@ -223,6 +225,9 @@ test("search flow: typing a query then Enter opens details with episode rows", a
     }),
     images: new ImageService({ fetchFn: async () => new Response(IMG_BYTES), cacheDir: join(tmpdir(), `tui-stream-img-flow-${Date.now()}`) }),
     queueCount: 0,
+    toasts: new ToastService(),
+    providerStates: new ProviderStateRepo(db),
+    providers: [{ id: "lucifer-donghua", label: "lucifer" }],
   };
 
   const setup = await testRender(<App services={services} onQuit={() => {}} />, { width: 100, height: 60 });
@@ -363,6 +368,9 @@ test("Up Next overlay fires again when the same episode is replayed to EOF", asy
     }),
     images: new ImageService({ fetchFn: async () => new Response(IMG_BYTES), cacheDir: join(tmpdir(), `tui-stream-img-flow-${Date.now()}`) }),
     queueCount: 0,
+    toasts: new ToastService(),
+    providerStates: new ProviderStateRepo(db),
+    providers: [{ id: "lucifer-donghua", label: "lucifer" }],
   };
 
   const setup = await testRender(<App services={services} onQuit={() => {}} />, { width: 100, height: 30 });
@@ -446,6 +454,167 @@ test("quit with active downloads prompts detach vs stop; esc cancels, c detaches
     setup.mockInput.pressKey("c");
     await setup.renderOnce();
     expect(modes).toEqual(["detach"]);
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+// --- Phase 7 Task 1: health marker + toasts ---
+
+const sleepMs = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+async function waitForFrame(
+  setup: Awaited<ReturnType<typeof testRender>>,
+  needle: string,
+  timeoutMs = 4_000,
+): Promise<string> {
+  const start = Date.now();
+  let frame = "";
+  while (Date.now() - start < timeoutMs) {
+    await setup.renderOnce();
+    frame = setup.captureCharFrame();
+    if (frame.includes(needle)) return frame;
+    await sleepMs(100);
+  }
+  return frame;
+}
+
+async function waitForFrameAbsent(
+  setup: Awaited<ReturnType<typeof testRender>>,
+  needle: string,
+  timeoutMs = 4_000,
+): Promise<string> {
+  const start = Date.now();
+  let frame = "";
+  while (Date.now() - start < timeoutMs) {
+    await setup.renderOnce();
+    frame = setup.captureCharFrame();
+    if (!frame.includes(needle)) return frame;
+    await sleepMs(100);
+  }
+  return frame;
+}
+
+test("health marker: healthy by default, cooling label when circuit open", async () => {
+  const services = makeServices();
+  const setup = await testRender(<App services={services} onQuit={() => {}} />, { width: 80, height: 24 });
+  try {
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("● lucifer");
+
+    services.providerStates.upsert("lucifer-donghua", {
+      failureCount: 3,
+      cooldownUntil: new Date(Date.now() + 90_000).toISOString(),
+    });
+    const frame = await waitForFrame(setup, "cooling");
+    expect(frame).toContain("cooling");
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("circuit-open toast: silent at mount for pre-existing open, once on fresh transition", async () => {
+  const services = makeServices();
+  const future = () => new Date(Date.now() + 90_000).toISOString();
+  services.providerStates.upsert("lucifer-donghua", { failureCount: 3, cooldownUntil: future() });
+  const setup = await testRender(<App services={services} onQuit={() => {}} />, { width: 80, height: 24 });
+  try {
+    await setup.renderOnce();
+    await sleepMs(1_300); // at least one health tick — baseline only, no toast
+    await setup.renderOnce();
+    expect(services.toasts.list().filter((t) => t.message.includes("Provider unavailable"))).toEqual([]);
+
+    services.providerStates.upsert("lucifer-donghua", { failureCount: 0, cooldownUntil: null });
+    await waitForFrameAbsent(setup, "cooling");
+    expect(setup.captureCharFrame()).not.toContain("cooling");
+
+    services.providerStates.upsert("lucifer-donghua", { failureCount: 3, cooldownUntil: future() });
+    const frame = await waitForFrame(setup, "Provider unavailable");
+    expect(frame).toContain("Provider unavailable");
+    expect(services.toasts.list().filter((t) => t.message.includes("Provider unavailable"))).toHaveLength(1);
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("download completion raises a done toast", async () => {
+  let seededRepo: DownloadRepo | undefined;
+  let seededTitleId = 0;
+  let seededPlayableId = 0;
+  const services = makeServices((db) => {
+    const titles = new TitleRepo(db);
+    const playables = new PlayableRepo(db);
+    seededRepo = new DownloadRepo(db);
+    const t = titles.upsertByProviderRef("lucifer-donghua", {
+      kind: "anime",
+      name: "Toast Show",
+      externalId: "https://x/toast-show",
+    });
+    seededTitleId = t.id;
+    playables.replaceForTitle(t.id, "lucifer-donghua", [{ externalRef: "https://x/toast-show/ep-3/", label: "3", number: 3 }]);
+    seededPlayableId = playables.listForTitle(t.id)[0]!.id;
+    const row = seededRepo.enqueue(t.id, seededPlayableId);
+    seededRepo.update(row.id, { status: "downloading" });
+  });
+  const setup = await testRender(<App services={services} onQuit={() => {}} />, { width: 100, height: 30 });
+  try {
+    await setup.renderOnce();
+    const row = seededRepo!.list()[0]!;
+    seededRepo!.update(row.id, { status: "done", path: "/dl/Toast Show EP3.mp4" });
+    services.downloads.move(row.id, 1); // emits a fresh rows snapshot (App diffs statuses)
+    const frame = await waitForFrame(setup, "Downloaded");
+    expect(frame).toContain("Downloaded Toast Show EP3");
+    void seededTitleId;
+    void seededPlayableId;
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("playback failure raises an error toast", async () => {
+  const services = makeServices((db) => {
+    const titles = new TitleRepo(db);
+    const playables = new PlayableRepo(db);
+    const t = titles.upsertByProviderRef("lucifer-donghua", {
+      kind: "anime",
+      name: "Fail Show",
+      externalId: "https://x/fail-show",
+    });
+    playables.replaceForTitle(t.id, "lucifer-donghua", [{ externalRef: "https://x/fail-show/ep-1/", label: "1", number: 1 }]);
+    new WatchlistRepo(db).add(t.id); // followed → New Episodes candidate → hero card
+  });
+  const errorSnap = {
+    status: "error" as const,
+    titleId: null,
+    playableId: null,
+    titleName: null,
+    episodeLabel: null,
+    timePos: 0,
+    duration: 0,
+    paused: false,
+    volume: 100,
+    subTrack: null,
+    audioTrack: null,
+    error: "mpv not found — install: brew install mpv",
+    nextPlayable: null,
+  };
+  services.playback = {
+    subscribe: (cb: (s: typeof errorSnap) => void) => {
+      cb(errorSnap);
+      return () => {};
+    },
+    snapshot: () => errorSnap,
+    playPlayable: async () => false,
+    playNextForTitle: async () => false,
+    stop: async () => {},
+  } as unknown as PlaybackService;
+  const setup = await testRender(<App services={services} onQuit={() => {}} />, { width: 100, height: 30 });
+  try {
+    await setup.renderOnce();
+    setup.mockInput.pressEnter(); // Enter on hero card → play → fails
+    const frame = await waitForFrame(setup, "mpv not found");
+    expect(frame).toContain("mpv not found");
+    expect(services.toasts.list().some((t) => t.kind === "error" && t.message.includes("mpv not found"))).toBe(true);
   } finally {
     setup.renderer.destroy();
   }
