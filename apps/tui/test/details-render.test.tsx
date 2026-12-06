@@ -126,7 +126,7 @@ test("pressing 'r' force-refreshes episodes even when cache stamps are fresh", a
   }
 });
 
-test("chip grid at 80x24: header panel + first chip row visible, G reaches last chip", async () => {
+test("chip grid at 80x24: header panel + first chip row visible", async () => {
   const { service, titleId } = seededService();
   // 52 episodes like the old window test, seeded through the same helper DB
   const setup = await testRender(<DetailsScreen service={service} titleId={titleId} />, { width: 80, height: 24 });
@@ -184,16 +184,22 @@ test("52-episode chip grid at 80x24: G/↓/g navigation keeps marker visible", a
     await setup.renderOnce();
     const markerLine = () =>
       setup.captureCharFrame().split("\n").find((l) => l.includes("▶")) ?? "";
-    expect(markerLine()).toContain("1");
+    expect(markerLine()).toContain("▶ 1");
     setup.mockInput.pressArrow("down"); // +perRow (2 at 80 cols: floor(77/35)) -> ep3
     await setup.renderOnce();
-    expect(markerLine()).toContain("3");
+    expect(markerLine()).toContain("▶ 3");
     setup.mockInput.pressKey("G"); // last episode 52 visible with marker
     await setup.renderOnce();
-    expect(markerLine()).toContain("52");
+    expect(markerLine()).toContain("▶ 52");
     setup.mockInput.pressKey("g"); // back to ep1
     await setup.renderOnce();
-    expect(markerLine()).toContain("1");
+    expect(markerLine()).toContain("▶ 1");
+    setup.mockInput.pressKey("\x1b[6~"); // PgDn: +perRow*visibleChipRows (2*1) -> ep3
+    await setup.renderOnce();
+    expect(markerLine()).toContain("▶ 3");
+    setup.mockInput.pressKey("\x1b[5~"); // PgUp -> ep1
+    await setup.renderOnce();
+    expect(markerLine()).toContain("▶ 1");
   } finally {
     setup.renderer.destroy();
   }
@@ -479,12 +485,163 @@ test("focus and selection survive the episode list shrinking (refresh)", async (
     // List shrinks to 2 episodes (e.g. after refresh): focus must clamp to ep2,
     // and the stale selection must not linger in the stats line.
     view = { ...view, playables: view.playables.slice(0, 2) };
-    emitDl!([], new Map());
+    emitDl!([], new Map<number, never>());
     await new Promise((r) => setTimeout(r, 50));
     await setup.renderOnce();
     const frame = setup.captureCharFrame();
     expect(frame).toContain("▶ 2");
     expect(frame).not.toContain("1 selected");
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("chip status line shows watched/downloaded and queued states", async () => {
+  const { service, titleId, db, playables } = seededService();
+  const eps = playables.listForTitle(titleId);
+  new WatchedRepo(db).mark(titleId, eps[0]!.id);
+  const dlRepo = new DownloadRepo(db);
+  const done = dlRepo.enqueue(titleId, eps[0]!.id);
+  dlRepo.update(done.id, { status: "done" });
+  dlRepo.enqueue(titleId, eps[1]!.id); // queued
+  const setup = await testRender(<DetailsScreen service={service} titleId={titleId} />, { width: 100, height: 40 });
+  try {
+    await setup.renderOnce();
+    await new Promise((r) => setTimeout(r, 50));
+    await setup.renderOnce();
+    const frame = setup.captureCharFrame();
+    expect(frame).toContain("watched · downloaded");
+    expect(frame).toContain("not watched · queued");
+    expect(frame).toContain("1 watched");
+    expect(frame).toContain("1 downloaded");
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("pressing d enqueues the focused episode", async () => {
+  const { service, titleId, playables } = seededService();
+  const eps = playables.listForTitle(titleId);
+  const enqueued: number[] = [];
+  const downloads = {
+    subscribe: (cb: (rows: never[], live: Map<number, never>) => void) => { cb([], new Map<number, never>()); return () => {}; },
+    enqueue: async (_t: number, pid: number) => { enqueued.push(pid); return 7; },
+    enqueueMany: async (_t: number, ids: number[]) => ids,
+  } as unknown as import("../src/services/downloads").DownloadService;
+  const setup = await testRender(
+    <DetailsScreen service={service} titleId={titleId} downloads={downloads} />,
+    { width: 100, height: 40 },
+  );
+  try {
+    await setup.renderOnce();
+    await new Promise((r) => setTimeout(r, 50));
+    await setup.renderOnce();
+    setup.mockInput.pressKey("d");
+    await new Promise((r) => setTimeout(r, 50));
+    await setup.renderOnce();
+    expect(enqueued).toEqual([eps[0]!.id]);
+    expect(setup.captureCharFrame()).toContain("Queued EP51");
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("left/right arrows move chip focus", async () => {
+  const { service, titleId } = seededService();
+  const setup = await testRender(<DetailsScreen service={service} titleId={titleId} />, { width: 80, height: 24 });
+  try {
+    await setup.renderOnce();
+    await new Promise((r) => setTimeout(r, 50));
+    await setup.renderOnce();
+    const markerLine = () => setup.captureCharFrame().split("\n").find((l) => l.includes("▶")) ?? "";
+    expect(markerLine()).toContain("▶ 51");
+    setup.mockInput.pressArrow("right");
+    await setup.renderOnce();
+    expect(markerLine()).toContain("▶ 52");
+    setup.mockInput.pressArrow("left");
+    await setup.renderOnce();
+    expect(markerLine()).toContain("▶ 51");
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("poster-present details at 80x24: G still reaches the last chip", async () => {
+  const path = join(mkdtempSync(join(tmpdir(), "tui-stream-poster-g-")), "app.db");
+  const db = openDb(path);
+  runMigrations(db);
+  const titles = new TitleRepo(db);
+  const refs = new ProviderRefRepo(db);
+  const playables = new PlayableRepo(db);
+  const title = titles.upsertByProviderRef("lucifer-donghua", {
+    kind: "anime",
+    name: "Poster G Show",
+    externalId: "https://x/poster-g-show/",
+    poster: "https://x/poster.jpg",
+  });
+  const nowIso = new Date().toISOString();
+  titles.setDetailsFetchedAt(title.id, nowIso);
+  playables.replaceForTitle(
+    title.id,
+    "lucifer-donghua",
+    Array.from({ length: 52 }, (_, i) => ({ externalRef: `https://x/gep-${i + 1}/`, label: String(i + 1), number: i + 1 })),
+    nowIso,
+  );
+  const dead: Provider = {
+    id: "lucifer-donghua",
+    name: "Lucifer Donghua",
+    kinds: new Set(["anime"]),
+    capabilities: new Set(["DETAILS", "PLAYABLES"]),
+    details: async () => { throw new Error("unused (fresh cache)"); },
+    playables: async () => { throw new Error("unused (fresh cache)"); },
+  };
+  const service = new DetailsService({
+    aggregator: new Aggregator(new Registry([{ provider: dead, priority: 1, enabled: true }])),
+    titles,
+    refs,
+    playables,
+  });
+  const images = { ensure: async () => null } as unknown as import("../src/services/images").ImageService;
+  const setup = await testRender(
+    <DetailsScreen service={service} titleId={title.id} images={images} protocol="blocks" />,
+    { width: 80, height: 24 },
+  );
+  try {
+    await setup.renderOnce();
+    await new Promise((r) => setTimeout(r, 50));
+    await setup.renderOnce();
+    setup.mockInput.pressKey("G");
+    await setup.renderOnce();
+    const frame = setup.captureCharFrame();
+    expect(frame).toContain("Poster G Show");
+    expect(frame).toContain("▶ 52");
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("mouse: click focuses chip, click again plays, wheel moves focus", async () => {
+  const { service, titleId, playables } = seededService();
+  const eps = playables.listForTitle(titleId);
+  const played: number[] = [];
+  const setup = await testRender(
+    <DetailsScreen service={service} titleId={titleId} onPlay={(id) => played.push(id)} />,
+    { width: 100, height: 40 },
+  );
+  try {
+    await setup.renderOnce();
+    await new Promise((r) => setTimeout(r, 50));
+    await setup.renderOnce();
+    // Second chip (ep52) title line: x within cols 37-70, y=16 (panel 0-13, spacer 14, chip top 15).
+    await setup.mockMouse.click(50, 16);
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("▶ 52");
+    await setup.mockMouse.click(50, 16); // already focused -> play
+    await setup.renderOnce();
+    expect(played).toEqual([eps[1]!.id]);
+    await setup.mockMouse.scroll(10, 16, "up"); // wheel up -> ep51
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("▶ 51");
   } finally {
     setup.renderer.destroy();
   }
