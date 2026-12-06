@@ -26,6 +26,7 @@ import { DetailsService } from "./services/details";
 import { FeedService } from "./services/feed";
 import { HomeService } from "./services/home";
 import { PlaybackService } from "./services/playback";
+import { ImageService } from "./services/images";
 import { App } from "./ui/App";
 
 export async function runTui(): Promise<void> {
@@ -79,12 +80,14 @@ export async function runTui(): Promise<void> {
       providerId: luciferProvider.id,
     });
     const home = new HomeService({ titles, playables, progress, watched, watchlist, shelves, feed });
+    const database = db;
+    const images = new ImageService({ maxBytes: () => new SettingsRepo(database).get().cacheLimitMb * 1_000_000 });
 
     renderer = await createCliRenderer();
     const root = createRoot(renderer);
     root.render(
       <App
-        services={{ search, settings, shelves, details, playback, home, queueCount: 0 }}
+        services={{ search, settings, shelves, details, playback, images, home, queueCount: 0 }}
         onQuit={() => {
           void playback
             .stop()

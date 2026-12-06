@@ -5,6 +5,8 @@ import { SHELF_LABELS } from "@tui-stream/storage";
 import { debounce, type SearchService } from "../services/search";
 import { type DetailsService, type DetailsView } from "../services/details";
 import type { HomeLoad, HomeService, ShelfCard } from "../services/home";
+import type { ImageProtocolMode, ImageService } from "../services/images";
+import { Poster } from "./poster";
 
 /**
  * Slice a long list around the cursor so it fits the terminal. Without this,
@@ -35,6 +37,9 @@ export function HomeScreen(props: {
   service?: HomeService;
   onPlayCard?: (card: ShelfCard) => void;
   onOpenDetails?: (titleId: number) => void;
+  images?: ImageService;
+  protocol?: ImageProtocolMode;
+  posterSize?: Settings["posterSize"];
 }) {
   const [load, setLoad] = useState<HomeLoad | null>(null);
   /** Focused shelf id; null = hero (or first shelf when there is no hero). */
@@ -89,6 +94,7 @@ export function HomeScreen(props: {
             titleId: hero.titleId,
             titleName: hero.titleName,
             kind: hero.kind,
+            poster: hero.poster,
             badge: hero.episodeLabel ? `EP ${hero.episodeLabel}` : null,
             playableId: hero.playableId,
             progressPct: null,
@@ -159,7 +165,9 @@ export function HomeScreen(props: {
   }
 
   const heroH = hero ? 8 : 2;
-  const visibleShelves = Math.max(1, Math.floor(Math.max(8, height - heroH - 3) / 8));
+  const posterH = props.posterSize === "small" ? 4 : props.posterSize === "large" ? 8 : 6;
+  const shelfBlock = posterH + 4; // title + poster + name + meta (+ slack)
+  const visibleShelves = Math.max(1, Math.floor(Math.max(8, height - heroH - 3) / shelfBlock));
   const { slice: shelfSlice, start: shelfStart } = windowedSlice(shelves, Math.max(0, effShelf), visibleShelves);
   const visibleCards = Math.max(1, Math.floor(width / 16));
 
@@ -167,17 +175,24 @@ export function HomeScreen(props: {
     <box flexDirection="column" padding={1}>
       {hero ? (
         <box flexDirection="column" border borderStyle="single" paddingLeft={1} height={6}>
-          <text>
-            {effShelf === -1 ? "▶ " : "  "}
-            {hero.titleName}
-          </text>
-          <text>
-            EP{hero.episodeLabel} · {hero.kind}
-            {hero.genres.length > 0 ? ` · ${hero.genres.join(", ")}` : ""}
-          </text>
-          <text>
-            ▶ Play EP{hero.episodeLabel} · {hero.inWatchlist ? "✓ Watchlist (a removes)" : "+ Watchlist (a)"} · i info
-          </text>
+          <box flexDirection="row">
+            <box flexDirection="column" flexGrow={1}>
+              <text>
+                {effShelf === -1 ? "▶ " : "  "}
+                {hero.titleName}
+              </text>
+              <text>
+                EP{hero.episodeLabel} · {hero.kind}
+                {hero.genres.length > 0 ? ` · ${hero.genres.join(", ")}` : ""}
+              </text>
+              <text>
+                ▶ Play EP{hero.episodeLabel} · {hero.inWatchlist ? "✓ Watchlist (a removes)" : "+ Watchlist (a)"} · i info
+              </text>
+            </box>
+            {hero.poster && props.images ? (
+              <Poster service={props.images} url={hero.poster} width={10} height={4} protocol={props.protocol ?? null} label={hero.kind} />
+            ) : null}
+          </box>
         </box>
       ) : null}
       {shelfStart > 0 ? <text>▲ {shelfStart} shelves above</text> : null}
@@ -202,9 +217,20 @@ export function HomeScreen(props: {
                     paddingRight={1}
                     {...(focused ? { backgroundColor: "#264f78" } : {})}
                   >
-                    <box width={12} height={3} justifyContent="center">
-                      <text>{card.badge ?? card.kind}</text>
-                    </box>
+                    {props.images ? (
+                      <Poster
+                        service={props.images}
+                        url={card.poster}
+                        width={12}
+                        height={posterH}
+                        protocol={props.protocol ?? null}
+                        label={card.badge ?? card.kind}
+                      />
+                    ) : (
+                      <box width={12} height={3} justifyContent="center">
+                        <text>{card.badge ?? card.kind}</text>
+                      </box>
+                    )}
                     <text>{truncate(card.titleName, 14)}</text>
                     <text>{card.progressPct !== null ? progressBar(card.progressPct) : (card.badge ?? card.kind)}</text>
                   </box>
@@ -228,6 +254,8 @@ export function SearchScreen(props: {
   focused: boolean;
   onOpen: (titleId: number) => void;
   onPlayNext?: (titleId: number) => void;
+  images?: ImageService;
+  protocol?: ImageProtocolMode;
 }) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<TitleRow[]>([]);
@@ -268,49 +296,63 @@ export function SearchScreen(props: {
     [props.service],
   );
 
+  const preview = results[selected] ?? null;
   return (
-    <box flexDirection="column" padding={1}>
-      <box flexDirection="row">
-        <text>Search: </text>
-        <input
-          focused={props.focused}
-          placeholder="type a title…"
-          value={query}
-          style={{ flexGrow: 1 }}
-          onInput={(value: string) => {
-            setQuery(value);
-            runSearch(value);
-          }}
-          onSubmit={() => {
-            const row = results[selected];
-            if (row) props.onOpen(row.id);
-          }}
-        />
+    <box flexDirection="row" padding={1}>
+      <box flexDirection="column" flexGrow={1}>
+        <box flexDirection="row">
+          <text>Search: </text>
+          <input
+            focused={props.focused}
+            placeholder="type a title…"
+            value={query}
+            style={{ flexGrow: 1 }}
+            onInput={(value: string) => {
+              setQuery(value);
+              runSearch(value);
+            }}
+            onSubmit={() => {
+              const row = results[selected];
+              if (row) props.onOpen(row.id);
+            }}
+          />
+        </box>
+        {warning ? <text>{warning}</text> : null}
+        {query.trim() === "" ? (
+          <text>Start typing — results appear as you type. Enter opens a detail page.</text>
+        ) : results.length === 0 ? (
+          <text>No results.</text>
+        ) : (
+          <>
+            {resultStart > 0 ? <text>▲ {resultStart} more above</text> : null}
+            {resultSlice.map((row, idx) => {
+              const i = resultStart + idx;
+              return (
+                <text key={row.id}>
+                  {i === selected ? "▶ " : "  "}
+                  {row.name}
+                  {row.year ? ` (${row.year})` : ""}
+                  {row.genres.length > 0 ? ` · ${row.genres.join(", ")}` : ""}
+                </text>
+              );
+            })}
+            {resultStart + resultSlice.length < results.length ? (
+              <text>▼ {results.length - (resultStart + resultSlice.length)} more below</text>
+            ) : null}
+          </>
+        )}
       </box>
-      {warning ? <text>{warning}</text> : null}
-      {query.trim() === "" ? (
-        <text>Start typing — results appear as you type. Enter opens a detail page.</text>
-      ) : results.length === 0 ? (
-        <text>No results.</text>
-      ) : (
-        <>
-          {resultStart > 0 ? <text>▲ {resultStart} more above</text> : null}
-          {resultSlice.map((row, idx) => {
-            const i = resultStart + idx;
-            return (
-              <text key={row.id}>
-                {i === selected ? "▶ " : "  "}
-                {row.name}
-                {row.year ? ` (${row.year})` : ""}
-                {row.genres.length > 0 ? ` · ${row.genres.join(", ")}` : ""}
-              </text>
-            );
-          })}
-          {resultStart + resultSlice.length < results.length ? (
-            <text>▼ {results.length - (resultStart + resultSlice.length)} more below</text>
-          ) : null}
-        </>
-      )}
+      {preview && props.images ? (
+        <box flexDirection="column" width={22} paddingLeft={2}>
+          <Poster service={props.images} url={preview.poster} width={18} height={12} protocol={props.protocol ?? null} label={preview.kind} />
+          <text>{truncate(preview.name, 20)}</text>
+          <text>
+            {preview.kind}
+            {preview.year ? ` · ${preview.year}` : ""}
+          </text>
+          {preview.genres.length > 0 ? <text>{truncate(preview.genres.join(", "), 20)}</text> : null}
+        </box>
+      ) : null}
     </box>
   );
 }
@@ -363,18 +405,27 @@ function formatRow(key: SettingsRowKey, settings: Settings): string {
   }
 }
 
-export function SettingsScreen(props: { settings: SettingsRepo; shelves?: ShelfLayoutRepo }) {
+export function SettingsScreen(props: {
+  settings: SettingsRepo;
+  shelves?: ShelfLayoutRepo;
+  images?: ImageService;
+  onChanged?: (s: Settings) => void;
+}) {
   const [values, setValues] = useState<Settings>(() => props.settings.get());
   const [layout, setLayout] = useState<ShelfLayoutRow[]>(() => props.shelves?.getLayout() ?? []);
+  const [cacheSize, setCacheSize] = useState(() => props.images?.cacheSizeBytes() ?? 0);
+  const [cacheStatus, setCacheStatus] = useState<string | null>(null);
   const [selected, setSelected] = useState(0);
 
   const shelfRows = layout.map((s) => ({ key: `shelf:${s.shelfId}`, label: SHELF_LABELS[s.shelfId] ?? s.shelfId }));
   const rows: { key: string; label: string }[] = [
     ...SETTINGS_ROWS.map((r) => ({ key: r.key as string, label: r.label })),
     ...shelfRows,
+    ...(props.images ? [{ key: "__clearCache", label: "Clear image cache" }] : []),
   ];
 
   const formatAny = (key: string): string => {
+    if (key === "__clearCache") return `${(cacheSize / 1_000_000).toFixed(1)} MB`;
     if (key.startsWith("shelf:")) {
       const row = layout.find((s) => s.shelfId === key.slice("shelf:".length));
       return row?.enabled ? "on" : "off";
@@ -385,13 +436,21 @@ export function SettingsScreen(props: { settings: SettingsRepo; shelves?: ShelfL
   const apply = (dir: 1 | -1) => {
     const row = rows[selected];
     if (!row) return;
+    if (row.key === "__clearCache") {
+      props.images?.clearCache();
+      setCacheSize(0);
+      setCacheStatus("Image cache cleared");
+      return;
+    }
     if (row.key.startsWith("shelf:")) {
       const shelfId = row.key.slice("shelf:".length);
       const current = layout.find((s) => s.shelfId === shelfId);
       props.shelves?.setEnabled(shelfId, !(current?.enabled ?? true));
       setLayout(props.shelves?.getLayout() ?? layout);
     } else {
-      setValues(props.settings.set(cycleSetting(values, row.key as SettingsRowKey, dir)));
+      const next = props.settings.set(cycleSetting(values, row.key as SettingsRowKey, dir));
+      setValues(next);
+      props.onChanged?.(next);
     }
   };
 
@@ -419,19 +478,29 @@ export function SettingsScreen(props: { settings: SettingsRepo; shelves?: ShelfL
         </text>
       ))}
       <text>Images: {values.imageMode} · Download dir: {values.downloadDir}</text>
+      {cacheStatus ? <text>{cacheStatus}</text> : null}
     </box>
   );
 }
 
-/** Details + episode list (Phase 2): DB-first render, background refresh when stale. Play/download land in Phases 3/6. */
-export function DetailsScreen(props: { service: DetailsService; titleId: number; onPlay?: (playableId: number) => void }) {
+/** Details + episode list: DB-first render, background refresh when stale. Poster + banner (b toggles). */
+export function DetailsScreen(props: {
+  service: DetailsService;
+  titleId: number;
+  onPlay?: (playableId: number) => void;
+  images?: ImageService;
+  protocol?: ImageProtocolMode;
+  showBanner?: boolean;
+}) {
   const [view, setView] = useState<DetailsView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [cursor, setCursor] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
+  const [bannerOn, setBannerOn] = useState(props.showBanner ?? true);
 
   useEffect(() => {
     let cancelled = false;
+    setBannerOn(props.showBanner ?? true);
     void (async () => {
       try {
         const first = await props.service.getDetails(props.titleId);
@@ -453,7 +522,7 @@ export function DetailsScreen(props: { service: DetailsService; titleId: number;
   }, [props.service, props.titleId]);
 
   const count = view?.playables.length ?? 0;
-  const { height } = useTerminalDimensions();
+  const { width, height } = useTerminalDimensions();
   const visibleRows = Math.max(3, height - 8);
   useKeyboard((key) => {
     const name = key.shift && key.name === "g" ? "G" : key.name;
@@ -466,6 +535,7 @@ export function DetailsScreen(props: { service: DetailsService; titleId: number;
       if (ep) props.onPlay?.(ep.id);
     }
     else if (key.name === "d") setToast("Downloads arrive in Phase 6.");
+    else if (key.name === "b") setBannerOn((v) => !v);
     else if (key.name === "r") {
       setToast("Refreshing…");
       void (async () => {
@@ -498,14 +568,28 @@ export function DetailsScreen(props: { service: DetailsService; titleId: number;
 
   const { title, playables } = view;
   const refreshError = props.service.lastError();
-  const { slice, start } = windowedSlice(playables, cursor, visibleRows);
+  const hasPoster = Boolean(props.images && title.poster);
+  const bannerShown = bannerOn && hasPoster;
+  const effectiveVisible = Math.max(3, visibleRows - (hasPoster ? 13 : 0) - (bannerShown ? 7 : 0));
+  const { slice, start } = windowedSlice(playables, cursor, effectiveVisible);
   return (
     <box flexDirection="column" padding={1}>
-      <text>{title.name}</text>
-      <text>
-        {title.kind} · {playables.length} episodes
-        {title.genres.length > 0 ? ` · ${title.genres.join(", ")}` : ""}
-      </text>
+      {bannerShown ? (
+        <Poster service={props.images!} url={title.poster} width={Math.max(10, width - 4)} height={6} protocol={props.protocol ?? null} label={title.kind} />
+      ) : null}
+      <box flexDirection="row">
+        {hasPoster ? (
+          <Poster service={props.images!} url={title.poster} width={18} height={12} protocol={props.protocol ?? null} label={title.kind} />
+        ) : null}
+        <box flexDirection="column" paddingLeft={hasPoster ? 2 : 0}>
+          <text>{title.name}</text>
+          <text>
+            {title.kind} · {playables.length} episodes
+            {title.genres.length > 0 ? ` · ${title.genres.join(", ")}` : ""}
+          </text>
+          {title.synopsis ? <text>{truncate(title.synopsis, 70)}</text> : null}
+        </box>
+      </box>
       {refreshError ? <text>Couldn't refresh: {refreshError.message} — showing cached episodes.</text> : null}
       {playables.length === 0 ? (
         <text>No episodes found yet.</text>

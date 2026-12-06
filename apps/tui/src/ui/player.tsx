@@ -3,6 +3,8 @@
 import { useKeyboard } from "@opentui/react";
 import type { ReactNode } from "react";
 import type { PlaybackSnapshot } from "../services/playback";
+import type { ImageProtocolMode, ImageService } from "../services/images";
+import { Poster } from "./poster";
 
 function fmt(sec: number): string {
   const s = Math.max(0, Math.round(sec));
@@ -29,6 +31,8 @@ export interface PlayerScreenProps {
   onPrev(): void;
   onCycleSub(): void;
   onCycleAudio(): void;
+  images?: ImageService;
+  protocol?: ImageProtocolMode;
 }
 
 export function PlayerScreen(props: PlayerScreenProps): ReactNode {
@@ -58,19 +62,24 @@ export function PlayerScreen(props: PlayerScreenProps): ReactNode {
             : "▶ Playing";
 
   return (
-    <box flexDirection="column" padding={1}>
-      <text>
-        {snap.titleName ?? "Nothing playing"}
-        {snap.episodeLabel ? ` — EP${snap.episodeLabel}` : ""}
-      </text>
-      <text>
-        {statusText} {bar(snap.duration > 0 ? snap.timePos / snap.duration : 0)} {fmt(snap.timePos)} / {fmt(snap.duration)}
-      </text>
-      <text>
-        Vol {snap.volume} · Subs: {snap.subTrack ?? "—"} · Audio: {snap.audioTrack ?? "—"}
-      </text>
-      {snap.error ? <text>{snap.error}</text> : null}
-      <text>space pause · ←→ seek · ↑↓ volume · n/N episode · s subs · a audio · esc back</text>
+    <box flexDirection="row" padding={1}>
+      {props.images && snap.posterUrl ? (
+        <Poster service={props.images} url={snap.posterUrl} width={14} height={8} protocol={props.protocol ?? null} label={snap.titleName ?? ""} />
+      ) : null}
+      <box flexDirection="column" paddingLeft={props.images && snap.posterUrl ? 2 : 0}>
+        <text>
+          {snap.titleName ?? "Nothing playing"}
+          {snap.episodeLabel ? ` — EP${snap.episodeLabel}` : ""}
+        </text>
+        <text>
+          {statusText} {bar(snap.duration > 0 ? snap.timePos / snap.duration : 0)} {fmt(snap.timePos)} / {fmt(snap.duration)}
+        </text>
+        <text>
+          Vol {snap.volume} · Subs: {snap.subTrack ?? "—"} · Audio: {snap.audioTrack ?? "—"}
+        </text>
+        {snap.error ? <text>{snap.error}</text> : null}
+        <text>space pause · ←→ seek · ↑↓ volume · n/N episode · s subs · a audio · esc back</text>
+      </box>
     </box>
   );
 }

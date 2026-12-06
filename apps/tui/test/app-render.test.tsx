@@ -10,6 +10,7 @@ import { App, type AppServices } from "../src/ui/App";
 import { SearchService } from "../src/services/search";
 import { DetailsService } from "../src/services/details";
 import { PlaybackService } from "../src/services/playback";
+import { ImageService } from "../src/services/images";
 import { FeedService } from "../src/services/feed";
 import { HomeService } from "../src/services/home";
 import { FakeMpv } from "./fake-mpv";
@@ -67,7 +68,7 @@ function makeServices(): AppServices {
       providerId: "lucifer-donghua",
     }),
   });
-  return { search, settings, shelves, details, playback, home, queueCount: 0 };
+  return { search, settings, shelves, details, playback, images: new ImageService({ cacheDir: join(tmpdir(), `tui-stream-img-${Date.now()}`) }), home, queueCount: 0 };
 }
 
 test("shell shows header tabs and home empty state at 80x24", async () => {
@@ -118,6 +119,7 @@ test("pressing '?' shows the help overlay; pressing '4' opens settings with pers
     expect(frame).toContain("Settings");
     expect(frame).toContain("85%"); // persisted watchedAtPct seeded in makeServices
     expect(frame).toContain("Latest Release"); // shelf toggle row
+    expect(frame).toContain("Clear image cache"); // clear-cache action row
   } finally {
     setup.renderer.destroy();
   }
@@ -198,6 +200,7 @@ test("search flow: typing a query then Enter opens details with episode rows", a
         providerId: "lucifer-donghua",
       }),
     }),
+    images: new ImageService({ cacheDir: join(tmpdir(), `tui-stream-img-flow-${Date.now()}`) }),
     queueCount: 0,
   };
 
@@ -220,11 +223,13 @@ test("search flow: typing a query then Enter opens details with episode rows", a
       await new Promise((r) => setTimeout(r, 120));
       await setup.renderOnce();
       frame = setup.captureCharFrame();
-      if (frame.includes("52")) break;
+      if (frame.includes("50 episodes")) break;
     }
     expect(frame).toContain("Great Ruler");
     expect(frame).toContain("50 episodes"); // meta line: DB-backed count after refresh (single "1 to 3" row)
-    expect(frame).toContain("52"); // episode 52 row (verbatim subtilte URL episode)
+    setup.mockInput.pressKey("G"); // jump to last episode (window follows)
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("52"); // episode 52 row (verbatim subtilte URL episode)
 
     // Enter on the first episode opens the Player screen (fake mpv via injected launcher).
     setup.mockInput.pressEnter();
@@ -327,6 +332,7 @@ test("Up Next overlay fires again when the same episode is replayed to EOF", asy
         providerId: "lucifer-donghua",
       }),
     }),
+    images: new ImageService({ cacheDir: join(tmpdir(), `tui-stream-img-flow-${Date.now()}`) }),
     queueCount: 0,
   };
 

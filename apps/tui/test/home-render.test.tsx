@@ -230,7 +230,7 @@ test("stale load resolution cannot overwrite a newer snapshot (generation guard)
     return { promise, resolve };
   };
   const card = (name: string): ShelfCard => ({
-    titleId: 1, titleName: name, kind: "anime", badge: null, playableId: null, progressPct: null,
+    titleId: 1, titleName: name, kind: "anime", poster: null, badge: null, playableId: null, progressPct: null,
   });
   const snap = (name: string, staleFeeds: boolean): Load => ({
     hero: null,

@@ -13,6 +13,8 @@ export interface ShelfCard {
   titleId: number;
   titleName: string;
   kind: string;
+  /** Poster URL from the title row (Phase 5 renders it; null → placeholder). */
+  poster: string | null;
   /** e.g. "EP 52" — null when nothing useful to show. */
   badge: string | null;
   /** Specific episode to play (resume/newest); null → next-unwatched for the title. */
@@ -31,6 +33,7 @@ export interface HeroPick {
   titleId: number;
   titleName: string;
   kind: string;
+  poster: string | null;
   genres: string[];
   episodeLabel: string;
   playableId: number | null;
@@ -50,6 +53,7 @@ interface Candidate {
   titleId: number;
   titleName: string;
   kind: string;
+  poster: string | null;
   genres: string[];
   playableId: number;
   episodeLabel: string;
@@ -107,6 +111,7 @@ export class HomeService {
             titleId: c.titleId,
             titleName: c.titleName,
             kind: c.kind,
+            poster: c.poster,
             badge: `EP ${c.episodeLabel}`,
             playableId: c.playableId,
             progressPct: null,
@@ -137,6 +142,7 @@ export class HomeService {
           titleId: t.id,
           titleName: t.name,
           kind: t.kind,
+          poster: t.poster,
           badge: this.#latestBadge(t.id),
           playableId: null,
           progressPct: null,
@@ -165,14 +171,18 @@ export class HomeService {
   }
 
   #continueCards(): ShelfCard[] {
-    return this.#progress.listRecent(12).map((r) => ({
-      titleId: r.titleId,
-      titleName: r.titleName,
-      kind: this.#titles.get(r.titleId)?.kind ?? "anime",
-      badge: `EP ${r.epLabel}`,
-      playableId: r.playableId,
-      progressPct: r.duration && r.duration > 0 ? Math.round((r.positionSec / r.duration) * 100) : null,
-    }));
+    return this.#progress.listRecent(12).map((r) => {
+      const title = this.#titles.get(r.titleId);
+      return {
+        titleId: r.titleId,
+        titleName: r.titleName,
+        kind: title?.kind ?? "anime",
+        poster: title?.poster ?? null,
+        badge: `EP ${r.epLabel}`,
+        playableId: r.playableId,
+        progressPct: r.duration && r.duration > 0 ? Math.round((r.positionSec / r.duration) * 100) : null,
+      };
+    });
   }
 
   #watchlistCards(): ShelfCard[] {
@@ -180,6 +190,7 @@ export class HomeService {
       titleId: t.id,
       titleName: t.name,
       kind: t.kind,
+      poster: t.poster,
       badge: this.#latestBadge(t.id),
       playableId: null,
       progressPct: null,
@@ -221,6 +232,7 @@ export class HomeService {
         titleId: title.id,
         titleName: title.name,
         kind: title.kind,
+        poster: title.poster,
         genres: title.genres,
         playableId: newest.id,
         episodeLabel: newest.label,
@@ -245,6 +257,7 @@ export class HomeService {
         titleId: top.titleId,
         titleName: top.titleName,
         kind: top.kind,
+        poster: top.poster,
         genres: top.genres,
         episodeLabel: top.episodeLabel,
         playableId: top.playableId,
@@ -258,6 +271,7 @@ export class HomeService {
       titleId: card.titleId,
       titleName: card.titleName,
       kind: card.kind,
+      poster: card.poster,
       genres: this.#titles.get(card.titleId)?.genres ?? [],
       episodeLabel: card.badge ?? "",
       playableId: null,

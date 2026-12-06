@@ -21,6 +21,7 @@ export interface PlaybackSnapshot {
   playableId: number | null;
   titleName: string | null;
   episodeLabel: string | null;
+  posterUrl?: string | null;
   timePos: number;
   duration: number;
   paused: boolean;
@@ -363,6 +364,7 @@ export class PlaybackService {
       titleId,
       playableId: playable.id,
       titleName: title.name,
+      posterUrl: title.poster ?? null,
       episodeLabel: playable.label,
       timePos: resumeSec,
       duration: 0,

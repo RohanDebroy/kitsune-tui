@@ -54,10 +54,10 @@ function makeWorld(feedStale = true): World {
   const watchlist = new WatchlistRepo(db);
   const shelves = new ShelfLayoutRepo(db);
 
-  const mk = (name: string) =>
-    titles.upsertByProviderRef("lucifer-donghua", { kind: "anime", name, externalId: `https://x/${name}` });
-  const a = mk("Progress Show");
-  const b = mk("Watchlist Show");
+  const mk = (name: string, poster?: string) =>
+    titles.upsertByProviderRef("lucifer-donghua", { kind: "anime", name, poster: poster ?? null, externalId: `https://x/${name}` });
+  const a = mk("Progress Show", "https://x/a.webp");
+  const b = mk("Watchlist Show", "https://x/b.webp");
   const c = mk("Caught Up Show");
   const d = mk("Unfollowed Show");
   const e = mk("Feed Show");
@@ -108,6 +108,7 @@ test("continue-watching shelf from progress with pct + resume playable", async (
   expect(shelf?.cards[0]?.titleId).toBe(w.ids.a);
   expect(shelf?.cards[0]?.playableId).toBe(w.eps.a[1]!);
   expect(shelf?.cards[0]?.progressPct).toBe(50);
+  expect(shelf?.cards[0]?.poster).toBe("https://x/a.webp");
   expect(shelf?.cards[0]?.badge).toBe("EP 2");
 });
 

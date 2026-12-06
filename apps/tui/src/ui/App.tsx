@@ -1,10 +1,11 @@
 import { useKeyboard } from "@opentui/react";
 import { useEffect, useReducer, useRef, useState, type ReactNode } from "react";
-import type { SettingsRepo, ShelfLayoutRepo } from "@tui-stream/storage";
+import type { Settings, SettingsRepo, ShelfLayoutRepo } from "@tui-stream/storage";
 import { SearchService } from "../services/search";
 import { DetailsService } from "../services/details";
 import type { HomeService, ShelfCard } from "../services/home";
 import type { PlaybackService, PlaybackSnapshot } from "../services/playback";
+import { protocolForMode, type ImageService } from "../services/images";
 import { keyToAction } from "./keys";
 import { PlayerScreen, UpNextScreen } from "./player";
 import { DetailsScreen, HomeScreen, QueueScreen, SearchScreen, SettingsScreen } from "./screens";
@@ -16,6 +17,7 @@ export interface AppServices {
   shelves: ShelfLayoutRepo;
   details: DetailsService;
   playback: PlaybackService;
+  images: ImageService;
   home: HomeService;
   queueCount: number;
 }
@@ -54,6 +56,8 @@ export function App(props: { services: AppServices; onQuit: () => void }): React
   const [state, dispatch] = useReducer(uiReducer, initialUiState);
   const [searchFocused, setSearchFocused] = useState(false);
   const [snap, setSnap] = useState<PlaybackSnapshot>(() => props.services.playback.snapshot());
+  const [appSettings, setAppSettings] = useState<Settings>(() => props.services.settings.get());
+  const imageProtocol = protocolForMode(appSettings.imageMode);
   const [upNextSeconds, setUpNextSeconds] = useState(8);
   const endedForRef = useRef<number | null>(null);
   const screenName = state.screen.name;
@@ -185,6 +189,9 @@ export function App(props: { services: AppServices; onQuit: () => void }): React
         {screenName === "home" ? (
           <HomeScreen
             service={props.services.home}
+            images={props.services.images}
+            protocol={imageProtocol}
+            posterSize={appSettings.posterSize}
             onPlayCard={(card) => void handlePlayCard(card)}
             onOpenDetails={(titleId) => {
               dispatch({ type: "open", screen: { name: "details", titleId } });
@@ -201,14 +208,26 @@ export function App(props: { services: AppServices; onQuit: () => void }): React
               setSearchFocused(false);
             }}
             onPlayNext={(titleId) => void handlePlayNext(titleId)}
+            images={props.services.images}
+            protocol={imageProtocol}
           />
         ) : null}
         {screenName === "queue" ? <QueueScreen /> : null}
-        {screenName === "settings" ? <SettingsScreen settings={props.services.settings} shelves={props.services.shelves} /> : null}
+        {screenName === "settings" ? (
+          <SettingsScreen
+            settings={props.services.settings}
+            shelves={props.services.shelves}
+            images={props.services.images}
+            onChanged={(s) => setAppSettings(s)}
+          />
+        ) : null}
         {screenName === "details" ? (
           <DetailsScreen
             service={props.services.details}
             titleId={state.screen.titleId}
+            images={props.services.images}
+            protocol={imageProtocol}
+            showBanner={appSettings.showBanner}
             onPlay={(playableId) => {
               if (state.screen.name === "details") void handlePlay(state.screen.titleId, playableId);
             }}
@@ -224,6 +243,8 @@ export function App(props: { services: AppServices; onQuit: () => void }): React
             onPrev={() => void playback.previousEpisode()}
             onCycleSub={() => void playback.cycleSub()}
             onCycleAudio={() => void playback.cycleAudio()}
+            images={props.services.images}
+            protocol={imageProtocol}
           />
         ) : null}
         {screenName === "upnext" ? (
