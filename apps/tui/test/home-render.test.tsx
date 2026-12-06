@@ -529,3 +529,4 @@ test("home loading state shows animated spinner while first load is pending", as
     setup.renderer.destroy();
   }
 });
+

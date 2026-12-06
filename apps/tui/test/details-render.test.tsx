@@ -252,3 +252,50 @@ test("space selects chip (stats line), D enqueues selection", async () => {
     setup.renderer.destroy();
   }
 });
+
+test("long episode labels truncate inside their chip (no wrap) at preview widths", async () => {
+  const path = join(mkdtempSync(join(tmpdir(), "tui-stream-chipwrap-")), "app.db");
+  const db = openDb(path);
+  runMigrations(db);
+  const titles = new TitleRepo(db);
+  const refs = new ProviderRefRepo(db);
+  const playables = new PlayableRepo(db);
+  const title = titles.upsertByProviderRef("lucifer-donghua", {
+    kind: "anime",
+    name: "Wrap Test Show",
+    externalId: "https://x/wrap-show/",
+  });
+  const nowIso = new Date().toISOString();
+  titles.setDetailsFetchedAt(title.id, nowIso);
+  const eps = Array.from({ length: 12 }, (_, i) => ({
+    externalRef: `https://x/wep-${i + 1}/`,
+    label: i === 4 ? "Zebra Long Episode Title Here" : String(i + 1),
+    number: i + 1,
+  }));
+  playables.replaceForTitle(title.id, "lucifer-donghua", eps, nowIso);
+  const dead: Provider = {
+    id: "lucifer-donghua",
+    name: "Lucifer Donghua",
+    kinds: new Set(["anime"]),
+    capabilities: new Set(["DETAILS", "PLAYABLES"]),
+    details: async () => { throw new Error("unused (fresh cache)"); },
+    playables: async () => { throw new Error("unused (fresh cache)"); },
+  };
+  const service = new DetailsService({
+    aggregator: new Aggregator(new Registry([{ provider: dead, priority: 1, enabled: true }])),
+    titles,
+    refs,
+    playables,
+  });
+  const setup = await testRender(<DetailsScreen service={service} titleId={title.id} />, { width: 176, height: 40 });
+  try {
+    await setup.renderOnce();
+    await new Promise((r) => setTimeout(r, 50));
+    await setup.renderOnce();
+    const zebraLines = setup.captureCharFrame().split("\n").filter((l) => l.includes("Zebra"));
+    expect(zebraLines).toHaveLength(1); // truncated on one line, never wrapped onto the next
+    expect(zebraLines[0]).toContain("…");
+  } finally {
+    setup.renderer.destroy();
+  }
+});

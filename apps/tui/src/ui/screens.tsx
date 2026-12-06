@@ -1239,7 +1239,7 @@ export function DetailsScreen(props: {
                             ? "↓"
                             : "";
                   const dlColor = dlStatus === "done" ? "#3fb68b" : "#9fc2e8";
-                  const labelBudget = Math.max(1, 12 - 2 - (watched ? 1 : 0) - dlText.length);
+                  const labelBudget = Math.max(1, 9 - (watched ? 1 : 0) - dlText.length);
                   return (
                     <box
                       key={ep.id}
@@ -1254,6 +1254,7 @@ export function DetailsScreen(props: {
                       }}
                     >
                       <text
+                        wrapMode="none"
                         fg={isFocused ? "#ffffff" : isSelected ? "#ffb454" : "#d6deeb"}
                         {...(isFocused ? { attributes: createTextAttributes({ bold: true }) } : {})}
                       >
