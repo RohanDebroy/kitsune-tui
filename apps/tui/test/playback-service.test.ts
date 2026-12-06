@@ -14,7 +14,7 @@ import {
   WatchedRepo,
 } from "@tui-stream/storage";
 import { PlaybackService } from "../src/services/playback";
-import { FakeMpv } from "./fake-mpv";
+import { FakeMpv, type FakeBehavior } from "./fake-mpv";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -28,7 +28,7 @@ async function waitFor(cond: () => boolean, timeoutMs = 3_000): Promise<void> {
 
 function setup(opts?: {
   candidates?: string[];
-  behaviorFor?: (i: number) => "ok" | "exit-early";
+  behaviorFor?: (i: number) => FakeBehavior;
   mpvAvailable?: boolean;
 }) {
   const dir = mkdtempSync(join(tmpdir(), "tui-stream-playback-"));
@@ -179,6 +179,10 @@ test("EOF → ended with nextPlayable (current marked watched)", async () => {
     expect(watched.has(eps[0]!.id)).toBe(true);
     expect(service.snapshot().nextPlayable?.playableId).toBe(eps[1]!.id);
     expect(service.snapshot().nextPlayable?.label).toBe("2");
+    // Real mpv exits right after EOF: the ended snapshot (with nextPlayable) must survive process exit.
+    await sleep(150);
+    expect(service.snapshot().status).toBe("ended");
+    expect(service.snapshot().nextPlayable?.playableId).toBe(eps[1]!.id);
   } finally {
     await service.stop().catch(() => {});
     await fake.closeAll();
@@ -235,4 +239,121 @@ test("mpv unavailable → false + clear error, launcher never called", async () 
   expect(fake.launches).toHaveLength(0);
   expect(service.snapshot().error).toContain("mpv not found");
   await fake.closeAll();
+});
+
+test("stream dies after file-loaded (end-file error) → error snapshot with message, progress saved", async () => {
+  const { service, fake, progress, titleId, eps } = setup();
+  try {
+    await service.playPlayable(titleId, eps[0]!.id);
+    const server = fake.lastServer();
+    server.emitTimePos(100);
+    await waitFor(() => service.snapshot().timePos === 100);
+    server.emitError("HTTP 403 segment");
+    await waitFor(() => service.snapshot().status === "error");
+    expect(service.snapshot().error).toContain("403");
+    expect(progress.getByTitle(titleId)?.positionSec).toBe(100);
+  } finally {
+    await service.stop().catch(() => {});
+    await fake.closeAll();
+  }
+});
+
+test("first candidate errors before file-loaded → falls through to second candidate", async () => {
+  const { service, fake, titleId, eps } = setup({ behaviorFor: (i) => (i === 0 ? "error-early" : "ok") });
+  try {
+    expect(await service.playPlayable(titleId, eps[0]!.id)).toBe(true);
+    expect(fake.launches).toHaveLength(2);
+    expect(service.snapshot().status).toBe("playing");
+  } finally {
+    await service.stop().catch(() => {});
+    await fake.closeAll();
+  }
+});
+
+test("a throwing progress repo cannot crash playback (save failures are swallowed)", async () => {  const dir = mkdtempSync(join(tmpdir(), "tui-stream-savethrow-"));
+  const db = openDb(join(dir, "app.db"));
+  runMigrations(db);
+  const titles = new TitleRepo(db);
+  const refs = new ProviderRefRepo(db);
+  const playables = new PlayableRepo(db);
+  const watched = new WatchedRepo(db);
+  const settings = new SettingsRepo(db);
+  const title = titles.upsertByProviderRef("lucifer-donghua", { kind: "anime", name: "Throw Show", externalId: "https://x/show" });
+  playables.replaceForTitle(title.id, "lucifer-donghua", [{ externalRef: "https://x/ep-1/", label: "1", number: 1 }]);
+  const eps = playables.listForTitle(title.id);
+  const throwingProgress = {
+    getByTitle: () => null,
+    upsert: () => {
+      throw new Error("db locked");
+    },
+    deleteForPlayable: () => {
+      throw new Error("db locked");
+    },
+    listRecent: () => [],
+  };
+  const provider: Provider = {
+    id: "lucifer-donghua",
+    name: "Lucifer Donghua",
+    kinds: new Set(["anime"]),
+    capabilities: new Set(["RESOLVE"]),
+    resolve: async () => [{ provider: "dailymotion", url: "https://dm/embed/1" }],
+  };
+  const aggregator = new Aggregator(new Registry([{ provider, priority: 1, enabled: true }]));
+  const fake = new FakeMpv();
+  const service = new PlaybackService({
+    aggregator,
+    titles,
+    refs,
+    playables,
+    progress: throwingProgress as unknown as ProgressRepo,
+    watched,
+    settings,
+    launcher: fake.launcher,
+    mpvAvailable: true,
+    socketPath: () => join(dir, "mpv.sock"),
+    saveIntervalMs: 40,
+    startupTimeoutMs: 2_000,
+  });
+  try {
+    expect(await service.playPlayable(title.id, eps[0]!.id)).toBe(true);
+    fake.lastServer().emitTimePos(500);
+    await sleep(150); // several save ticks, all throwing internally
+    expect(service.snapshot().status).toBe("playing"); // still alive, no crash
+    await service.pauseToggle();
+    await sleep(50);
+    expect(service.snapshot().status).toBe("paused"); // pause path (which saves) survived the throw
+  } finally {
+    await service.stop().catch(() => {});
+    await fake.closeAll();
+  }
+});
+
+test("stop() escalates SIGTERM → SIGKILL for a wedged mpv and still completes", async () => {
+  const { service, fake, titleId, eps } = setup({ behaviorFor: () => "ignore-term" });
+  try {
+    expect(await service.playPlayable(titleId, eps[0]!.id)).toBe(true);
+    const started = Date.now();
+    await service.stop();
+    expect(Date.now() - started).toBeLessThan(8_000);
+    expect(fake.killSignals[0]).toEqual(["SIGTERM", "SIGKILL"]);
+    expect(fake.liveHandles).toBe(0);
+    expect(service.snapshot().status).toBe("idle");
+  } finally {
+    await fake.closeAll();
+  }
+});
+
+test("stop() during startup aborts the in-flight launch (play resolves false, nothing left running)", async () => {
+  const { service, fake, titleId, eps } = setup({ behaviorFor: () => "slow-load" });
+  try {
+    const playing = service.playPlayable(titleId, eps[0]!.id);
+    await sleep(100); // launch in flight, file-loaded still pending (1200ms)
+    const stopping = service.stop();
+    expect(await playing).toBe(false);
+    await stopping;
+    expect(fake.liveHandles).toBe(0);
+    expect(service.snapshot().status).toBe("idle");
+  } finally {
+    await fake.closeAll();
+  }
 });

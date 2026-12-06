@@ -54,6 +54,36 @@ test("replaceForTitle replaces atomically and listForTitle sorts by number", () 
   expect(playables.listForTitle(title.id).map((p) => p.label)).toEqual(["9"]);
 });
 
+test("replaceForTitle preserves playable ids for surviving refs (progress/watched survive refresh)", async () => {
+  const { db, titles, playables } = freshRepos();
+  const { ProgressRepo, WatchedRepo } = await import("../src/progress");
+  const progress = new ProgressRepo(db);
+  const watched = new WatchedRepo(db);
+  const title = titles.upsertByProviderRef("lucifer-donghua", dto());
+  playables.replaceForTitle(title.id, "lucifer-donghua", [
+    { externalRef: "https://x/ep-1/", label: "1", number: 1 },
+    { externalRef: "https://x/ep-2/", label: "2", number: 2 },
+  ]);
+  const before = playables.listForTitle(title.id);
+  const ep1 = before.find((p) => p.number === 1)!;
+  const ep2 = before.find((p) => p.number === 2)!;
+  progress.upsert(title.id, ep1.id, 300, 1200);
+  watched.mark(title.id, ep1.id);
+
+  // Refresh with same refs (changed labels) + ep2 removed, ep3 added.
+  playables.replaceForTitle(title.id, "lucifer-donghua", [
+    { externalRef: "https://x/ep-1/", label: "1 (remaster)", number: 1 },
+    { externalRef: "https://x/ep-3/", label: "3", number: 3 },
+  ]);
+  const after = playables.listForTitle(title.id);
+  expect(after.map((p) => p.number)).toEqual([1, 3]);
+  expect(after.find((p) => p.number === 1)?.id).toBe(ep1.id); // id preserved
+  expect(after.find((p) => p.number === 1)?.label).toBe("1 (remaster)");
+  expect(progress.getByTitle(title.id)?.playableId).toBe(ep1.id); // progress survived
+  expect(watched.has(ep1.id)).toBe(true); // watched survived
+  expect(watched.has(ep2.id)).toBe(false); // removed episode's marks are gone with the row
+});
+
 test("corrupt aliases/genres JSON cells read back as empty arrays instead of throwing", () => {
   const { db, titles } = freshRepos();
   const title = titles.upsertByProviderRef("lucifer-donghua", dto());

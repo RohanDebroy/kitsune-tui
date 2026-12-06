@@ -191,15 +191,43 @@ export interface PlayableRow {
 export class PlayableRepo {
   constructor(readonly db: Database) {}
 
-  /** Replace the cached episode list for (title, provider) atomically, stamping fetched_at on every row. */
+  /**
+   * Replace the cached episode list for (title, provider) atomically, stamping fetched_at.
+   * Rows are matched by external_ref and UPDATED in place (ids preserved) so progress/
+   * watched rows survive a refresh; only refs that vanished are deleted (their
+   * progress/watched cascade away with them, which is correct).
+   */
   replaceForTitle(titleId: number, provider: string, items: PlayableDTO[], fetchedAtIso: string = new Date().toISOString()): void {
     const tx = this.db.transaction((tid: number, prov: string, list: PlayableDTO[], stamp: string) => {
-      this.db.query("DELETE FROM playable WHERE title_id = ? AND provider = ?").run(tid, prov);
+      const existing = this.db
+        .query<{ id: number; external_ref: string }, [number, string]>(
+          "SELECT id, external_ref FROM playable WHERE title_id = ? AND provider = ?",
+        )
+        .all(tid, prov);
+      const byRef = new Map(existing.map((r) => [r.external_ref, r.id]));
+
+      const deduped = new Map<string, PlayableDTO>();
+      for (const item of list) if (!deduped.has(item.externalRef)) deduped.set(item.externalRef, item);
+
+      for (const row of existing) {
+        if (!deduped.has(row.external_ref)) {
+          this.db.query("DELETE FROM playable WHERE id = ?").run(row.id);
+        }
+      }
+
       const insert = this.db.query(
         "INSERT INTO playable(title_id, provider, external_ref, label, number, name, fetched_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
       );
-      for (const item of list) {
-        insert.run(tid, prov, item.externalRef, item.label, item.number ?? null, item.name ?? null, stamp);
+      const update = this.db.query(
+        "UPDATE playable SET label = ?, number = ?, name = ?, fetched_at = ? WHERE id = ?",
+      );
+      for (const item of deduped.values()) {
+        const existingId = byRef.get(item.externalRef);
+        if (existingId !== undefined) {
+          update.run(item.label, item.number ?? null, item.name ?? null, stamp, existingId);
+        } else {
+          insert.run(tid, prov, item.externalRef, item.label, item.number ?? null, item.name ?? null, stamp);
+        }
       }
     });
     tx(titleId, provider, items, fetchedAtIso);

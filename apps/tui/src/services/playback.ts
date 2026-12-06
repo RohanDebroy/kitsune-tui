@@ -199,6 +199,8 @@ export class PlaybackService {
   #saveTimer: ReturnType<typeof setInterval> | null = null;
   /** Serializes launch/stop operations so rapid next/prev can't race two mpvs. */
   #chain: Promise<void> = Promise.resolve();
+  /** Bumped synchronously by stop() so an in-flight launch aborts at its next checkpoint. */
+  #generation = 0;
 
   constructor(deps: PlaybackServiceDeps) {
     this.#aggregator = deps.aggregator;
@@ -238,18 +240,22 @@ export class PlaybackService {
   }
 
   playPlayable(titleId: number, playableId: number): Promise<boolean> {
+    const gen = this.#generation;
     return this.#enqueue(async () => {
+      if (gen !== this.#generation) return false;
       const playable = this.#playables.listForTitle(titleId).find((p) => p.id === playableId);
       if (!playable) {
         this.#setSnap({ status: "error", error: "Unknown episode" });
         return false;
       }
-      return this.#playLocked(titleId, playable, this.#resumeSecFor(titleId, playableId));
+      return this.#playLocked(titleId, playable, this.#resumeSecFor(titleId, playableId), gen);
     });
   }
 
   playNextForTitle(titleId: number): Promise<boolean> {
+    const gen = this.#generation;
     return this.#enqueue(async () => {
+      if (gen !== this.#generation) return false;
       const playables = this.#playables.listForTitle(titleId);
       const progress = this.#progress.getByTitle(titleId);
       const pick = chooseNextPlayable(
@@ -261,31 +267,35 @@ export class PlaybackService {
         this.#setSnap({ status: "error", error: "No episodes available" });
         return false;
       }
-      return this.#playLocked(titleId, pick.playable, pick.resumeSec);
+      return this.#playLocked(titleId, pick.playable, pick.resumeSec, gen);
     });
   }
 
   async nextEpisode(): Promise<boolean> {
+    const gen = this.#generation;
     return this.#enqueue(async () => {
+      if (gen !== this.#generation) return false;
       const current = this.#current;
       if (!current) return false;
       const list = this.#playables.listForTitle(current.titleId);
       const idx = list.findIndex((p) => p.id === current.playableId);
       const next = list[idx + 1];
       if (!next) return false;
-      return this.#playLocked(current.titleId, next, this.#resumeSecFor(current.titleId, next.id));
+      return this.#playLocked(current.titleId, next, this.#resumeSecFor(current.titleId, next.id), gen);
     });
   }
 
   async previousEpisode(): Promise<boolean> {
+    const gen = this.#generation;
     return this.#enqueue(async () => {
+      if (gen !== this.#generation) return false;
       const current = this.#current;
       if (!current) return false;
       const list = this.#playables.listForTitle(current.titleId);
       const idx = list.findIndex((p) => p.id === current.playableId);
       const prev = list[idx - 1];
       if (!prev) return false;
-      return this.#playLocked(current.titleId, prev, this.#resumeSecFor(current.titleId, prev.id));
+      return this.#playLocked(current.titleId, prev, this.#resumeSecFor(current.titleId, prev.id), gen);
     });
   }
 
@@ -311,6 +321,7 @@ export class PlaybackService {
   }
 
   stop(): Promise<void> {
+    this.#generation++; // abort any in-flight launch at its next checkpoint
     return this.#enqueue(() => this.#stopLocked());
   }
 
@@ -325,7 +336,8 @@ export class PlaybackService {
     return run;
   }
 
-  async #playLocked(titleId: number, playable: PlayableRow, resumeSec: number): Promise<boolean> {
+  async #playLocked(titleId: number, playable: PlayableRow, resumeSec: number, gen: number): Promise<boolean> {
+    if (gen !== this.#generation) return false;
     if (!this.#available) {
       this.#setSnap({ status: "error", error: "mpv not found — install: brew install mpv" });
       return false;
@@ -360,7 +372,8 @@ export class PlaybackService {
     });
 
     for (const url of candidates) {
-      const ok = await this.#tryLaunch(titleId, playable, url, resumeSec, title.name);
+      if (gen !== this.#generation) return false;
+      const ok = await this.#tryLaunch(titleId, playable, url, resumeSec, title.name, gen);
       if (ok) return true;
     }
 
@@ -368,7 +381,14 @@ export class PlaybackService {
     return false;
   }
 
-  async #tryLaunch(titleId: number, playable: PlayableRow, url: string, resumeSec: number, titleName: string): Promise<boolean> {
+  async #tryLaunch(
+    titleId: number,
+    playable: PlayableRow,
+    url: string,
+    resumeSec: number,
+    titleName: string,
+    gen: number,
+  ): Promise<boolean> {
     const ipcSocket = this.#socketPath();
     let handle: MpvHandle;
     try {
@@ -386,8 +406,12 @@ export class PlaybackService {
     try {
       ipc = await MpvIpcClient.connect(ipcSocket, this.#startupTimeoutMs);
     } catch {
-      handle.kill("SIGTERM");
-      await handle.waitExit().catch(() => 0);
+      await this.#terminate(handle);
+      return false;
+    }
+    if (gen !== this.#generation) {
+      ipc.close();
+      await this.#terminate(handle);
       return false;
     }
 
@@ -402,11 +426,17 @@ export class PlaybackService {
     };
     this.#wireIpc(current);
 
-    const loaded = await new Promise<"file-loaded" | "exit" | "timeout">((resolve) => {
+    const loaded = await new Promise<"file-loaded" | "exit" | "timeout" | "error">((resolve) => {
       const timer = setTimeout(() => resolve("timeout"), this.#startupTimeoutMs);
       ipc.onEvent("file-loaded", () => {
         clearTimeout(timer);
         resolve("file-loaded");
+      });
+      ipc.onEvent("end-file", (msg) => {
+        if (msg.reason === "error") {
+          clearTimeout(timer);
+          resolve("error");
+        }
       });
       void handle.waitExit().then(() => {
         clearTimeout(timer);
@@ -414,10 +444,9 @@ export class PlaybackService {
       });
     });
 
-    if (loaded !== "file-loaded") {
+    if (loaded !== "file-loaded" || gen !== this.#generation) {
       ipc.close();
-      handle.kill("SIGTERM");
-      await handle.waitExit().catch(() => 0);
+      await this.#terminate(handle);
       return false;
     }
 
@@ -468,6 +497,7 @@ export class PlaybackService {
     });
     ipc.onEvent("end-file", (msg) => {
       if (msg.reason === "eof") this.#handleEof(current);
+      else if (msg.reason === "error") this.#handleStreamError(current, msg);
     });
   }
 
@@ -486,12 +516,30 @@ export class PlaybackService {
     this.#setSnap({ status: "ended", timePos: this.#snap.duration, nextPlayable });
   }
 
+  /** Stream died after a successful load: save progress, surface a clear error, clean up. */
+  #handleStreamError(current: CurrentPlayback, msg: Record<string, unknown>): void {
+    if (this.#current !== current) return; // startup phase — the launch race handles it
+    this.#saveProgress(current);
+    this.#clearSaveTimer();
+    this.#current = null;
+    current.ipc.close();
+    void this.#terminate(current.handle);
+    const detail = typeof msg.error === "string" && msg.error ? msg.error : "the stream failed";
+    this.#setSnap({ status: "error", error: `Playback error: ${detail}` });
+  }
+
   #onExternalExit(current: CurrentPlayback): void {
     if (this.#current !== current) return;
-    this.#saveProgress(current);
     this.#clearSaveTimer();
     current.ipc.close();
     this.#current = null;
+    // Real mpv exits at EOF (no --keep-open): the ended snapshot + nextPlayable
+    // must survive process exit so Up Next can act on it.
+    if (current.eofHandled && this.#snap.status === "ended") {
+      this.#emit();
+      return;
+    }
+    this.#saveProgress(current);
     const volume = this.#snap.volume;
     this.#snap = idleSnapshot(volume);
     this.#emit();
@@ -515,21 +563,30 @@ export class PlaybackService {
     } catch {}
     // Close our end first: a peer that ignores `quit` must not block the exit wait.
     current.ipc.close();
-    const exited = await Promise.race([
-      current.handle.waitExit().then(() => "exited" as const),
-      new Promise<"timeout">((r) => setTimeout(() => r("timeout"), 2_000)),
-    ]);
-    if (exited === "timeout") {
-      current.handle.kill("SIGTERM");
-      await current.handle.waitExit().catch(() => 0);
-    }
+    const exited = await this.#waitExitBounded(current.handle, 1_000);
+    if (!exited) await this.#terminate(current.handle);
     const volume = this.#snap.volume;
     this.#snap = idleSnapshot(volume);
     this.#emit();
   }
 
-  async #resolveCandidates(titleId: number, playable: PlayableRow): Promise<string[]> {
-    const local = this.#localFileFor?.(playable.id);
+  /** Resolve true if the handle exits within `ms`, false on timeout. Never hangs forever. */
+  async #waitExitBounded(handle: MpvHandle, ms: number): Promise<boolean> {
+    return Promise.race([
+      handle.waitExit().then(() => true),
+      new Promise<boolean>((r) => setTimeout(() => r(false), ms)),
+    ]);
+  }
+
+  /** SIGTERM → bounded wait → SIGKILL → bounded wait. Always returns in ~2s max. */
+  async #terminate(handle: MpvHandle): Promise<void> {
+    handle.kill("SIGTERM");
+    if (await this.#waitExitBounded(handle, 1_000)) return;
+    handle.kill("SIGKILL");
+    await this.#waitExitBounded(handle, 1_000);
+  }
+
+  async #resolveCandidates(titleId: number, playable: PlayableRow): Promise<string[]> {    const local = this.#localFileFor?.(playable.id);
     if (local) return [local];
     const refs = this.#refs.listForTitle(titleId);
     const ref = refs.find((r) => r.manual) ?? refs[0];
@@ -558,14 +615,19 @@ export class PlaybackService {
   }
 
   #saveProgress(current: CurrentPlayback): void {
-    const { duration, timePos } = this.#snap;
-    if (duration <= 0) return;
-    const pct = (timePos / duration) * 100;
-    if (pct >= this.#settings.get().watchedAtPct) {
-      this.#watched.mark(current.titleId, current.playableId);
-      this.#progress.deleteForPlayable(current.playableId);
-    } else {
-      this.#progress.upsert(current.titleId, current.playableId, timePos, duration);
+    try {
+      const { duration, timePos } = this.#snap;
+      if (duration <= 0) return;
+      const pct = (timePos / duration) * 100;
+      if (pct >= this.#settings.get().watchedAtPct) {
+        this.#watched.mark(current.titleId, current.playableId);
+        this.#progress.deleteForPlayable(current.playableId);
+      } else {
+        this.#progress.upsert(current.titleId, current.playableId, timePos, duration);
+      }
+    } catch {
+      // Persistence failures (DB locked/full, FK race) degrade to a missed save —
+      // never crash the TUI from a timer/socket callback and orphan mpv.
     }
   }
 

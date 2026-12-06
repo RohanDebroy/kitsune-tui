@@ -2,7 +2,7 @@ import { createServer, type Server, type Socket } from "node:net";
 import { unlinkSync } from "node:fs";
 import type { MpvHandle, MpvLauncher } from "../src/services/playback";
 
-export type FakeBehavior = "ok" | "exit-early";
+export type FakeBehavior = "ok" | "exit-early" | "error-early" | "ignore-term" | "slow-load";
 
 interface LaunchRecord {
   ipcSocket: string;
@@ -14,6 +14,7 @@ interface LaunchRecord {
 /** In-process fake mpv: unix-socket JSON IPC server speaking just enough of mpv's protocol. */
 export class FakeMpv {
   launches: LaunchRecord[] = [];
+  killSignals: string[][] = [];
   liveHandles = 0;
   maxLiveHandles = 0;
   servers: FakeMpvServer[] = [];
@@ -25,6 +26,7 @@ export class FakeMpv {
       launch: async (args: LaunchRecord): Promise<MpvHandle> => {
         const index = this.launches.length;
         this.launches.push({ ...args });
+        this.killSignals.push([]);
         this.liveHandles++;
         this.maxLiveHandles = Math.max(this.maxLiveHandles, this.liveHandles);
 
@@ -50,12 +52,22 @@ export class FakeMpv {
         }
 
         const server = new FakeMpvServer(args.ipcSocket);
+        server.errorEarly = behavior === "error-early";
+        server.ignoreQuit = behavior === "ignore-term";
+        server.fileLoadedDelayMs = behavior === "slow-load" ? 1_200 : 10;
         this.servers.push(server);
         server.onClose = finish;
         await server.ready;
         return {
           waitExit: () => exited,
-          kill: () => {
+          kill: (signal?: string) => {
+            this.killSignals[index]?.push(signal ?? "SIGTERM");
+            if (behavior === "ignore-term") {
+              if (signal === "SIGKILL") {
+                void server.close().then(finish);
+              }
+              return; // SIGTERM (and quit) ignored — wedged process
+            }
             void server.close().then(finish);
           },
         };
@@ -83,6 +95,9 @@ export class FakeMpvServer {
   paused = false;
   volume = 80;
   onClose: (() => void) | null = null;
+  errorEarly = false;
+  ignoreQuit = false;
+  fileLoadedDelayMs = 10;
   #server: Server;
   #sockets = new Set<Socket>();
   #buffer = "";
@@ -112,8 +127,12 @@ export class FakeMpvServer {
     });
     socket.on("close", () => this.#sockets.delete(socket));
     socket.on("error", () => {});
+    if (this.errorEarly) {
+      setTimeout(() => this.#send({ event: "end-file", reason: "error", error: "HTTP 403 segment" }), 10);
+      return;
+    }
     // mpv emits file-loaded after the file is ready — shortly after connect.
-    setTimeout(() => this.#send({ event: "file-loaded" }), 10);
+    setTimeout(() => this.#send({ event: "file-loaded" }), this.fileLoadedDelayMs);
   }
 
   #onLine(line: string): void {
@@ -144,7 +163,7 @@ export class FakeMpvServer {
       this.volume = b;
       this.#sendProp("volume", this.volume);
     }
-    if (op === "quit") {
+    if (op === "quit" && !this.ignoreQuit) {
       // Real mpv exits on quit: drop connections and shut the server down.
       setTimeout(() => {
         void this.closeFromOutside();
@@ -190,10 +209,18 @@ export class FakeMpvServer {
     this.#sendProp("time-pos", sec);
   }
 
+  emitError(message: string): void {
+    this.#send({ event: "end-file", reason: "error", error: message });
+  }
+
   emitEof(): void {
     this.timePos = this.duration;
     this.#sendProp("time-pos", this.timePos);
     this.#send({ event: "end-file", reason: "eof" });
+    // Real mpv (no --keep-open) terminates at EOF — emulate shortly after.
+    setTimeout(() => {
+      void this.closeFromOutside();
+    }, 30);
   }
 
   /** Simulate the user closing the mpv window: sockets die, server goes away. */

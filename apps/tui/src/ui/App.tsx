@@ -84,12 +84,15 @@ export function App(props: { services: AppServices; onQuit: () => void }): React
     setSearchFocused(false);
   };
 
-  // EOF with a next episode → Up Next overlay (once per ended playable).
+  // EOF with a next episode → Up Next overlay (once per ended playable; reset when leaving "ended"
+  // so replaying the same episode to EOF fires it again).
   useEffect(() => {
     if (snap.status === "ended" && snap.nextPlayable && screenName === "player" && endedForRef.current !== snap.playableId) {
       endedForRef.current = snap.playableId;
       setUpNextSeconds(8);
       dispatch({ type: "open", screen: { name: "upnext" } });
+    } else if (snap.status !== "ended") {
+      endedForRef.current = null;
     }
   }, [snap.status, snap.nextPlayable, snap.playableId, screenName]);
 
