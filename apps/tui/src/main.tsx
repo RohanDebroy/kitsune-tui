@@ -8,6 +8,7 @@ import { Aggregator, BrowserFetcher, FetchFetcher, Registry, ResilientFetcher } 
 import { createLuciferProvider } from "@tui-stream/provider-lucifer";
 import {
   DEFAULT_DB_PATH,
+  FeedCacheRepo,
   openDb,
   PlayableRepo,
   ProgressRepo,
@@ -15,11 +16,15 @@ import {
   ProviderStateRepo,
   runMigrations,
   SettingsRepo,
+  ShelfLayoutRepo,
   TitleRepo,
   WatchedRepo,
+  WatchlistRepo,
 } from "@tui-stream/storage";
 import { SearchService } from "./services/search";
 import { DetailsService } from "./services/details";
+import { FeedService } from "./services/feed";
+import { HomeService } from "./services/home";
 import { PlaybackService } from "./services/playback";
 import { App } from "./ui/App";
 
@@ -60,23 +65,26 @@ export async function runTui(): Promise<void> {
     const settings = new SettingsRepo(db);
     const refs = new ProviderRefRepo(db);
     const playables = new PlayableRepo(db);
+    const progress = new ProgressRepo(db);
+    const watched = new WatchedRepo(db);
+    const watchlist = new WatchlistRepo(db);
+    const shelves = new ShelfLayoutRepo(db);
     const search = new SearchService({ aggregator, titles, providerId: luciferProvider.id });
     const details = new DetailsService({ aggregator, titles, refs, playables });
-    const playback = new PlaybackService({
+    const playback = new PlaybackService({ aggregator, titles, refs, playables, progress, watched, settings });
+    const feed = new FeedService({
       aggregator,
       titles,
-      refs,
-      playables,
-      progress: new ProgressRepo(db),
-      watched: new WatchedRepo(db),
-      settings,
+      feedCache: new FeedCacheRepo(db),
+      providerId: luciferProvider.id,
     });
+    const home = new HomeService({ titles, playables, progress, watched, watchlist, shelves, feed });
 
     renderer = await createCliRenderer();
     const root = createRoot(renderer);
     root.render(
       <App
-        services={{ search, settings, details, playback, queueCount: 0 }}
+        services={{ search, settings, shelves, details, playback, home, queueCount: 0 }}
         onQuit={() => {
           void playback
             .stop()

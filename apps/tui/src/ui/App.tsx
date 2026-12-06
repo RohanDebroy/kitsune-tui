@@ -1,8 +1,9 @@
 import { useKeyboard } from "@opentui/react";
 import { useEffect, useReducer, useRef, useState, type ReactNode } from "react";
-import type { SettingsRepo } from "@tui-stream/storage";
+import type { SettingsRepo, ShelfLayoutRepo } from "@tui-stream/storage";
 import { SearchService } from "../services/search";
 import { DetailsService } from "../services/details";
+import type { HomeService, ShelfCard } from "../services/home";
 import type { PlaybackService, PlaybackSnapshot } from "../services/playback";
 import { keyToAction } from "./keys";
 import { PlayerScreen, UpNextScreen } from "./player";
@@ -12,8 +13,10 @@ import { initialUiState, uiReducer, type TabName } from "./state";
 export interface AppServices {
   search: SearchService;
   settings: SettingsRepo;
+  shelves: ShelfLayoutRepo;
   details: DetailsService;
   playback: PlaybackService;
+  home: HomeService;
   queueCount: number;
 }
 
@@ -25,7 +28,7 @@ const TABS: { name: TabName; label: string; key: string }[] = [
 ];
 
 const FOOTER_HINTS: Record<string, string> = {
-  home: "1-4 tabs · / search · ? help · q quit",
+  home: "enter play · i info · a watchlist · d download · ↑↓ shelf · ←→ card · esc back",
   search: "type to search · ↑↓ move · enter open · ctrl+p play next · esc back · ? help",
   queue: "space pause · x cancel · r retry · esc back",
   settings: "↑↓ choose · ←→/enter change · esc back",
@@ -69,6 +72,14 @@ export function App(props: { services: AppServices; onQuit: () => void }): React
   };
   const handlePlayNext = async (titleId: number) => {
     await playback.playNextForTitle(titleId);
+    openPlayer();
+  };
+  const handlePlayCard = async (card: ShelfCard) => {
+    if (card.playableId !== null) {
+      await playback.playPlayable(card.titleId, card.playableId);
+    } else {
+      await playback.playNextForTitle(card.titleId);
+    }
     openPlayer();
   };
   const handleUpNextPlayNow = () => {
@@ -171,7 +182,16 @@ export function App(props: { services: AppServices; onQuit: () => void }): React
         {showNowPlaying ? <text> ▶ {snap.titleName} EP{snap.episodeLabel}</text> : null}
       </box>
       <box flexGrow={1}>
-        {screenName === "home" ? <HomeScreen /> : null}
+        {screenName === "home" ? (
+          <HomeScreen
+            service={props.services.home}
+            onPlayCard={(card) => void handlePlayCard(card)}
+            onOpenDetails={(titleId) => {
+              dispatch({ type: "open", screen: { name: "details", titleId } });
+              setSearchFocused(false);
+            }}
+          />
+        ) : null}
         {screenName === "search" ? (
           <SearchScreen
             service={props.services.search}
@@ -184,7 +204,7 @@ export function App(props: { services: AppServices; onQuit: () => void }): React
           />
         ) : null}
         {screenName === "queue" ? <QueueScreen /> : null}
-        {screenName === "settings" ? <SettingsScreen settings={props.services.settings} /> : null}
+        {screenName === "settings" ? <SettingsScreen settings={props.services.settings} shelves={props.services.shelves} /> : null}
         {screenName === "details" ? (
           <DetailsScreen
             service={props.services.details}

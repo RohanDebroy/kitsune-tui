@@ -1,6 +1,7 @@
 import { useKeyboard, useTerminalDimensions } from "@opentui/react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { Settings, SettingsRepo, TitleRow } from "@tui-stream/storage";
+import type { Settings, SettingsRepo, ShelfLayoutRepo, ShelfLayoutRow, TitleRow } from "@tui-stream/storage";
+import { SHELF_LABELS } from "@tui-stream/storage";
 import { debounce, type SearchService } from "../services/search";
 import { type DetailsService, type DetailsView } from "../services/details";
 import type { HomeLoad, HomeService, ShelfCard } from "../services/home";
@@ -355,33 +356,59 @@ function formatRow(key: SettingsRowKey, settings: Settings): string {
   }
 }
 
-export function SettingsScreen(props: { settings: SettingsRepo }) {
+export function SettingsScreen(props: { settings: SettingsRepo; shelves?: ShelfLayoutRepo }) {
   const [values, setValues] = useState<Settings>(() => props.settings.get());
+  const [layout, setLayout] = useState<ShelfLayoutRow[]>(() => props.shelves?.getLayout() ?? []);
   const [selected, setSelected] = useState(0);
+
+  const shelfRows = layout.map((s) => ({ key: `shelf:${s.shelfId}`, label: SHELF_LABELS[s.shelfId] ?? s.shelfId }));
+  const rows: { key: string; label: string }[] = [
+    ...SETTINGS_ROWS.map((r) => ({ key: r.key as string, label: r.label })),
+    ...shelfRows,
+  ];
+
+  const formatAny = (key: string): string => {
+    if (key.startsWith("shelf:")) {
+      const row = layout.find((s) => s.shelfId === key.slice("shelf:".length));
+      return row?.enabled ? "on" : "off";
+    }
+    return formatRow(key as SettingsRowKey, values);
+  };
+
+  const apply = (dir: 1 | -1) => {
+    const row = rows[selected];
+    if (!row) return;
+    if (row.key.startsWith("shelf:")) {
+      const shelfId = row.key.slice("shelf:".length);
+      const current = layout.find((s) => s.shelfId === shelfId);
+      props.shelves?.setEnabled(shelfId, !(current?.enabled ?? true));
+      setLayout(props.shelves?.getLayout() ?? layout);
+    } else {
+      setValues(props.settings.set(cycleSetting(values, row.key as SettingsRowKey, dir)));
+    }
+  };
 
   useKeyboard((key) => {
     if (key.name === "down" || key.name === "j") {
-      setSelected((s) => (s + 1) % SETTINGS_ROWS.length);
+      setSelected((s) => (s + 1) % rows.length);
     } else if (key.name === "up" || key.name === "k") {
-      setSelected((s) => (s + SETTINGS_ROWS.length - 1) % SETTINGS_ROWS.length);
+      setSelected((s) => (s + rows.length - 1) % rows.length);
     } else if (key.name === "right" || key.name === "l" || key.name === "enter" || key.name === "return" || key.name === "space") {
-      const row = SETTINGS_ROWS[selected]!;
-      setValues(props.settings.set(cycleSetting(values, row.key, 1)));
+      apply(1);
     } else if (key.name === "left" || key.name === "h") {
-      const row = SETTINGS_ROWS[selected]!;
-      setValues(props.settings.set(cycleSetting(values, row.key, -1)));
+      apply(-1);
     }
   });
 
   return (
     <box flexDirection="column" padding={1}>
       <text>Settings — ↑↓ choose · ←→/enter change (saved immediately)</text>
-      {SETTINGS_ROWS.map((row, i) => (
+      {rows.map((row, i) => (
         <text key={row.key}>
           {i === selected ? "▶ " : "  "}
           {row.label}
           {"  "}
-          {formatRow(row.key, values)}
+          {formatAny(row.key)}
         </text>
       ))}
       <text>Images: {values.imageMode} · Download dir: {values.downloadDir}</text>

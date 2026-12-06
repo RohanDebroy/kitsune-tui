@@ -5,11 +5,13 @@ import { join } from "node:path";
 import { testRender } from "@opentui/react/test-utils";
 import { Aggregator, Registry, type Fetcher, type PageData, type Provider } from "@tui-stream/core";
 import { createLuciferProvider } from "@tui-stream/provider-lucifer";
-import { openDb, runMigrations, PlayableRepo, ProgressRepo, ProviderRefRepo, SettingsRepo, TitleRepo, WatchedRepo } from "@tui-stream/storage";
+import { openDb, runMigrations, FeedCacheRepo, PlayableRepo, ProgressRepo, ProviderRefRepo, SettingsRepo, ShelfLayoutRepo, TitleRepo, WatchedRepo, WatchlistRepo } from "@tui-stream/storage";
 import { App, type AppServices } from "../src/ui/App";
 import { SearchService } from "../src/services/search";
 import { DetailsService } from "../src/services/details";
 import { PlaybackService } from "../src/services/playback";
+import { FeedService } from "../src/services/feed";
+import { HomeService } from "../src/services/home";
 import { FakeMpv } from "./fake-mpv";
 import { readFileSync } from "node:fs";
 
@@ -50,12 +52,29 @@ function makeServices(): AppServices {
     socketPath: () => join(tmpdir(), `tui-stream-test-${Date.now()}-${Math.random()}.sock`),
     saveIntervalMs: 40,
   });
-  return { search, settings, details, playback, queueCount: 0 };
+  const shelves = new ShelfLayoutRepo(db);
+  const home = new HomeService({
+    titles: new TitleRepo(db),
+    playables: new PlayableRepo(db),
+    progress: new ProgressRepo(db),
+    watched: new WatchedRepo(db),
+    watchlist: new WatchlistRepo(db),
+    shelves,
+    feed: new FeedService({
+      aggregator,
+      titles: new TitleRepo(db),
+      feedCache: new FeedCacheRepo(db),
+      providerId: "lucifer-donghua",
+    }),
+  });
+  return { search, settings, shelves, details, playback, home, queueCount: 0 };
 }
 
 test("shell shows header tabs and home empty state at 80x24", async () => {
   const setup = await testRender(<App services={makeServices()} onQuit={() => {}} />, { width: 80, height: 24 });
   try {
+    await setup.renderOnce();
+    await new Promise((r) => setTimeout(r, 250)); // HomeService.load() settles (dead fetcher → empty)
     await setup.renderOnce();
     const frame = setup.captureCharFrame();
     expect(frame).toContain("ANIME-TUI");
@@ -63,7 +82,7 @@ test("shell shows header tabs and home empty state at 80x24", async () => {
     expect(frame).toContain("Search");
     expect(frame).toContain("Queue");
     expect(frame).toContain("Settings");
-    expect(frame).toMatch(/Continue Watching/);
+    expect(frame).toContain("Nothing here yet");
   } finally {
     setup.renderer.destroy();
   }
@@ -73,11 +92,13 @@ test("shell renders without crashing at 40x10", async () => {
   const setup = await testRender(<App services={makeServices()} onQuit={() => {}} />, { width: 40, height: 10 });
   try {
     await setup.renderOnce();
+    await new Promise((r) => setTimeout(r, 250));
+    await setup.renderOnce();
     const frame = setup.captureCharFrame();
     expect(frame.length).toBeGreaterThan(0);
     // Header text truncates at 40 cols (cosmetic); the requirement is: renders, no throw, body+footer present.
-    expect(frame).toContain("Continue Watching");
-    expect(frame).toContain("1-4 tabs");
+    expect(frame).toContain("Nothing here yet");
+    expect(frame).toContain("enter play");
   } finally {
     setup.renderer.destroy();
   }
@@ -96,6 +117,7 @@ test("pressing '?' shows the help overlay; pressing '4' opens settings with pers
     const frame = setup.captureCharFrame();
     expect(frame).toContain("Settings");
     expect(frame).toContain("85%"); // persisted watchedAtPct seeded in makeServices
+    expect(frame).toContain("Latest Release"); // shelf toggle row
   } finally {
     setup.renderer.destroy();
   }
@@ -123,6 +145,7 @@ test("search flow: typing a query then Enter opens details with episode rows", a
   const fakeFetcher: Fetcher = {
     async get(url: string) {
       if (url.startsWith(`${ORIGIN}/wp-json/`)) return page(url, fixture("wp-search.json"));
+      if (url === `${ORIGIN}/`) return page(url, fixture("home-page.html"));
       if (url === `${ORIGIN}/anime/the-great-ruler-2023/`) return page(url, fixture("hub-page.html"));
       if (url.includes("the-great-ep-")) return page(url, fixture("episode-page.html"));
       if (url.includes("the-great-ruler-da-zhuzai-episode-")) return page(url, fixture("episode-page.html"));
@@ -159,6 +182,21 @@ test("search flow: typing a query then Enter opens details with episode rows", a
       mpvAvailable: true,
       socketPath: () => join(tmpdir(), `tui-stream-flow-${Date.now()}-${Math.random()}.sock`),
       saveIntervalMs: 40,
+    }),
+    shelves: new ShelfLayoutRepo(db),
+    home: new HomeService({
+      titles: new TitleRepo(db),
+      playables: new PlayableRepo(db),
+      progress: new ProgressRepo(db),
+      watched: new WatchedRepo(db),
+      watchlist: new WatchlistRepo(db),
+      shelves: new ShelfLayoutRepo(db),
+      feed: new FeedService({
+        aggregator,
+        titles: new TitleRepo(db),
+        feedCache: new FeedCacheRepo(db),
+        providerId: "lucifer-donghua",
+      }),
     }),
     queueCount: 0,
   };
@@ -209,6 +247,7 @@ test("Up Next overlay fires again when the same episode is replayed to EOF", asy
   const fakeFetcher: Fetcher = {
     async get(url: string) {
       if (url.startsWith(`${ORIGIN}/wp-json/`)) return page(url, fixture("wp-search.json"));
+      if (url === `${ORIGIN}/`) return page(url, fixture("home-page.html"));
       if (url === `${ORIGIN}/anime/the-great-ruler-2023/`) return page(url, fixture("hub-page.html"));
       if (url.includes("the-great-ep-") || url.includes("the-great-ruler-da-zhuzai-episode-")) return page(url, fixture("episode-page.html"));
       return { status: 404, finalUrl: url, html: "", headers: {} };
@@ -273,6 +312,21 @@ test("Up Next overlay fires again when the same episode is replayed to EOF", asy
       playables: new PlayableRepo(db),
     }),
     playback: stubPlayback,
+    shelves: new ShelfLayoutRepo(db),
+    home: new HomeService({
+      titles: new TitleRepo(db),
+      playables: new PlayableRepo(db),
+      progress: new ProgressRepo(db),
+      watched: new WatchedRepo(db),
+      watchlist: new WatchlistRepo(db),
+      shelves: new ShelfLayoutRepo(db),
+      feed: new FeedService({
+        aggregator,
+        titles: new TitleRepo(db),
+        feedCache: new FeedCacheRepo(db),
+        providerId: "lucifer-donghua",
+      }),
+    }),
     queueCount: 0,
   };
 
