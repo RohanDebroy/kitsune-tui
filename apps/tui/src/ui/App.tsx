@@ -26,7 +26,7 @@ const FOOTER_HINTS: Record<string, string> = {
   search: "type to search · ↑↓ move · enter open · esc back · ? help",
   queue: "space pause · x cancel · r retry · esc back",
   settings: "↑↓ choose · ←→/enter change · esc back",
-  details: "↑↓ episode · enter play (Phase 3) · d download (Phase 6) · r refresh · esc back",
+  details: "↑↓ episode · g/G first/last · enter play (Phase 3) · d download (Phase 6) · r refresh · esc back",
 };
 
 function HelpOverlay() {

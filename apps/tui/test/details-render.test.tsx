@@ -84,8 +84,7 @@ test("pressing Enter on an episode shows the Phase 3 toast (no crash)", async ()
   }
 });
 
-test("pressing 'r' force-refreshes episodes even when cache stamps are fresh", async () => {
-  let playablesCalls = 0;
+test("pressing 'r' force-refreshes episodes even when cache stamps are fresh", async () => {  let playablesCalls = 0;
   const provider: Provider = {
     id: "lucifer-donghua",
     name: "Lucifer Donghua",
@@ -112,6 +111,71 @@ test("pressing 'r' force-refreshes episodes even when cache stamps are fresh", a
     const frame = setup.captureCharFrame();
     expect(playablesCalls).toBe(1);
     expect(frame).toContain("99");
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("52-episode list windows at 80x24: first window shows ep1+meta, G jumps to last window, g back to top", async () => {
+  const path = join(mkdtempSync(join(tmpdir(), "tui-stream-window-")), "app.db");
+  const db = openDb(path);
+  runMigrations(db);
+  const titles = new TitleRepo(db);
+  const refs = new ProviderRefRepo(db);
+  const playables = new PlayableRepo(db);
+  const title = titles.upsertByProviderRef("lucifer-donghua", {
+    kind: "anime",
+    name: "The Great Ruler [Da Zhuzai]",
+    externalId: "https://luciferdonghua.in/anime/the-great-ruler-2023/",
+  });
+  const nowIso = new Date().toISOString();
+  titles.setDetailsFetchedAt(title.id, nowIso);
+  playables.replaceForTitle(
+    title.id,
+    "lucifer-donghua",
+    Array.from({ length: 52 }, (_, i) => ({ externalRef: `https://x/ep-${i + 1}/`, label: String(i + 1), number: i + 1 })),
+    nowIso,
+  );
+  const dead: Provider = {
+    id: "lucifer-donghua",
+    name: "Lucifer Donghua",
+    kinds: new Set(["anime"]),
+    capabilities: new Set(["DETAILS", "PLAYABLES"]),
+    details: async () => {
+      throw new Error("unused (fresh cache)");
+    },
+    playables: async () => {
+      throw new Error("unused (fresh cache)");
+    },
+  };
+  const service = new DetailsService({
+    aggregator: new Aggregator(new Registry([{ provider: dead, priority: 1, enabled: true }])),
+    titles,
+    refs,
+    playables,
+  });
+
+  const setup = await testRender(<DetailsScreen service={service} titleId={title.id} />, { width: 80, height: 24 });
+  try {
+    await setup.renderOnce();
+    await new Promise((r) => setTimeout(r, 50));
+    await setup.renderOnce();
+    let frame = setup.captureCharFrame();
+    expect(frame).toContain("The Great Ruler [Da Zhuzai]");
+    expect(frame).toContain("52 episodes");
+    expect(frame).toContain("▶ 1 ○");
+    expect(frame).toContain("more below");
+
+    setup.mockInput.pressKey("G");
+    await setup.renderOnce();
+    frame = setup.captureCharFrame();
+    expect(frame).toContain("52 ○");
+    expect(frame).toContain("more above");
+
+    setup.mockInput.pressKey("g");
+    await setup.renderOnce();
+    frame = setup.captureCharFrame();
+    expect(frame).toContain("▶ 1 ○");
   } finally {
     setup.renderer.destroy();
   }

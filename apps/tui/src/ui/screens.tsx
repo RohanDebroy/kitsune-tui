@@ -1,8 +1,20 @@
-import { useKeyboard } from "@opentui/react";
+import { useKeyboard, useTerminalDimensions } from "@opentui/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Settings, SettingsRepo, TitleRow } from "@tui-stream/storage";
 import { debounce, type SearchService } from "../services/search";
 import { type DetailsService, type DetailsView } from "../services/details";
+
+/**
+ * Slice a long list around the cursor so it fits the terminal. Without this,
+ * OpenTUI clips overflow rows unpredictably (episodes at both ends vanish).
+ */
+export function windowedSlice<T>(items: T[], cursor: number, visible: number): { slice: T[]; start: number } {
+  const v = Math.max(1, visible);
+  if (items.length <= v) return { slice: items, start: 0 };
+  const half = Math.floor(v / 2);
+  const start = Math.min(Math.max(0, cursor - half), items.length - v);
+  return { slice: items.slice(start, start + v), start };
+}
 
 /** Phase 1 Home: empty states only — hero/shelves arrive in Phase 4 (spec §8). */
 export function HomeScreen() {
@@ -31,6 +43,9 @@ export function SearchScreen(props: { service: SearchService; focused: boolean; 
     if (key.name === "up") setSelected((s) => Math.max(0, s - 1));
     else if (key.name === "down") setSelected((s) => Math.min(Math.max(0, results.length - 1), s + 1));
   });
+  const { height: searchHeight } = useTerminalDimensions();
+  const visibleResults = Math.max(3, searchHeight - 8);
+  const { slice: resultSlice, start: resultStart } = windowedSlice(results, selected, visibleResults);
 
   const runSearch = useMemo(
     () =>
@@ -78,14 +93,23 @@ export function SearchScreen(props: { service: SearchService; focused: boolean; 
       ) : results.length === 0 ? (
         <text>No results.</text>
       ) : (
-        results.map((row, i) => (
-          <text key={row.id}>
-            {i === selected ? "▶ " : "  "}
-            {row.name}
-            {row.year ? ` (${row.year})` : ""}
-            {row.genres.length > 0 ? ` · ${row.genres.join(", ")}` : ""}
-          </text>
-        ))
+        <>
+          {resultStart > 0 ? <text>▲ {resultStart} more above</text> : null}
+          {resultSlice.map((row, idx) => {
+            const i = resultStart + idx;
+            return (
+              <text key={row.id}>
+                {i === selected ? "▶ " : "  "}
+                {row.name}
+                {row.year ? ` (${row.year})` : ""}
+                {row.genres.length > 0 ? ` · ${row.genres.join(", ")}` : ""}
+              </text>
+            );
+          })}
+          {resultStart + resultSlice.length < results.length ? (
+            <text>▼ {results.length - (resultStart + resultSlice.length)} more below</text>
+          ) : null}
+        </>
       )}
     </box>
   );
@@ -203,9 +227,14 @@ export function DetailsScreen(props: { service: DetailsService; titleId: number 
   }, [props.service, props.titleId]);
 
   const count = view?.playables.length ?? 0;
+  const { height } = useTerminalDimensions();
+  const visibleRows = Math.max(3, height - 8);
   useKeyboard((key) => {
-    if (key.name === "up" || key.name === "k") setCursor((c) => Math.max(0, c - 1));
-    else if (key.name === "down" || key.name === "j") setCursor((c) => Math.min(Math.max(0, count - 1), c + 1));
+    const name = key.shift && key.name === "g" ? "G" : key.name;
+    if (name === "up" || name === "k") setCursor((c) => Math.max(0, c - 1));
+    else if (name === "down" || name === "j") setCursor((c) => Math.min(Math.max(0, count - 1), c + 1));
+    else if (name === "g") setCursor(0);
+    else if (name === "G") setCursor(Math.max(0, count - 1));
     else if (key.name === "enter" || key.name === "return") setToast("Playback arrives in Phase 3 (mpv).");
     else if (key.name === "d") setToast("Downloads arrive in Phase 6.");
     else if (key.name === "r") {
@@ -240,6 +269,7 @@ export function DetailsScreen(props: { service: DetailsService; titleId: number 
 
   const { title, playables } = view;
   const refreshError = props.service.lastError();
+  const { slice, start } = windowedSlice(playables, cursor, visibleRows);
   return (
     <box flexDirection="column" padding={1}>
       <text>{title.name}</text>
@@ -251,12 +281,21 @@ export function DetailsScreen(props: { service: DetailsService; titleId: number 
       {playables.length === 0 ? (
         <text>No episodes found yet.</text>
       ) : (
-        playables.map((ep, i) => (
-          <text key={ep.id}>
-            {i === cursor ? "▶ " : "  "}
-            {ep.label} ○
-          </text>
-        ))
+        <>
+          {start > 0 ? <text>▲ {start} more above</text> : null}
+          {slice.map((ep, idx) => {
+            const i = start + idx;
+            return (
+              <text key={ep.id}>
+                {i === cursor ? "▶ " : "  "}
+                {ep.label} ○
+              </text>
+            );
+          })}
+          {start + slice.length < playables.length ? (
+            <text>▼ {playables.length - (start + slice.length)} more below</text>
+          ) : null}
+        </>
       )}
       {toast ? <text>{toast}</text> : null}
     </box>

@@ -156,7 +156,7 @@ test("search flow: typing a query then Enter opens details with episode rows", a
       if (frame.includes("52")) break;
     }
     expect(frame).toContain("Great Ruler");
-    expect(frame).toContain("52 episodes"); // meta line: DB-backed count after refresh (range entry expanded)
+    expect(frame).toContain("50 episodes"); // meta line: DB-backed count after refresh (single "1 to 3" row)
     expect(frame).toContain("52"); // episode 52 row (verbatim subtilte URL episode)
   } finally {
     setup.renderer.destroy();
