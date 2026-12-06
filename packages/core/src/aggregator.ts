@@ -39,6 +39,7 @@ type Tracked<T> = { ok: true; value: T } | { ok: false; error: Error };
 export class Aggregator {
   readonly #registry: Registry;
   readonly #timeoutMs: number;
+  readonly #searchTimeoutMs: number;
   readonly #callTimeoutMs: number;
   readonly #circuit: CircuitStore | undefined;
   readonly #circuitThreshold: number;
@@ -50,6 +51,7 @@ export class Aggregator {
     registry: Registry,
     opts?: {
       timeoutMs?: number;
+      searchTimeoutMs?: number;
       callTimeoutMs?: number;
       circuit?: CircuitStore;
       circuitThreshold?: number;
@@ -59,6 +61,9 @@ export class Aggregator {
   ) {
     this.#registry = registry;
     this.#timeoutMs = opts?.timeoutMs ?? 5_000;
+    // Search gets a larger budget: a challenged search waits on a browser solve
+    // (goto + CF wait, up to ~30s) before the fetcher can retry/fall back.
+    this.#searchTimeoutMs = opts?.searchTimeoutMs ?? 35_000;
     // Passthroughs (details/playables/feed/resolve) chain multiple fetches and may
     // involve a browser solve (10–30s), so they get a larger budget than fan-out.
     this.#callTimeoutMs = opts?.callTimeoutMs ?? 30_000;
@@ -72,7 +77,7 @@ export class Aggregator {
     const titles: SearchOutcome["titles"] = [];
     const errors: AggregatorError[] = [];
     const providers = this.#registry.list("SEARCH").filter((p) => p.search);
-    const results = await Promise.all(providers.map((p) => this.#tracked(p.id, () => p.search!(query, page))));
+    const results = await Promise.all(providers.map((p) => this.#tracked(p.id, () => p.search!(query, page), this.#searchTimeoutMs)));
     results.forEach((result, i) => {
       const provider = providers[i]!;
       if (!result.ok) {
@@ -152,7 +157,9 @@ export class Aggregator {
       return { ok: true, value };
     } catch (cause) {
       const error = toError(cause);
-      this.#recordFailure(providerId);
+      // Timeouts don't count toward the circuit: a slow browser warm-up must not
+      // lock out the very cookie it just earned (review Focus #1/#4 interaction).
+      if (!(error instanceof ProviderTimeoutError)) this.#recordFailure(providerId);
       return { ok: false, error };
     }
   }

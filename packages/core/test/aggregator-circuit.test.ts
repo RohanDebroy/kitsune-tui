@@ -132,8 +132,7 @@ test("playablesFor/feedFor/resolveFor passthroughs return provider data", async 
   expect((await agg.resolveFor("p", "https://x/ep-1/"))[0]?.provider).toBe("dailymotion");
 });
 
-test("passthroughs use callTimeoutMs (30s default class), not the 5s fan-out timeout", async () => {
-  const slowish = fakeProvider({
+test("passthroughs use callTimeoutMs (30s default class), not the 5s fan-out timeout", async () => {  const slowish = fakeProvider({
     id: "slowish",
     capabilities: new Set(["DETAILS"]),
     details: async (ref: string) => {
@@ -165,4 +164,45 @@ test("open circuit makes passthroughs throw CircuitOpenError without invoking th
   await expect(agg.detailsFor("bad", "https://x/show")).rejects.toThrow("down");
   await expect(agg.detailsFor("bad", "https://x/show")).rejects.toBeInstanceOf(CircuitOpenError);
   expect(detailsCalls).toBe(1);
+});
+
+test("search uses the larger searchTimeoutMs budget (browser-solve latency fits)", async () => {
+  const slowSearch = fakeProvider({
+    id: "slowsearch",
+    capabilities: new Set(["SEARCH"]),
+    search: async () => {
+      await new Promise((r) => setTimeout(r, 80));
+      return [dto("Slow Results")];
+    },
+  });
+  const agg = new Aggregator(new Registry([{ provider: slowSearch, priority: 1, enabled: true }]), {
+    timeoutMs: 20,
+    searchTimeoutMs: 1_000,
+  });
+  const outcome = await agg.search("q", 1);
+  expect(outcome.titles.map((t) => t.dto.name)).toEqual(["Slow Results"]);
+  expect(outcome.errors).toEqual([]);
+});
+
+test("timeouts do not count toward the circuit (warm-up timeouts must not lock out a warmed cookie)", async () => {
+  let calls = 0;
+  const hanging = fakeProvider({
+    id: "hanging",
+    capabilities: new Set(["SEARCH"]),
+    search: () => {
+      calls++;
+      return new Promise<TitleDTO[]>(() => {});
+    },
+  });
+  const agg = new Aggregator(new Registry([{ provider: hanging, priority: 1, enabled: true }]), {
+    searchTimeoutMs: 20,
+    circuit: new MapStore(),
+    circuitThreshold: 2,
+    now: () => 5_000_000,
+  });
+  for (let i = 0; i < 3; i++) {
+    const outcome = await agg.search("q", 1);
+    expect(outcome.errors[0]?.error).toBeInstanceOf(ProviderTimeoutError);
+  }
+  expect(calls).toBe(3); // never skipped as circuit-open
 });

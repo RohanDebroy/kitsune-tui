@@ -158,8 +158,7 @@ test("playables() ep-cards fallback when epMap is absent", async () => {
   expect(eps.map((e) => e.label)).toEqual(["1 to 3", "35", "51", "52"]);
 });
 
-test("resolve(): dailymotion candidate first, mirror servers after, deduped", async () => {
-  const { provider: p } = provider();
+test("resolve(): dailymotion candidate first, mirror servers after, deduped", async () => {  const { provider: p } = provider();
   const streams = await p.resolve!(EP35);
   expect(streams[0]?.provider).toBe("dailymotion");
   expect(streams[0]?.url).toContain("geo.dailymotion.com/player/xcj74.html?video=k1Gv7iBW1oYBBhzXTSi");
@@ -167,4 +166,22 @@ test("resolve(): dailymotion candidate first, mirror servers after, deduped", as
   expect(servers.map((s) => s.serverName)).toContain("ADS FREE");
   const urls = streams.map((s) => s.url);
   expect(new Set(urls).size).toBe(urls.length);
+});
+
+test("search REST fallback bounds the ?s= thumbnail enrichment (hanging page cannot eat results)", async () => {
+  const hangingFetcher: Fetcher = {
+    async post(url: string) {
+      return page(url, "", 500);
+    },
+    async get(url: string) {
+      if (url.includes("/wp-json/wp/v2/search")) return page(url, fixture("wp-search.json"));
+      if (url.includes("?s=")) return new Promise<PageData>(() => {}); // hangs forever
+      return page(url, "", 404);
+    },
+  };
+  const p = createLuciferProvider(hangingFetcher, { enrichmentTimeoutMs: 50 });
+  const started = Date.now();
+  const results = await p.search!("great ruler", 1);
+  expect(results.length).toBe(3);
+  expect(Date.now() - started).toBeLessThan(2_000);
 });

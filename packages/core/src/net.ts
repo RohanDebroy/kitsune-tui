@@ -67,14 +67,24 @@ export class CookieJar {
     }
   }
 
-  addSetCookieHeaders(headers: Headers): void {
+  addSetCookieHeaders(headers: Headers, requestUrl?: string): void {
     const custom = headers as unknown as { getSetCookie?: () => string[] };
     const list =
       typeof custom.getSetCookie === "function" ? custom.getSetCookie() : splitSetCookieHeader(headers.get("set-cookie"));
-    for (const raw of list) this.addSetCookie(raw);
+    // Host-only cookies (no Domain attribute) are scoped to the response host —
+    // never stored domain-less, where header() would send them to every origin.
+    let hostOnlyDomain: string | undefined;
+    if (requestUrl) {
+      try {
+        hostOnlyDomain = new URL(requestUrl).hostname.toLowerCase();
+      } catch {
+        hostOnlyDomain = undefined;
+      }
+    }
+    for (const raw of list) this.addSetCookie(raw, hostOnlyDomain);
   }
 
-  addSetCookie(raw: string): void {
+  addSetCookie(raw: string, hostOnlyDomain?: string): void {
     const segments = raw.split(";");
     const first = segments.shift();
     if (!first) return;
@@ -93,6 +103,7 @@ export class CookieJar {
       if (key === "domain" && value) cookie.domain = value;
       else if (key === "path" && value) cookie.path = value;
     }
+    if (!cookie.domain && hostOnlyDomain) cookie.domain = hostOnlyDomain;
 
     this.set(cookie);
   }
@@ -102,7 +113,7 @@ export class CookieJar {
     try {
       parsed = new URL(url);
     } catch {
-      return [...this.#cookies.values()].map((c) => `${c.name}=${c.value}`).join("; ");
+      return ""; // fail closed: never dump the whole jar at an unparseable URL
     }
 
     const host = parsed.hostname.toLowerCase();
@@ -183,7 +194,7 @@ export class FetchFetcher implements Fetcher {
         signal: AbortSignal.timeout(this.#timeoutMs),
       });
       const html = await response.text();
-      this.#jar.addSetCookieHeaders(response.headers);
+      this.#jar.addSetCookieHeaders(response.headers, response.url || url);
 
       const responseHeaders: Record<string, string> = {};
       response.headers.forEach((value, key) => {

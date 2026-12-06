@@ -44,7 +44,7 @@ test("search returns partial results, typed timeout for slow, error for broken, 
     { provider: broken, priority: 30, enabled: true },
     { provider: nosearch, priority: 1, enabled: true },
   ]);
-  const aggregator = new Aggregator(registry, { timeoutMs: 20 });
+  const aggregator = new Aggregator(registry, { timeoutMs: 20, searchTimeoutMs: 20 });
 
   const outcome = await aggregator.search("show", 1);
   expect(outcome.titles.map((t) => t.providerId)).toEqual(["fast"]);

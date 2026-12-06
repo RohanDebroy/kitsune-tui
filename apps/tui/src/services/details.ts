@@ -1,4 +1,4 @@
-import type { Aggregator, AggregatorError, FeedSpec } from "@tui-stream/core";
+import type { Aggregator, AggregatorError, FeedSpec, TitleDTO } from "@tui-stream/core";
 import type { PlayableRepo, ProviderRefRepo, TitleRepo, TitleRow, PlayableRow } from "@tui-stream/storage";
 
 export const DETAILS_TTL_MS = 60 * 60_000; // 1h (spec §3.4)
@@ -71,7 +71,7 @@ export class DetailsService {
 
       const nowIso = new Date(this.#now()).toISOString();
       const dto = await this.#aggregator.detailsFor(ref.provider, ref.externalId);
-      const row = this.#titles.upsertByProviderRef(ref.provider, dto);
+      const row = this.#titles.upsertByProviderRef(ref.provider, mergeDetailsDto(dto, this.#titles.get(titleId)));
       this.#titles.setDetailsFetchedAt(row.id, nowIso);
 
       const eps = await this.#aggregator.playablesFor(ref.provider, ref.externalId);
@@ -97,3 +97,27 @@ export class DetailsService {
 }
 
 export type { AggregatorError, PlayableRow, TitleRow };
+
+/**
+ * Merge a (possibly sparse) details DTO over the stored row: fields the DTO
+ * doesn't supply — genres, poster, kind, real name — are preserved, never
+ * wiped by a refresh (review finding: details DTOs carry no genres and
+ * lucifer details always reports kind "anime").
+ */
+function mergeDetailsDto(dto: TitleDTO, existing: TitleRow | null): TitleDTO {
+  if (!existing) return dto;
+  const merged: TitleDTO = {
+    ...dto,
+    kind: dto.kind !== "anime" || existing.kind === "anime" ? dto.kind : (existing.kind as TitleDTO["kind"]),
+    name: dto.name === "Unknown title" ? existing.name : dto.name,
+    poster: dto.poster ?? existing.poster,
+    banner: dto.banner ?? existing.banner,
+    synopsis: dto.synopsis ?? existing.synopsis,
+    status: dto.status ?? existing.status,
+    genres: dto.genres && dto.genres.length > 0 ? dto.genres : existing.genres,
+    aliases: dto.aliases && dto.aliases.length > 0 ? dto.aliases : existing.aliases,
+  };
+  const year = dto.year ?? existing.year;
+  if (year !== null) merged.year = year;
+  return merged;
+}

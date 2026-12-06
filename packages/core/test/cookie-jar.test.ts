@@ -34,3 +34,17 @@ test("constructor cookie header + absorb() replaces same name|domain|path", () =
   expect(header).not.toContain("cf_clearance=old");
   expect(header).toContain("other=1");
 });
+
+test("host-only Set-Cookie (no Domain attr) is scoped to the response host, never leaked", () => {
+  const jar = new CookieJar();
+  const headers = new Headers();
+  headers.set("set-cookie", "session=abc123; Path=/");
+  jar.addSetCookieHeaders(headers, "https://luciferdonghua.in/login");
+  expect(jar.header("https://luciferdonghua.in/watch/ep-1/")).toContain("session=abc123");
+  expect(jar.header("https://evil.example/")).toBe("");
+});
+
+test("header() with an unparseable URL returns empty (fail closed)", () => {
+  const jar = new CookieJar("cf_clearance=good");
+  expect(jar.header("not a url")).toBe("");
+});

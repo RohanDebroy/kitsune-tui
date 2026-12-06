@@ -16,6 +16,8 @@ export interface BrowserFetcherOptions {
   timeoutMs?: number;
   headless?: boolean;
   log?: (message: string) => void;
+  /** Test seam: inject a fake launcher instead of playwright-extra. Production code never sets this. */
+  launchBrowser?: () => Promise<unknown>;
 }
 
 const DEFAULT_UA =
@@ -28,8 +30,10 @@ export class BrowserFetcher implements BrowserSolver {
   readonly #timeoutMs: number;
   readonly #headless: boolean;
   readonly #log: (message: string) => void;
+  readonly #launchBrowser: (() => Promise<unknown>) | undefined;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   #browser: any = null;
+  #browserPromise: Promise<unknown> | null = null;
   #stealthApplied = false;
   #cookies: CookieLike[] = [];
 
@@ -38,6 +42,7 @@ export class BrowserFetcher implements BrowserSolver {
     this.#timeoutMs = opts?.timeoutMs ?? 30_000;
     this.#headless = opts?.headless ?? true;
     this.#log = opts?.log ?? (() => {});
+    this.#launchBrowser = opts?.launchBrowser;
   }
 
   cookies(): CookieLike[] {
@@ -46,6 +51,19 @@ export class BrowserFetcher implements BrowserSolver {
 
   async #ensureBrowser(): Promise<unknown> {
     if (this.#browser) return this.#browser;
+    // Memoize the in-flight launch: concurrent solves share ONE browser process.
+    this.#browserPromise ??= this.#launchOnce().catch((cause: unknown) => {
+      this.#browserPromise = null; // allow a later retry after a failed launch
+      throw cause;
+    });
+    return this.#browserPromise;
+  }
+
+  async #launchOnce(): Promise<unknown> {
+    if (this.#launchBrowser) {
+      this.#browser = await this.#launchBrowser();
+      return this.#browser;
+    }
 
     let module: Record<string, unknown>;
     try {
@@ -115,8 +133,8 @@ export class BrowserFetcher implements BrowserSolver {
       extraHTTPHeaders: { "accept-language": "en-US,en;q=0.9" },
     });
 
-    const page = await context.newPage();
     try {
+      const page = await context.newPage();
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       let response: any = null;
       try {
@@ -168,6 +186,12 @@ export class BrowserFetcher implements BrowserSolver {
   }
 
   async close(): Promise<void> {
+    // Await any in-flight launch first — otherwise a browser that finishes
+    // launching after close() would leak forever.
+    if (this.#browserPromise) {
+      await this.#browserPromise.catch(() => {});
+      this.#browserPromise = null;
+    }
     if (!this.#browser) return;
     const browser = this.#browser;
     this.#browser = null;

@@ -114,8 +114,9 @@ function finish(episodes: PlayableDTO[], startRef: string): PlayableDTO[] {
   return sortEpisodes(deduped);
 }
 
-export function createLuciferProvider(fetcher: Fetcher, opts?: { origin?: string }): Provider {
+export function createLuciferProvider(fetcher: Fetcher, opts?: { origin?: string; enrichmentTimeoutMs?: number }): Provider {
   const origin = (opts?.origin ?? "https://luciferdonghua.in").replace(/\/+$/, "");
+  const enrichmentTimeoutMs = opts?.enrichmentTimeoutMs ?? 3_000;
 
   async function discoverEpisodes(ref: string): Promise<PlayableDTO[]> {
     const entry = await fetcher.get(ref);
@@ -176,11 +177,15 @@ export function createLuciferProvider(fetcher: Fetcher, opts?: { origin?: string
     }
     const results = parseWordPressSearch(payload, origin);
 
-    // REST search has no images; the ?s= HTML page carries poster thumbnails keyed by title. Best-effort.
+    // REST search has no images; the ?s= HTML page carries poster thumbnails keyed by title. Best-effort,
+    // hard-bounded: a hanging enrichment page must never eat the search results budget.
     try {
-      const htmlPage = await fetcher.get(`${origin}/?s=${encodeURIComponent(query)}`);
-      if (htmlPage.status < 400) {
-        const thumbs = extractSearchThumbnails(htmlPage.html, htmlPage.finalUrl);
+      const enrichment = await Promise.race([
+        fetcher.get(`${origin}/?s=${encodeURIComponent(query)}`).catch(() => null),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), enrichmentTimeoutMs)),
+      ]);
+      if (enrichment && enrichment.status < 400) {
+        const thumbs = extractSearchThumbnails(enrichment.html, enrichment.finalUrl);
         for (const title of results) {
           const thumbnail = thumbs.get(title.name.trim().toLowerCase());
           if (thumbnail && !title.poster) title.poster = thumbnail;

@@ -117,14 +117,19 @@ CREATE TABLE IF NOT EXISTS downloads (
 );
 `;
 
-/** v2 (Phase 2): freshness timestamps for details/playables TTL (spec §3.4). Additive only. */
-export const MIGRATION_V2_SQL = `
-ALTER TABLE title ADD COLUMN details_fetched_at TEXT;
-ALTER TABLE playable ADD COLUMN fetched_at TEXT;
-`;
+/** v2 (Phase 2): freshness timestamps for details/playables TTL (spec §3.4). Additive only.
+ * Applied column-by-column with existence guards (see runMigrations) so a crash
+ * mid-step can never brick startup with "duplicate column". */
+function addColumnIfMissing(db: Database, table: string, column: string): void {
+  const cols = db.query<{ name: string }, []>(`PRAGMA table_info(${table})`).all().map((c) => c.name);
+  if (!cols.includes(column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} TEXT`);
+  }
+}
 
 /**
- * Idempotent migrations. Re-running on an existing DB preserves data (`CREATE TABLE IF NOT EXISTS`).
+ * Idempotent migrations, one transaction per version step (step + its version
+ * write commit together — a crash between steps re-runs only the missing step).
  * Throws if the DB was written by a newer schema version than this build understands.
  */
 export function runMigrations(db: Database): void {
@@ -143,11 +148,21 @@ export function runMigrations(db: Database): void {
     }
     existing = parsed;
   }
+
+  const setVersion = (v: number) =>
+    db.query("INSERT OR REPLACE INTO settings(key, value) VALUES('schema_version', ?)").run(String(v));
+
   if (existing < 1) {
-    db.exec(MIGRATION_V1_SQL);
+    db.transaction(() => {
+      db.exec(MIGRATION_V1_SQL);
+      setVersion(1);
+    })();
   }
   if (existing < 2) {
-    db.exec(MIGRATION_V2_SQL);
+    db.transaction(() => {
+      addColumnIfMissing(db, "title", "details_fetched_at");
+      addColumnIfMissing(db, "playable", "fetched_at");
+      setVersion(2);
+    })();
   }
-  db.query("INSERT OR REPLACE INTO settings(key, value) VALUES('schema_version', ?)").run(String(SCHEMA_VERSION));
 }

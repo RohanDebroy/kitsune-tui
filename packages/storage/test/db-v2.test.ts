@@ -44,8 +44,25 @@ test("fresh DB lands directly at v2 shape (columns exist)", () => {
   db.close();
 });
 
-test("runMigrations is idempotent at v2 (second run preserves data)", () => {
-  const db = openDb(tmpPath());
+test("partial v2 (column added, version still 1 — simulated crash mid-migration) recovers on next run", () => {
+  const path = tmpPath();
+  let db = openDb(path);
+  db.exec(MIGRATION_V1_SQL);
+  db.query("INSERT OR REPLACE INTO settings(key, value) VALUES('schema_version', '1')").run();
+  // Simulate ahalf-applied v2 from the old non-atomic runner:
+  db.exec("ALTER TABLE title ADD COLUMN details_fetched_at TEXT");
+  db.close();
+
+  db = openDb(path);
+  expect(() => runMigrations(db)).not.toThrow();
+  const version = db.query<{ value: string }, [string]>("SELECT value FROM settings WHERE key = ?").get("schema_version");
+  expect(version?.value).toBe("2");
+  const cols = db.query<{ name: string }, []>("PRAGMA table_info(playable)").all().map((c) => c.name);
+  expect(cols).toContain("fetched_at");
+  db.close();
+});
+
+test("runMigrations is idempotent at v2 (second run preserves data)", () => {  const db = openDb(tmpPath());
   runMigrations(db);
   runMigrations(db);
   const titles = new TitleRepo(db);

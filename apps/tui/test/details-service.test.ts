@@ -130,6 +130,28 @@ test("refresh failure → cached view still returned, lastError set, no throw", 
   expect(again.playables).toHaveLength(1);
 });
 
+test("refresh preserves richer stored metadata when the details DTO is sparse", async () => {
+  const sparse = fakeProvider({
+    details: async (ref: string) => ({ kind: "anime", name: "Unknown title", externalId: ref, poster: null }),
+  });
+  const { service, titles, title } = setup(sparse);
+  // Richer metadata learned earlier (e.g. from search): movie kind, genres, poster, real name.
+  titles.upsertByProviderRef("lucifer-donghua", {
+    kind: "movie",
+    name: "Great Show: The Movie",
+    genres: ["Drama"],
+    poster: "https://x/poster.webp",
+    externalId: "https://x/show",
+  });
+
+  await service.refresh(title.id);
+  const row = titles.get(title.id)!;
+  expect(row.genres).toEqual(["Drama"]);
+  expect(row.poster).toBe("https://x/poster.webp");
+  expect(row.kind).toBe("movie");
+  expect(row.name).toBe("Great Show: The Movie");
+});
+
 test("manual provider_ref wins over automatic when both exist", async () => {
   const seen: string[] = [];
   const recording = fakeProvider({
