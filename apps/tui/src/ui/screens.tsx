@@ -293,8 +293,9 @@ export function HomeScreen(props: {
         flexGrow={1}
         onMouseScroll={(e) => {
           if (props.inputLocked || !e.scroll) return;
+          // One item per wheel notch — real terminals aggregate trackpad deltas >1.
           const dir = e.scroll.direction === "down" ? 1 : e.scroll.direction === "up" ? -1 : 0;
-          if (dir !== 0) setFocusIdx((i) => clampIdx(i + dir * Math.max(1, e.scroll!.delta)));
+          if (dir !== 0) setFocusIdx((i) => clampIdx(i + dir));
         }}
       >
         {visibleRows.map((row, i) => {
