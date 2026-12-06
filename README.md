@@ -40,6 +40,10 @@ bun run dev        # launch the TUI
 
 The header dot shows provider health from the circuit breaker: green = healthy, amber = degraded (recent failures), red `(cooling …)` = circuit open and counting down. Transient toasts (bottom of screen) report playback failures, download completions/failures, and circuit-open transitions.
 
+## Homepage layout
+
+Redesigned 2026-12-06 (post-v1): a bordered hero panel (title/meta/synopsis left, poster right) above shelves separated by hairline dividers. Cards are fixed true-2:3 portraits — 16×12 cells (Continue Watching 18×14) — with one-line titles, episode badges, and progress bars on Continue Watching; focus brightens the card with a `▶` marker. On short terminals (<36 rows) sizes shrink proportionally (floors keep 80×24 unclipped). The old poster-size setting is retired.
+
 ## Phase 7 exit checklist
 
 - [x] Provider health marker from `provider_state`: green/amber/red + `(cooling …)` countdown, derived live each second
