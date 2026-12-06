@@ -843,7 +843,7 @@ test("App at 80x24/30/36/44: list + focus fit inside the real chrome", async () 
       expect(frame, `height ${height}`).toContain("50%"); // CW meta visible (not clipped)
       expect(frame, `height ${height}`).toContain("esc back"); // footer intact
 
-      setup.mockInput.pressArrow("down"); // hero B (NE) -> A (NE ep3)
+      setup.mockInput.pressArrow("left"); // NE hero B -> Continue Watching A
       await setup.renderOnce();
       const marker = setup.captureCharFrame().split("\n").find((l) => l.includes("▶") && l.includes("Progress"));
       expect(marker, `height ${height}`).toBeTruthy();

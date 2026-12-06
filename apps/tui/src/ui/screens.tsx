@@ -196,17 +196,18 @@ export function HomeScreen(props: {
   }
 
   const showPreview = width >= 90 && focused !== null;
-  const listW = width - 4 - (showPreview ? 36 : 0);
+  const listW = width - 4 - (showPreview ? 44 : 0);
 
   type Row =
     | { kind: "header"; shelf: Shelf; h: number }
     | { kind: "item"; shelf: Shelf; card: ShelfCard; itemIdx: number; h: number };
   const rows: Row[] = [];
   let itemCounter = 0;
-  for (const shelf of shelves) {
-    rows.push({ kind: "header", shelf, h: 1 });
+  shelves.forEach((shelf, shelfIdx) => {
+    // Header block: [blank before (except first shelf)] + title + blank after.
+    rows.push({ kind: "header", shelf, h: shelfIdx === 0 ? 2 : 3 });
     for (const card of shelf.cards) rows.push({ kind: "item", shelf, card, itemIdx: itemCounter++, h: 3 });
-  }
+  });
 
   // Window rows around the focused row fitting the content height (App chrome = 4 rows).
   const innerH = Math.max(1, height - 4 - (toast ? 1 : 0));
@@ -241,9 +242,13 @@ export function HomeScreen(props: {
         {visibleRows.map((row, i) => {
           if (row.kind === "header") {
             return (
-              <text key={`h:${row.shelf.id}`} fg="#5b6a7a">
-                {row.shelf.title}
-              </text>
+              <box key={`h:${row.shelf.id}`} flexDirection="column">
+                {i > 0 ? <box height={1} /> : null}
+                <text fg="#9fc2e8" attributes={createTextAttributes({ bold: true })}>
+                  {row.shelf.title}
+                </text>
+                <box height={1} />
+              </box>
             );
           }
           const { card, itemIdx } = row;
@@ -284,7 +289,7 @@ export function HomeScreen(props: {
                 </text>
                 <text fg={isFocused ? "#cfe0f2" : "#7d8ca3"}>
                   {truncate(
-                    `${card.badge ? `[${card.badge}] ` : ""}${card.progressPct !== null ? `${card.progressPct}%` : card.kind}`,
+                    `${card.badge ? `[${card.badge}] ` : ""}${card.progressPct !== null ? `${card.progressPct}%` : card.kind}${card.hasNewer ? " · NEW" : ""}`,
                     textW,
                   )}
                 </text>
@@ -301,7 +306,7 @@ export function HomeScreen(props: {
         {toast ? <text>{toast}</text> : null}
       </box>
       {showPreview && focusedCard ? (
-        <box flexDirection="column" width={34} paddingLeft={2}>
+        <box flexDirection="column" width={40} paddingLeft={2}>
           {props.images ? (
             <Poster
               service={props.images}
@@ -316,24 +321,30 @@ export function HomeScreen(props: {
               <text fg="#9fc2e8">{focusedCard.badge ?? focusedCard.kind}</text>
             </box>
           )}
+          <box height={1} />
           <text fg="#ffffff" attributes={createTextAttributes({ bold: true })}>
-            {truncate(focusedCard.titleName, 32)}
+            {truncate(focusedCard.titleName, 38)}
           </text>
-          <text fg="#9fb2c8">
-            {truncate(
-              [
-                focusedCard.badge ?? "",
-                focusedCard.year ? String(focusedCard.year) : "",
-                focusedCard.kind,
-                focusedCard.genres.join(", "),
-              ]
-                .filter(Boolean)
-                .join(" · "),
-              32,
-            )}
-          </text>
-          {focusedCard.synopsis?.trim()
-            ? wrapLines(focusedCard.synopsis.trim(), 32, 3).map((line, i) => (
+          {wrapLines(
+            [
+              focusedCard.badge ?? "",
+              focusedCard.year ? String(focusedCard.year) : "",
+              focusedCard.kind,
+              focusedCard.genres.join(", "),
+              focusedCard.hasNewer ? "NEW" : "",
+            ]
+              .filter(Boolean)
+              .join(" · "),
+            38,
+            2,
+          ).map((line, i) => (
+            <text key={i} fg="#9fb2c8">
+              {line}
+            </text>
+          ))}
+          {focusedCard.synopsis?.trim() && height > 31 ? <box height={1} /> : null}
+          {focusedCard.synopsis?.trim() && height > 31
+            ? wrapLines(focusedCard.synopsis.trim(), 38, Math.min(3, height - 31)).map((line, i) => (
                 <text key={i} fg="#7d8ca3">
                   {line}
                 </text>
@@ -341,6 +352,7 @@ export function HomeScreen(props: {
             : null}
           {focusedCard.progressPct !== null ? (
             <>
+              <box height={1} />
               <text fg="#3fb68b">
                 {"█".repeat(Math.max(0, Math.min(24, Math.round((24 * focusedCard.progressPct) / 100))))}
                 {"░".repeat(Math.max(0, 24 - Math.round((24 * focusedCard.progressPct) / 100)))}
@@ -350,6 +362,7 @@ export function HomeScreen(props: {
               </text>
             </>
           ) : null}
+          <box height={1} />
           <text fg="#5b6a7a">enter play · i info · a watchlist</text>
         </box>
       ) : null}

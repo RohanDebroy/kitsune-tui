@@ -109,11 +109,8 @@ test("↑↓ moves focus across items and section boundaries; ←/→ jump secti
   const { setup } = await renderHome(() => ({ service: w.service, played, opened: [] }));
   try {
     const markerLine = () => setup.captureCharFrame().split("\n").find((l) => l.includes("▶")) ?? "";
-    // initial: hero B in New Episodes
+    // initial: hero B in New Episodes (A skipped there — it's in CW with NEW tag)
     expect(markerLine()).toContain("Watchlist Show");
-    setup.mockInput.pressArrow("down"); // -> A (New Episodes, ep3)
-    await setup.renderOnce();
-    expect(markerLine()).toContain("Progress Show");
     setup.mockInput.pressArrow("down"); // -> B (My Watchlist)
     await setup.renderOnce();
     expect(markerLine()).toContain("Watchlist Show");
@@ -232,7 +229,7 @@ test("stale load resolution cannot overwrite a newer snapshot (generation guard)
   };
   const card = (name: string): ShelfCard => ({
     titleId: 1, titleName: name, kind: "anime", poster: null, badge: null, playableId: null, progressPct: null,
-    progressLabel: null, synopsis: null, year: null, genres: [],
+    progressLabel: null, hasNewer: false, synopsis: null, year: null, genres: [],
   });
   const snap = (name: string, staleFeeds: boolean): Load => ({
     hero: null,

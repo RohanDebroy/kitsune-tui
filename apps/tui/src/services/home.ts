@@ -22,6 +22,8 @@ export interface ShelfCard {
   progressPct: number | null;
   /** "12:34 / 24:10" resume position for Continue Watching cards; null elsewhere. */
   progressLabel: string | null;
+  /** CW only: a newer unwatched episode exists (tagged NEW; title skipped in New Episodes). */
+  hasNewer: boolean;
   /** Preview-pane fields (list model), from the title row when available. */
   synopsis: string | null;
   year: number | null;
@@ -131,6 +133,7 @@ export class HomeService {
             playableId: c.playableId,
             progressPct: null,
             progressLabel: null,
+            hasNewer: false,
             synopsis: c.synopsis,
             year: c.year,
             genres: c.genres,
@@ -168,6 +171,7 @@ export class HomeService {
             playableId: null,
             progressPct: null,
             progressLabel: null,
+            hasNewer: false,
             synopsis: row?.synopsis ?? null,
             year: row?.year ?? null,
             genres: row?.genres ?? [],
@@ -178,7 +182,20 @@ export class HomeService {
 
     const enabledIds = new Set(layout.map((s) => s.shelfId));
     const hero = this.#hero(candidates, shelves, watchlistSet, enabledIds.has("new-episodes"));
-    return { hero, shelves, staleFeeds, watchlistIds };
+    // CW/NE dedupe: a title being resumed shouldn't reappear in New Episodes —
+    // tag its CW card NEW instead (newer unwatched episode exists).
+    const cwShelf = shelves.find((s) => s.id === "continue-watching");
+    const neShelf = shelves.find((s) => s.id === "new-episodes");
+    if (cwShelf && neShelf) {
+      const neByTitle = new Map(neShelf.cards.map((c) => [c.titleId, c]));
+      for (const card of cwShelf.cards) {
+        const ne = neByTitle.get(card.titleId);
+        card.hasNewer = !!ne && ne.playableId !== null && ne.playableId !== card.playableId;
+      }
+      const cwTitles = new Set(cwShelf.cards.map((c) => c.titleId));
+      neShelf.cards = neShelf.cards.filter((c) => !cwTitles.has(c.titleId));
+    }
+    return { hero, shelves: shelves.filter((s) => s.cards.length > 0), staleFeeds, watchlistIds };
   }
 
   /** Refresh every enabled feed shelf in the background (FeedService dedupes in-flight). */
@@ -209,6 +226,7 @@ export class HomeService {
         progressPct: r.duration && r.duration > 0 ? Math.round((r.positionSec / r.duration) * 100) : null,
         progressLabel:
           r.duration && r.duration > 0 ? `${fmtClock(r.positionSec)} / ${fmtClock(r.duration)}` : null,
+        hasNewer: false,
         synopsis: title?.synopsis ?? null,
         year: title?.year ?? null,
         genres: title?.genres ?? [],
@@ -226,6 +244,7 @@ export class HomeService {
       playableId: null,
       progressPct: null,
       progressLabel: null,
+      hasNewer: false,
       synopsis: t.synopsis,
       year: t.year,
       genres: t.genres,
