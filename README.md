@@ -2,7 +2,7 @@
 
 A Netflix-style terminal streaming app: **Home is for watching** (Enter plays), **Search is for choosing** (Enter opens details), playback in mpv over IPC, downloads via a persistent yt-dlp queue, all tracking in one local SQLite database.
 
-> **Status: Phase 4 (Home) complete.** Streaming-style Home: hero pick (auto-focused Play) plus Continue Watching / New Episodes / My Watchlist local shelves and Lucifer feed shelves (Popular Today, Latest Release, Top Movies, Completed, Recommendation), TV-remote navigation with windowed shelves/cards, Enter-to-play per shelf, watchlist toggling (`a`), and shelf enable toggles in Settings. Local shelves render instantly from SQLite; feeds refresh in the background (30m SWR). Posters are Phase 5.
+> **Status: Phase 5 (Images) complete.** Posters render on Home cards, Details (poster + banner, `b` toggles), Search preview pane, and the Player screen via OpenTUI's native image support (Kitty/Sixel/half-block auto-detection, WebP decoding, scaling — our layer is a fetch-once disk cache, placeholders, and the imageMode/posterSize settings mapping). Downloads are Phase 6. See `docs/superpowers/specs/2026-12-06-tui-stream-design.md`.
 
 ## Run
 
@@ -47,6 +47,15 @@ Monorepo layout (dependency rule: UI → services → aggregator/storage; only `
 - `packages/core` — domain DTOs, Provider contract, Registry, Aggregator (circuit breaker), resilient fetching, generic site-parsing utilities
 - `packages/storage` — `bun:sqlite` (WAL), migrations, repositories
 - `providers/lucifer` — Lucifer Donghua adapter (live; parsers pinned by captured fixtures in `test/fixtures/`)
+
+## Phase 5 exit checklist
+
+- [x] Posters on Home cards, Details (poster + banner), Search preview, Player thumb
+- [x] Fetch-once disk cache (`~/.cache/tui-stream/images/`, LRU eviction by `cacheLimitMb`, clearable in Settings); repeat views never refetch
+- [x] Image mode setting live-mapped to OpenTUI protocols (auto/kitty/sixel/iterm2→auto/blocks/off); poster size setting affects card art
+- [x] Loading/error placeholders; no stale images on navigation/resize
+- [x] `bun test` and `bun run typecheck` green
+- [ ] Manual Ghostty visual check (kitty protocol appearance) — headless smoke verifies cache population only
 
 ## Phase 4 exit checklist
 
