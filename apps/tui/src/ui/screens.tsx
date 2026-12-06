@@ -224,8 +224,9 @@ export function HomeScreen(props: {
     for (const card of shelf.cards) rows.push({ kind: "item", shelf, card, itemIdx: itemCounter++, h: 4 });
   });
 
-  // Window rows around the focused row fitting the content height (App chrome = 4 rows).
-  const innerH = Math.max(1, height - 4 - (toast ? 1 : 0));
+  // Window rows around the focused row fitting the content height (App chrome = 5 rows:
+  // two-row header + border, footer rule + hints).
+  const innerH = Math.max(1, height - 5 - (toast ? 1 : 0));
   const focusRowIdx = Math.max(
     0,
     rows.findIndex((r) => r.kind === "item" && r.itemIdx === focusIdx),
@@ -247,12 +248,23 @@ export function HomeScreen(props: {
       grew = true;
     }
   }
+  // If the window starts at a section's first item, always include its header
+  // (dropping rows from the bottom if needed) — orphan items without their
+  // section header are disorienting, especially right below the hero/top.
+  if (lo > 0 && rows[lo]?.kind === "item" && rows[lo - 1]?.kind === "header") {
+    lo--;
+    used += rows[lo]!.h;
+    while (used > innerH && hi - 1 > focusRowIdx) {
+      hi--;
+      used -= rows[hi]!.h;
+    }
+  }
   const visibleRows = rows.slice(lo, hi);
 
   const focusedCard = focused?.card ?? null;
   // Preview poster height budgets against terminal height so the pane bottom
   // (progress + actions) never clips at common heights (24-29 rows).
-  const previewPosterH = Math.min(18, Math.max(9, height - 13));
+  const previewPosterH = Math.min(18, Math.max(9, height - 14));
   const previewPosterW = Math.round((previewPosterH * 4) / 3);
   const previewFilled =
     focusedCard && focusedCard.progressPct !== null
@@ -283,7 +295,7 @@ export function HomeScreen(props: {
     (focusedCard?.progressPct !== null && focusedCard ? 3 : 0) + // gap + bar + label
     2; // gap + actions hint
   const previewSynLines = focusedCard?.synopsis?.trim()
-    ? Math.max(0, Math.min(3, height - 4 - previewFixedRows - 1))
+    ? Math.max(0, Math.min(3, height - 5 - previewFixedRows - 1))
     : 0;
 
   return (

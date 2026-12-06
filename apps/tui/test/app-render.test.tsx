@@ -91,7 +91,8 @@ test("shell shows header tabs and home empty state at 80x24", async () => {
     await new Promise((r) => setTimeout(r, 250)); // HomeService.load() settles (dead fetcher → empty)
     await setup.renderOnce();
     const frame = setup.captureCharFrame();
-    expect(frame).toContain("ANIME-TUI");
+    expect(frame).toContain("TUI-STREAM");
+    expect(frame).not.toContain("ANIME-TUI");
     expect(frame).toContain("Home");
     expect(frame).toContain("Search");
     expect(frame).toContain("Queue");
@@ -879,6 +880,26 @@ test("App at 100x24: CW preview progress label visible inside chrome", async () 
     const frame = setup.captureCharFrame();
     expect(frame).toContain("10:00 / 20:00"); // preview resume label not clipped by chrome
     expect(frame).toContain("esc back");
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+// --- Two-row header: tabs clickable ---
+
+test("clicking a header tab switches screens", async () => {
+  const setup = await testRender(<App services={makeServices()} onQuit={() => {}} />, { width: 80, height: 24 });
+  try {
+    await setup.renderOnce();
+    // Tabs row is frame line 1 (brand row 0, tabs row 1, rule row 2).
+    // Home segment starts ~x=2; Search segment follows it.
+    await setup.mockMouse.click(10, 1); // Search segment (~x9-16)
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("Start typing"); // search screen
+
+    await setup.mockMouse.click(4, 1); // Home segment
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("Nothing here yet");
   } finally {
     setup.renderer.destroy();
   }

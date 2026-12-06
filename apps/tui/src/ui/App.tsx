@@ -1,3 +1,4 @@
+import { createTextAttributes } from "@opentui/core";
 import { useKeyboard } from "@opentui/react";
 import { useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import type { FeedCacheRepo, ProviderStateRepo, Settings, SettingsRepo, ShelfLayoutRepo } from "@tui-stream/storage";
@@ -274,20 +275,48 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
 
   return (
     <box flexDirection="column" width="100%" height="100%">
-      <box flexDirection="row" paddingLeft={1} border={["bottom"]} borderStyle="single" borderColor="#1c2735">
-        <text>ANIME-TUI </text>
-        {TABS.map((tab) => (
-          <text key={tab.name}>
-            {screenName === tab.name ? `[${tab.name === "queue" ? `Queue(${queueCount})` : tab.label}] ` : `${tab.name === "queue" ? `Queue(${queueCount})` : tab.label} `}
+      <box flexDirection="column" border={["bottom"]} borderStyle="single" borderColor="#1c2735">
+        <box flexDirection="row" paddingLeft={1} paddingRight={1}>
+          <text fg="#ffffff" attributes={createTextAttributes({ bold: true })}>
+            TUI-STREAM
           </text>
-        ))}
-        {healths.map((h) => (
-          <text key={h.id} fg={HEALTH_COLORS[h.status]}>
-            ● {h.label}
-            {h.status === "open" ? ` (cooling ${fmtCooling(h.cooldownRemainingSec)})` : h.status === "degraded" ? " (degraded)" : ""}{" "}
-          </text>
-        ))}
-        {showNowPlaying ? <text> ▶ {snap.titleName} EP{snap.episodeLabel}</text> : null}
+          <box flexGrow={1} />
+          {showNowPlaying ? <text fg="#9fc2e8">▶ {snap.titleName} EP{snap.episodeLabel} </text> : null}
+          {healths.slice(0, 2).map((h, i) => (
+            <text key={h.id} fg={HEALTH_COLORS[h.status]}>
+              {i > 0 ? "  " : ""}
+              ● {h.label}
+              {h.status === "open" ? ` (cooling ${fmtCooling(h.cooldownRemainingSec)})` : h.status === "degraded" ? " (degraded)" : ""}
+            </text>
+          ))}
+          {healths.length > 2 ? <text fg="#8b98a9"> +{healths.length - 2}</text> : null}
+        </box>
+        <box flexDirection="row" paddingLeft={1} gap={1} paddingBottom={1}>
+          {TABS.map((tab) => {
+            const active = screenName === tab.name;
+            const label = tab.name === "queue" ? `Queue${queueCount > 0 ? ` ·${queueCount}` : ""}` : tab.label;
+            return (
+              <box
+                key={tab.name}
+                paddingLeft={1}
+                paddingRight={1}
+                {...(active ? { backgroundColor: "#264f78" } : {})}
+                onMouseDown={(e) => {
+                  if (quitPrompt || e.button !== 0) return;
+                  dispatch({ type: "tab", tab: tab.name });
+                  setSearchFocused(tab.name === "search");
+                }}
+              >
+                <text
+                  fg={active ? "#ffffff" : "#8b98a9"}
+                  {...(active ? { attributes: createTextAttributes({ bold: true }) } : {})}
+                >
+                  {label}
+                </text>
+              </box>
+            );
+          })}
+        </box>
       </box>
       <box flexGrow={1}>
         {screenName === "home" ? (
