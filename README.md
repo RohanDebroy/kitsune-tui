@@ -2,7 +2,7 @@
 
 A Netflix-style terminal streaming app: **Home is for watching** (Enter plays), **Search is for choosing** (Enter opens details), playback in mpv over IPC, downloads via a persistent yt-dlp queue, all tracking in one local SQLite database.
 
-> **Status: Phase 5 (Images) complete.** Posters render on Home cards, Details (poster + banner, `b` toggles), Search preview pane, and the Player screen via OpenTUI's native image support (Kitty/Sixel/half-block auto-detection, WebP decoding, scaling — our layer is a fetch-once disk cache, placeholders, and the imageMode/posterSize settings mapping). Downloads are Phase 6. See `docs/superpowers/specs/2026-12-06-tui-stream-design.md`.
+> **Status: Phase 6 (Downloads) complete.** Persistent yt-dlp queue (pool of 2, live progress, pause/resume/cancel/retry/reorder) with a real Queue screen; Details multi-select (`space`, `d`/`D`); downloaded episodes play locally first. Quitting mid-download offers **continue detached** (relaunch reconciles and reattaches) or **stop & requeue**. See `docs/superpowers/specs/2026-12-06-tui-stream-design.md`.
 
 ## Run
 
@@ -29,7 +29,9 @@ bun run dev        # launch the TUI
 | `n` / `N` | Next / previous episode (Player) |
 | `s` / `a` | Cycle subtitles / audio (Player) |
 | `ctrl+p` | Play next unwatched (Search) |
-| `d` | Download — arrives in Phase 6 |
+| `d` / `D` | Download focused / selected episodes (Details) |
+| `space` | Pause/resume (Queue) · Select episode (Details) |
+| `x` / `r` / `K`/`J` / `c` | Cancel · Retry · Reorder · Clear finished (Queue) |
 | `?` | Help overlay |
 | `esc` | Back |
 | `q` | Quit |
@@ -47,6 +49,14 @@ Monorepo layout (dependency rule: UI → services → aggregator/storage; only `
 - `packages/core` — domain DTOs, Provider contract, Registry, Aggregator (circuit breaker), resilient fetching, generic site-parsing utilities
 - `packages/storage` — `bun:sqlite` (WAL), migrations, repositories
 - `providers/lucifer` — Lucifer Donghua adapter (live; parsers pinned by captured fixtures in `test/fixtures/`)
+
+## Phase 6 exit checklist
+
+- [x] Queue manager: pool of 2, persistent rows, live progress (log-tail parsing), pause/resume/cancel/retry/reorder/clear
+- [x] Details: `d` single + `D` batch enqueue, multi-select, status icons (○ ↓ ⇣ ✓)
+- [x] Local-first playback for finished downloads; Queue `p` plays completed episodes
+- [x] Quit prompt: continue detached (relaunch reconciles/reattaches) or stop & requeue
+- [x] `bun test` and `bun run typecheck` green
 
 ## Phase 5 exit checklist
 

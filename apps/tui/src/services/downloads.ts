@@ -452,6 +452,10 @@ export class DownloadService {
       if (job.cancelled) return "cancelled";
       const progress = this.#parseLastProgress(job.logPath, job.id);
       if (progress) {
+        // yt-dlp size estimates fluctuate wildly on HLS (0.0% of ~4GiB) — never let
+        // bytes_done regress below what we already persisted.
+        const prevDone = this.#downloads.get(job.id)?.bytesDone ?? 0;
+        if (progress.bytesDone < prevDone) progress.bytesDone = prevDone;
         this.#live.set(job.id, progress);
         const now = Date.now();
         if (now - job.lastDbWrite >= 500) {
@@ -520,8 +524,9 @@ export class DownloadService {
   }
 
   #parseLastProgress(logPath: string, id: number): DownloadLiveProgress | null {
+    // yt-dlp separates progress updates with \r (not \n) — split on both.
     const tail = this.#readLog(logPath).slice(-16_384);
-    const lines = tail.split("\n");
+    const lines = tail.split(/[\r\n]+/);
     for (let i = lines.length - 1; i >= 0; i--) {
       const parsed = parseProgressLine(lines[i]!);
       if (parsed) {

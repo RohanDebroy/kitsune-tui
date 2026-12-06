@@ -100,9 +100,10 @@ export class FakeDownloader {
       return;
     }
     const pct = Math.min(100, (proc.ticks / proc.totalTicks) * 100);
+    // Real yt-dlp separates progress updates with \r, not \n — mirror that.
     appendFileSync(
       proc.args.logPath,
-      `[download]  ${pct.toFixed(1)}% of ~   10.00MiB at    5.00MiB/s ETA 00:02\n`,
+      `[download]  ${pct.toFixed(1)}% of ~   10.00MiB at    5.00MiB/s ETA 00:02\r`,
     );
     if (proc.ticks >= proc.totalTicks) this.#complete(proc);
   }
