@@ -156,7 +156,14 @@ export class HomeService {
 
     const enabledIds = new Set(layout.map((s) => s.shelfId));
     const hero = this.#hero(candidates, shelves, watchlistSet, enabledIds.has("new-episodes"));
-    return { hero, shelves, staleFeeds, watchlistIds };
+    if (hero) {
+      // The hero IS the featured title — don't repeat it in every shelf below
+      // (user feedback: hero + Continue Watching + New Episodes showed the same show 3×).
+      for (const shelf of shelves) {
+        shelf.cards = shelf.cards.filter((c) => c.titleId !== hero.titleId);
+      }
+    }
+    return { hero, shelves: shelves.filter((s) => s.cards.length > 0), staleFeeds, watchlistIds };
   }
 
   /** Refresh every enabled feed shelf in the background (FeedService dedupes in-flight). */

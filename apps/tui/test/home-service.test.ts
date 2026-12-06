@@ -112,15 +112,14 @@ test("continue-watching shelf from progress with pct + resume playable", async (
   expect(shelf?.cards[0]?.badge).toBe("EP 2");
 });
 
-test("new-episodes: followed titles with newer unwatched only (A and B; not caught-up C, not unfollowed D)", async () => {
+test("new-episodes: followed titles with newer unwatched only (A; B is hero-deduped, not caught-up C, not unfollowed D)", async () => {
   const w = makeWorld();
   const load = await w.service.load();
   const shelf = load.shelves.find((s) => s.id === "new-episodes");
   const byTitle = new Map(shelf?.cards.map((c) => [c.titleId, c]));
   expect(byTitle.has(w.ids.a)).toBe(true);
   expect(byTitle.get(w.ids.a)?.playableId).toBe(w.eps.a[2]!); // newest unwatched = ep3
-  expect(byTitle.has(w.ids.b)).toBe(true);
-  expect(byTitle.get(w.ids.b)?.playableId).toBe(w.eps.b[1]!); // ep2
+  expect(byTitle.has(w.ids.b)).toBe(false); // B is the hero — deduped out of shelves
   expect(byTitle.has(w.ids.c)).toBe(false);
   expect(byTitle.has(w.ids.d)).toBe(false);
 });
@@ -128,8 +127,8 @@ test("new-episodes: followed titles with newer unwatched only (A and B; not caug
 test("watchlist shelf lists watchlist titles; hero is most-recently-active followed (B)", async () => {
   const w = makeWorld();
   const load = await w.service.load();
-  const shelf = load.shelves.find((s) => s.id === "watchlist");
-  expect(shelf?.cards.map((c) => c.titleId)).toEqual([w.ids.b]);
+  // B is the hero, so its card is deduped out of the watchlist shelf (shelf dropped).
+  expect(load.shelves.find((s) => s.id === "watchlist")).toBeUndefined();
   expect(load.hero?.titleId).toBe(w.ids.b);
   expect(load.hero?.playableId).toBe(w.eps.b[1]!);
   expect(load.hero?.episodeLabel).toBe("2");
@@ -260,4 +259,17 @@ test("feed-fallback hero carries synopsis/year/genres from the cached title row"
   expect(load.hero?.year).toBe(2024);
   expect(load.hero?.genres).toEqual(["Fantasy"]);
   db.close();
+});
+
+// --- Dedupe: hero title must not reappear in any shelf ---
+
+test("hero title is filtered out of every shelf (no duplication)", async () => {
+  const w = makeWorld();
+  const load = await w.service.load();
+  expect(load.hero).not.toBeNull();
+  const heroId = load.hero!.titleId;
+  for (const shelf of load.shelves) {
+    expect(shelf.cards.some((c) => c.titleId === heroId)).toBe(false);
+    expect(shelf.cards.length).toBeGreaterThan(0); // emptied shelves dropped, not rendered empty
+  }
 });

@@ -432,10 +432,10 @@ test("tall terminal all-fit: dividers between shelves, no scroll hints", async (
   try {
     const frame = setup.captureCharFrame();
     const dividers = frame.split("\n").filter((l) => /^─{20,}\s*$/.test(l.trim()));
-    expect(dividers.length).toBeGreaterThanOrEqual(2);
+    expect(dividers.length).toBeGreaterThanOrEqual(1); // CW + New Episodes (watchlist deduped into hero)
     expect(frame).not.toContain("more above");
     expect(frame).not.toContain("more shelves");
-    expect(frame).toContain("My Watchlist · 1");
+    expect(frame).not.toContain("My Watchlist");
   } finally {
     setup.renderer.destroy();
   }
