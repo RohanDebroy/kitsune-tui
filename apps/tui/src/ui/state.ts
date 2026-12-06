@@ -7,7 +7,9 @@ export type Screen =
   | { name: "search" }
   | { name: "queue" }
   | { name: "settings" }
-  | { name: "details"; titleId: number };
+  | { name: "details"; titleId: number }
+  | { name: "player" }
+  | { name: "upnext" };
 
 export interface UiState {
   screen: Screen;
@@ -24,6 +26,7 @@ export const initialUiState: UiState = {
 export type UiAction =
   | { type: "tab"; tab: TabName }
   | { type: "open"; screen: Screen }
+  | { type: "replace"; screen: Screen }
   | { type: "back" }
   | { type: "toggleHelp" }
   | { type: "closeHelp" };
@@ -34,6 +37,8 @@ export function uiReducer(state: UiState, action: UiAction): UiState {
       return { screen: { name: action.tab }, backStack: [], helpOpen: false };
     case "open":
       return { screen: action.screen, backStack: [...state.backStack, state.screen], helpOpen: false };
+    case "replace":
+      return { ...state, screen: action.screen, helpOpen: false };
     case "back": {
       const previous = state.backStack[state.backStack.length - 1];
       if (!previous) return state;

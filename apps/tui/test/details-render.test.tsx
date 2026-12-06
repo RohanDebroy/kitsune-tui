@@ -70,15 +70,24 @@ test("DetailsScreen lists seeded episodes with title header and meta", async () 
   }
 });
 
-test("pressing Enter on an episode shows the Phase 3 toast (no crash)", async () => {  const { service, titleId } = seededService();
-  const setup = await testRender(<DetailsScreen service={service} titleId={titleId} />, { width: 80, height: 24 });
+test("pressing Enter on an episode calls onPlay with that episode", async () => {
+  const { service, titleId } = seededService();
+  const played: number[] = [];
+  const setup = await testRender(
+    <DetailsScreen
+      service={service}
+      titleId={titleId}
+      onPlay={(playableId) => played.push(playableId)}
+    />,
+    { width: 80, height: 24 },
+  );
   try {
     await setup.renderOnce();
     await new Promise((r) => setTimeout(r, 50));
     await setup.renderOnce();
     setup.mockInput.pressEnter();
     await setup.renderOnce();
-    expect(setup.captureCharFrame()).toContain("Phase 3");
+    expect(played).toHaveLength(1);
   } finally {
     setup.renderer.destroy();
   }

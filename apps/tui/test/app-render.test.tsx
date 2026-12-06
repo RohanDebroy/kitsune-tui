@@ -5,10 +5,12 @@ import { join } from "node:path";
 import { testRender } from "@opentui/react/test-utils";
 import { Aggregator, Registry, type Fetcher, type PageData, type Provider } from "@tui-stream/core";
 import { createLuciferProvider } from "@tui-stream/provider-lucifer";
-import { openDb, runMigrations, PlayableRepo, ProviderRefRepo, SettingsRepo, TitleRepo } from "@tui-stream/storage";
+import { openDb, runMigrations, PlayableRepo, ProgressRepo, ProviderRefRepo, SettingsRepo, TitleRepo, WatchedRepo } from "@tui-stream/storage";
 import { App, type AppServices } from "../src/ui/App";
 import { SearchService } from "../src/services/search";
 import { DetailsService } from "../src/services/details";
+import { PlaybackService } from "../src/services/playback";
+import { FakeMpv } from "./fake-mpv";
 import { readFileSync } from "node:fs";
 
 function makeServices(): AppServices {
@@ -35,7 +37,20 @@ function makeServices(): AppServices {
     refs: new ProviderRefRepo(db),
     playables: new PlayableRepo(db),
   });
-  return { search, settings, details, queueCount: 0 };
+  const playback = new PlaybackService({
+    aggregator,
+    titles: new TitleRepo(db),
+    refs: new ProviderRefRepo(db),
+    playables: new PlayableRepo(db),
+    progress: new ProgressRepo(db),
+    watched: new WatchedRepo(db),
+    settings,
+    launcher: new FakeMpv().launcher,
+    mpvAvailable: true,
+    socketPath: () => join(tmpdir(), `tui-stream-test-${Date.now()}-${Math.random()}.sock`),
+    saveIntervalMs: 40,
+  });
+  return { search, settings, details, playback, queueCount: 0 };
 }
 
 test("shell shows header tabs and home empty state at 80x24", async () => {
@@ -109,6 +124,7 @@ test("search flow: typing a query then Enter opens details with episode rows", a
     async get(url: string) {
       if (url.startsWith(`${ORIGIN}/wp-json/`)) return page(url, fixture("wp-search.json"));
       if (url === `${ORIGIN}/anime/the-great-ruler-2023/`) return page(url, fixture("hub-page.html"));
+      if (url.includes("the-great-ep-")) return page(url, fixture("episode-page.html"));
       if (url.includes("the-great-ruler-da-zhuzai-episode-")) return page(url, fixture("episode-page.html"));
       return { status: 404, finalUrl: url, html: "", headers: {} };
     },
@@ -130,6 +146,19 @@ test("search flow: typing a query then Enter opens details with episode rows", a
       titles: new TitleRepo(db),
       refs: new ProviderRefRepo(db),
       playables: new PlayableRepo(db),
+    }),
+    playback: new PlaybackService({
+      aggregator,
+      titles: new TitleRepo(db),
+      refs: new ProviderRefRepo(db),
+      playables: new PlayableRepo(db),
+      progress: new ProgressRepo(db),
+      watched: new WatchedRepo(db),
+      settings: new SettingsRepo(db),
+      launcher: new FakeMpv().launcher,
+      mpvAvailable: true,
+      socketPath: () => join(tmpdir(), `tui-stream-flow-${Date.now()}-${Math.random()}.sock`),
+      saveIntervalMs: 40,
     }),
     queueCount: 0,
   };
@@ -158,6 +187,16 @@ test("search flow: typing a query then Enter opens details with episode rows", a
     expect(frame).toContain("Great Ruler");
     expect(frame).toContain("50 episodes"); // meta line: DB-backed count after refresh (single "1 to 3" row)
     expect(frame).toContain("52"); // episode 52 row (verbatim subtilte URL episode)
+
+    // Enter on the first episode opens the Player screen (fake mpv via injected launcher).
+    setup.mockInput.pressEnter();
+    for (let i = 0; i < 25; i++) {
+      await new Promise((r) => setTimeout(r, 120));
+      await setup.renderOnce();
+      frame = setup.captureCharFrame();
+      if (frame.includes("Playing")) break;
+    }
+    expect(frame).toContain("Playing");
   } finally {
     setup.renderer.destroy();
   }

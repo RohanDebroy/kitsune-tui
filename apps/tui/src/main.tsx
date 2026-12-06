@@ -10,14 +10,17 @@ import {
   DEFAULT_DB_PATH,
   openDb,
   PlayableRepo,
+  ProgressRepo,
   ProviderRefRepo,
   ProviderStateRepo,
   runMigrations,
   SettingsRepo,
   TitleRepo,
+  WatchedRepo,
 } from "@tui-stream/storage";
 import { SearchService } from "./services/search";
 import { DetailsService } from "./services/details";
+import { PlaybackService } from "./services/playback";
 import { App } from "./ui/App";
 
 export async function runTui(): Promise<void> {
@@ -55,18 +58,32 @@ export async function runTui(): Promise<void> {
 
     const titles = new TitleRepo(db);
     const settings = new SettingsRepo(db);
+    const refs = new ProviderRefRepo(db);
+    const playables = new PlayableRepo(db);
     const search = new SearchService({ aggregator, titles, providerId: luciferProvider.id });
-    const details = new DetailsService({
+    const details = new DetailsService({ aggregator, titles, refs, playables });
+    const playback = new PlaybackService({
       aggregator,
       titles,
-      refs: new ProviderRefRepo(db),
-      playables: new PlayableRepo(db),
+      refs,
+      playables,
+      progress: new ProgressRepo(db),
+      watched: new WatchedRepo(db),
+      settings,
     });
 
     renderer = await createCliRenderer();
     const root = createRoot(renderer);
     root.render(
-      <App services={{ search, settings, details, queueCount: 0 }} onQuit={() => renderer?.destroy()} />,
+      <App
+        services={{ search, settings, details, playback, queueCount: 0 }}
+        onQuit={() => {
+          void playback
+            .stop()
+            .catch(() => {})
+            .finally(() => renderer?.destroy());
+        }}
+      />,
     );
     await renderer.closed;
     await fetcher.close().catch(() => {});

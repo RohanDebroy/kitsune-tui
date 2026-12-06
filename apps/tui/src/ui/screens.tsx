@@ -32,7 +32,12 @@ export function HomeScreen() {
   );
 }
 
-export function SearchScreen(props: { service: SearchService; focused: boolean; onOpen: (titleId: number) => void }) {
+export function SearchScreen(props: {
+  service: SearchService;
+  focused: boolean;
+  onOpen: (titleId: number) => void;
+  onPlayNext?: (titleId: number) => void;
+}) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<TitleRow[]>([]);
   const [selected, setSelected] = useState(0);
@@ -42,6 +47,10 @@ export function SearchScreen(props: { service: SearchService; focused: boolean; 
   useKeyboard((key) => {
     if (key.name === "up") setSelected((s) => Math.max(0, s - 1));
     else if (key.name === "down") setSelected((s) => Math.min(Math.max(0, results.length - 1), s + 1));
+    else if (key.name === "p" && key.ctrl) {
+      const row = results[selected];
+      if (row) props.onPlayNext?.(row.id);
+    }
   });
   const { height: searchHeight } = useTerminalDimensions();
   const visibleResults = Math.max(3, searchHeight - 8);
@@ -198,7 +207,7 @@ export function SettingsScreen(props: { settings: SettingsRepo }) {
 }
 
 /** Details + episode list (Phase 2): DB-first render, background refresh when stale. Play/download land in Phases 3/6. */
-export function DetailsScreen(props: { service: DetailsService; titleId: number }) {
+export function DetailsScreen(props: { service: DetailsService; titleId: number; onPlay?: (playableId: number) => void }) {
   const [view, setView] = useState<DetailsView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [cursor, setCursor] = useState(0);
@@ -235,7 +244,10 @@ export function DetailsScreen(props: { service: DetailsService; titleId: number 
     else if (name === "down" || name === "j") setCursor((c) => Math.min(Math.max(0, count - 1), c + 1));
     else if (name === "g") setCursor(0);
     else if (name === "G") setCursor(Math.max(0, count - 1));
-    else if (key.name === "enter" || key.name === "return") setToast("Playback arrives in Phase 3 (mpv).");
+    else if (key.name === "enter" || key.name === "return") {
+      const ep = view?.playables[cursor];
+      if (ep) props.onPlay?.(ep.id);
+    }
     else if (key.name === "d") setToast("Downloads arrive in Phase 6.");
     else if (key.name === "r") {
       setToast("Refreshing…");
