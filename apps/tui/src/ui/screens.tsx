@@ -1016,8 +1016,8 @@ export function DetailsScreen(props: {
     };
   }, [props.service, props.titleId]);
 
-  // Live download state: refresh the view (status icons) and track per-episode
-  // live progress so downloading chips can show ⇣42% (same subscription as Queue).
+  // Live download state: refresh the view (status text) and track per-episode
+  // live progress so downloading chips can show "downloading 42%" (same subscription as Queue).
   const downloadsService = props.downloads;
   useEffect(() => {
     if (!downloadsService) return;
@@ -1038,13 +1038,17 @@ export function DetailsScreen(props: {
   const playables = view?.playables ?? [];
   const count = playables.length;
   const { width, height } = useTerminalDimensions();
-  const perRow = Math.max(1, Math.floor((width - 4) / 13));
+  // Border + horizontal padding leave chipW-4 text cells; 34 -> 30, enough for
+  // the longest status line: "not watched · downloading 100%".
+  const chipW = 34;
+  const chipInnerW = chipW - 4;
+  const perRow = Math.max(1, Math.floor((width - 3) / (chipW + 1)));
   const posterH = Math.min(12, Math.max(8, height - 18));
   const posterW = Math.round((posterH * 4) / 3);
   const panelH = posterH + 2;
   const refreshError = props.service.lastError();
   const chipAreaH = Math.max(2, height - 7 - panelH - 1 - (refreshError ? 1 : 0) - (toast ? 1 : 0));
-  const visibleChipRows = Math.max(1, Math.floor(chipAreaH / 2));
+  const visibleChipRows = Math.max(1, Math.floor(chipAreaH / 5));
   const clampCursor = (n: number) => Math.max(0, Math.min(Math.max(0, count - 1), n));
 
   useKeyboard((key) => {
@@ -1220,7 +1224,7 @@ export function DetailsScreen(props: {
           {rowSlice.map((rowIdx) => {
             const rowEps = playables.slice(rowIdx * perRow, (rowIdx + 1) * perRow);
             return (
-              <box key={rowIdx} flexDirection="row" height={2}>
+              <box key={rowIdx} flexDirection="row" height={5} gap={1}>
                 {rowEps.map((ep, localIdx) => {
                   const idx = rowIdx * perRow + localIdx;
                   const isFocused = idx === cursor;
@@ -1228,23 +1232,29 @@ export function DetailsScreen(props: {
                   const watched = view.watchedIds.includes(ep.id);
                   const dlStatus = view.downloadStatusByPlayableId[ep.id];
                   const pct = pctByPlayable.get(ep.id);
-                  const dlText =
-                    pct !== undefined
-                      ? `⇣${pct}%`
-                      : dlStatus === "done"
-                        ? "⬇"
-                        : dlStatus === "downloading"
-                          ? "⇣"
-                          : dlStatus === "queued" || dlStatus === "paused"
-                            ? "↓"
-                            : "";
-                  const dlColor = dlStatus === "done" ? "#3fb68b" : "#9fc2e8";
-                  const labelBudget = Math.max(1, 9 - (watched ? 1 : 0) - dlText.length);
+                  const numText = truncate(String(ep.number ?? ep.label), 6);
+                  const titlePart = (ep.label ?? "").replace(/^\s*\d+\s*(?:[-–—:.]\s*)?/, "").trim();
+                  const statusParts: { text: string; color: string }[] = [
+                    watched
+                      ? { text: "watched", color: "#3fb68b" }
+                      : { text: "not watched", color: "#5b6a7a" },
+                  ];
+                  if (dlStatus === "done") statusParts.push({ text: "downloaded", color: "#9fc2e8" });
+                  else if (pct !== undefined) statusParts.push({ text: `downloading ${pct}%`, color: "#9fc2e8" });
+                  else if (dlStatus === "downloading") statusParts.push({ text: "downloading", color: "#9fc2e8" });
+                  else if (dlStatus === "queued" || dlStatus === "paused")
+                    statusParts.push({ text: dlStatus, color: "#9fc2e8" });
+                  const titleBudget = Math.max(0, chipInnerW - 3 - numText.length);
                   return (
                     <box
                       key={ep.id}
-                      flexDirection="row"
-                      width={12}
+                      flexDirection="column"
+                      width={chipW}
+                      height={4}
+                      border
+                      borderStyle="single"
+                      borderColor={isFocused ? "#4f8ff7" : isSelected ? "#ffb454" : "#22344d"}
+                      paddingLeft={1}
                       paddingRight={1}
                       {...(isFocused ? { backgroundColor: "#1d3350" } : {})}
                       onMouseDown={(e) => {
@@ -1253,16 +1263,30 @@ export function DetailsScreen(props: {
                         else setCursor(idx);
                       }}
                     >
-                      <text
-                        wrapMode="none"
-                        fg={isFocused ? "#ffffff" : isSelected ? "#ffb454" : "#d6deeb"}
-                        {...(isFocused ? { attributes: createTextAttributes({ bold: true }) } : {})}
-                      >
-                        {isFocused ? "▶ " : "  "}
-                        {truncate(ep.label, labelBudget)}
-                      </text>
-                      {watched ? <text fg="#3fb68b">✓</text> : null}
-                      {dlText ? <text fg={dlColor}>{dlText}</text> : null}
+                      <box flexDirection="row">
+                        <text
+                          wrapMode="none"
+                          fg={isFocused ? "#ffffff" : isSelected ? "#ffb454" : "#d6deeb"}
+                          {...(isFocused ? { attributes: createTextAttributes({ bold: true }) } : {})}
+                        >
+                          {isFocused ? "▶ " : "  "}
+                          {numText}
+                        </text>
+                        {titlePart && titleBudget >= 3 ? (
+                          <text wrapMode="none" fg="#8b98a9">
+                            {" "}
+                            {truncate(titlePart, titleBudget)}
+                          </text>
+                        ) : null}
+                      </box>
+                      <box flexDirection="row">
+                        {statusParts.map((p, pi) => (
+                          <text key={pi} wrapMode="none" fg={p.color}>
+                            {pi > 0 ? " · " : ""}
+                            {p.text}
+                          </text>
+                        ))}
+                      </box>
                     </box>
                   );
                 })}

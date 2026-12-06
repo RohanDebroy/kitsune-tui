@@ -183,9 +183,9 @@ test("52-episode chip grid at 80x24: G/↓/g navigation keeps marker visible", a
     const markerLine = () =>
       setup.captureCharFrame().split("\n").find((l) => l.includes("▶")) ?? "";
     expect(markerLine()).toContain("1");
-    setup.mockInput.pressArrow("down"); // +perRow (5 at 80 cols) -> ep6
+    setup.mockInput.pressArrow("down"); // +perRow (2 at 80 cols: floor(77/35)) -> ep3
     await setup.renderOnce();
-    expect(markerLine()).toContain("6");
+    expect(markerLine()).toContain("3");
     setup.mockInput.pressKey("G"); // last episode 52 visible with marker
     await setup.renderOnce();
     expect(markerLine()).toContain("52");
@@ -197,7 +197,7 @@ test("52-episode chip grid at 80x24: G/↓/g navigation keeps marker visible", a
   }
 });
 
-test("downloading chip shows live percentage beside the arrow", async () => {
+test("downloading chip shows live percentage in its status line", async () => {
   const { service, titleId, playables } = seededService();
   const eps = playables.listForTitle(titleId);
   const live = new Map([[9, { id: 9, pct: 42, bytesDone: 420, bytesTotal: 1000, speed: null, eta: null }]]);
@@ -220,7 +220,7 @@ test("downloading chip shows live percentage beside the arrow", async () => {
     await setup.renderOnce();
     await new Promise((r) => setTimeout(r, 80));
     await setup.renderOnce();
-    expect(setup.captureCharFrame()).toContain("⇣42%");
+    expect(setup.captureCharFrame()).toContain("downloading 42%");
   } finally {
     setup.renderer.destroy();
   }
