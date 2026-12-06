@@ -21,7 +21,7 @@ Context: Phase 4 shipped Home text-first (pre-images) and Phase 5 dropped poster
 
 ## Hero panel
 
-- Bordered panel (`border`, single style), poster on the **right**: **20×15 cells** (true 2:3 at ~1:2 cell ratio). Text block left:
+- Bordered panel (`border`, single style), poster on the **right**: up to **15×11 cells** (true 2:3 at ~1:2 cell ratio; user feedback 2026-12-07: smaller hero, text vertically centered with spacing and bold title). Text block left:
   - Title, 1 line, ellipsis beyond panel width.
   - Meta line: `EP{label} · {year} · {kind} · {genres…}` truncated to one line. The old `[103]`-style badge suffix goes away; year shown when known.
   - Synopsis: up to 2 lines when the title has one (feed titles may lack it → omitted), dimmed.

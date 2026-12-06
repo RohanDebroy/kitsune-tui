@@ -54,8 +54,9 @@ test("heroPosterSize keeps heroPanel + worstBlock + gap ≤ height − 4", () =>
 
 test("heroPosterSize specific budgets", () => {
   expect(heroPosterSize(24, 13, false)).toEqual({ w: 4, h: 3 });
-  expect(heroPosterSize(50, 19, true)).toEqual({ w: 20, h: 15 });
-  expect(heroPosterSize(80, 19, true)).toEqual({ w: 20, h: 15 });
+  // User-requested smaller hero: cap 11 rows even on tall terminals.
+  expect(heroPosterSize(50, 19, true)).toEqual({ w: 15, h: 11 });
+  expect(heroPosterSize(80, 19, true)).toEqual({ w: 15, h: 11 });
 });
 
 import { wrapLines } from "../src/ui/screens";

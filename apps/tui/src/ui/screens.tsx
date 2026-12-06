@@ -1,4 +1,5 @@
 import { basename } from "node:path";
+import { createTextAttributes } from "@opentui/core";
 import { useKeyboard, useTerminalDimensions } from "@opentui/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FeedCacheRepo, Settings, SettingsRepo, ShelfLayoutRepo, ShelfLayoutRow, TitleRow } from "@tui-stream/storage";
@@ -59,7 +60,7 @@ export function homePosterSizes(height: number): Omit<HomePosterSizes, "hero"> {
  */
 export function heroPosterSize(height: number, worstBlockH: number, gapsOn: boolean): PosterSizeCells {
   const panelBudget = height - 4 - worstBlockH - (gapsOn ? 1 : 0);
-  const h = Math.min(15, Math.max(3, panelBudget - 4));
+  const h = Math.min(11, Math.max(3, panelBudget - 4));
   return { w: Math.max(4, Math.round((h * 4) / 3)), h };
 }
 
@@ -297,7 +298,7 @@ export function HomeScreen(props: {
           height={heroDims.h + 4}
         >
           <box flexDirection="column" flexGrow={1} justifyContent="center">
-            <text {...(effShelf === -1 ? {} : { fg: "#8b98a9" })}>
+            <text attributes={createTextAttributes({ bold: true })} {...(effShelf === -1 ? {} : { fg: "#8b98a9" })}>
               {truncate(hero.titleName, Math.max(8, width - heroDims.w - 10))}
             </text>
             <text {...(effShelf === -1 ? {} : { fg: "#8b98a9" })}>
@@ -306,6 +307,7 @@ export function HomeScreen(props: {
                 Math.max(8, width - heroDims.w - 10),
               )}
             </text>
+            {heroDims.h >= 9 && hero.synopsis?.trim() ? <box height={1} /> : null}
             {hero.synopsis?.trim() && heroDims.h > 3 ? (
               <>
                 {wrapLines(
@@ -319,6 +321,7 @@ export function HomeScreen(props: {
                 ))}
               </>
             ) : null}
+            {heroDims.h >= 9 ? <box height={1} /> : null}
             <box flexDirection="row" gap={1}>
               <box backgroundColor={effShelf === -1 ? "#d6deeb" : "#2a3648"}>
                 <text fg={effShelf === -1 ? "#0b0e13" : "#8b98a9"}>▶ Play EP{hero.episodeLabel}</text>
@@ -358,7 +361,10 @@ export function HomeScreen(props: {
         return (
           <box key={shelf.id} flexDirection="column">
             {idx > 0 ? <text fg="#1c2735">{"─".repeat(Math.max(1, width - 4))}</text> : null}
-            <text fg={shelfFocused ? "#ffffff" : "#8b98a9"}>
+            <text
+              fg={shelfFocused ? "#ffffff" : "#8b98a9"}
+              {...(shelfFocused ? { attributes: createTextAttributes({ bold: true }) } : {})}
+            >
               {shelfFocused ? "▸ " : "  "}
               {shelf.title} · {shelf.cards.length}
               {headerHints}

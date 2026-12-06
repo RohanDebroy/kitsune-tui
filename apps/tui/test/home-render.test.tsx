@@ -347,6 +347,12 @@ test("tall terminal: CW progress bar row present; feed meta shows EP badge", asy
   const { setup } = await renderHome(() => ({ service: w.service, played: [], opened: [] }), { width: 100, height: 50 });
   try {
     const frame = setup.captureCharFrame();
+    // Hero panel is compact now: border-to-border span ≤ 16 rows at tall heights.
+    const linesAll = frame.split("\n");
+    const topBorder = linesAll.findIndex((l) => l.includes("┌"));
+    const bottomBorder = linesAll.findIndex((l) => l.includes("└"));
+    expect(topBorder).toBeGreaterThanOrEqual(0);
+    expect(bottomBorder - topBorder).toBeLessThanOrEqual(15);
     // Continue Watching bar spans the full 18-cell card width at tall heights.
     expect(/[█░]{18}/.test(frame)).toBe(true);
     expect(frame).toContain("50%"); // CW meta pct
