@@ -1,0 +1,238 @@
+import { expect, test } from "bun:test";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Aggregator, Registry, type Provider } from "@tui-stream/core";
+import {
+  openDb,
+  runMigrations,
+  PlayableRepo,
+  ProgressRepo,
+  ProviderRefRepo,
+  SettingsRepo,
+  TitleRepo,
+  WatchedRepo,
+} from "@tui-stream/storage";
+import { PlaybackService } from "../src/services/playback";
+import { FakeMpv } from "./fake-mpv";
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+async function waitFor(cond: () => boolean, timeoutMs = 3_000): Promise<void> {
+  const start = Date.now();
+  while (!cond()) {
+    if (Date.now() - start > timeoutMs) throw new Error("waitFor timed out");
+    await sleep(10);
+  }
+}
+
+function setup(opts?: {
+  candidates?: string[];
+  behaviorFor?: (i: number) => "ok" | "exit-early";
+  mpvAvailable?: boolean;
+}) {
+  const dir = mkdtempSync(join(tmpdir(), "tui-stream-playback-"));
+  const db = openDb(join(dir, "app.db"));
+  runMigrations(db);
+  const titles = new TitleRepo(db);
+  const refs = new ProviderRefRepo(db);
+  const playables = new PlayableRepo(db);
+  const progress = new ProgressRepo(db);
+  const watched = new WatchedRepo(db);
+  const settings = new SettingsRepo(db);
+
+  const title = titles.upsertByProviderRef("lucifer-donghua", {
+    kind: "anime",
+    name: "Play Show",
+    externalId: "https://x/show",
+  });
+  playables.replaceForTitle(title.id, "lucifer-donghua", [
+    { externalRef: "https://x/ep-1/", label: "1", number: 1 },
+    { externalRef: "https://x/ep-2/", label: "2", number: 2 },
+    { externalRef: "https://x/ep-3/", label: "3", number: 3 },
+  ]);
+  const eps = playables.listForTitle(title.id);
+
+  const provider: Provider = {
+    id: "lucifer-donghua",
+    name: "Lucifer Donghua",
+    kinds: new Set(["anime"]),
+    capabilities: new Set(["RESOLVE", "DETAILS", "PLAYABLES"]),
+    resolve: async (ref: string) =>
+      (opts?.candidates ?? ["https://dm/embed/1", "https://dm/embed/2"]).map((url) => ({
+        provider: "dailymotion",
+        url: url.endsWith("1") && ref.includes("ep-1") ? url : url,
+      })),
+    details: async (ref: string) => ({ kind: "anime", name: "Play Show", externalId: ref }),
+    playables: async () => [],
+  };
+  const aggregator = new Aggregator(new Registry([{ provider, priority: 1, enabled: true }]));
+  const fake = new FakeMpv(opts?.behaviorFor);
+  let socketCounter = 0;
+  const service = new PlaybackService({
+    aggregator,
+    titles,
+    refs,
+    playables,
+    progress,
+    watched,
+    settings,
+    launcher: fake.launcher,
+    mpvAvailable: opts?.mpvAvailable ?? true,
+    socketPath: () => join(dir, `mpv-${socketCounter++}.sock`),
+    saveIntervalMs: 40,
+    startupTimeoutMs: 2_000,
+  });
+  return { service, fake, progress, watched, titleId: title.id, eps };
+}
+
+test("play launches mpv, confirms file-loaded, commands reach fake (pause/seek/volume/sub)", async () => {
+  const { service, fake, titleId, eps } = setup();
+  try {
+    expect(await service.playPlayable(titleId, eps[0]!.id)).toBe(true);
+    const snap = service.snapshot();
+    expect(snap.status).toBe("playing");
+    expect(snap.episodeLabel).toBe("1");
+    expect(fake.launches[0]?.url).toBe("https://dm/embed/1");
+    expect(fake.launches[0]?.startSec).toBeUndefined();
+
+    const server = fake.lastServer();
+    await service.pauseToggle();
+    await waitFor(() => server.commands.some((c) => c[0] === "cycle" && c[1] === "pause"));
+    await service.seekBy(5);
+    await waitFor(() => server.commands.some((c) => c[0] === "seek" && c[1] === 5));
+    await service.setVolume(5);
+    await waitFor(() => server.commands.some((c) => c[0] === "set_property" && c[1] === "volume" && c[2] === 85));
+    await service.cycleSub();
+    await waitFor(() => server.commands.some((c) => c[0] === "cycle" && c[1] === "sub"));
+    expect(service.snapshot().subTrack).toBe("English");
+    expect(service.snapshot().audioTrack).toBe("Japanese");
+  } finally {
+    await service.stop().catch(() => {});
+    await fake.closeAll();
+  }
+});
+
+test("progress saves on interval; crossing watchedAtPct marks watched and deletes progress", async () => {
+  const { service, fake, progress, watched, titleId, eps } = setup();
+  try {
+    await service.playPlayable(titleId, eps[0]!.id);
+    const server = fake.lastServer();
+    server.emitTimePos(600); // 50% of 1200
+    await waitFor(() => progress.getByTitle(titleId)?.positionSec === 600);
+    server.emitTimePos(1150); // ~96% >= 90%
+    await waitFor(() => watched.has(eps[0]!.id));
+    expect(progress.getByTitle(titleId)).toBeNull();
+  } finally {
+    await service.stop().catch(() => {});
+    await fake.closeAll();
+  }
+});
+
+test("first candidate exits early → second candidate plays", async () => {
+  const { service, fake, titleId, eps } = setup({ behaviorFor: (i) => (i === 0 ? "exit-early" : "ok") });
+  try {
+    expect(await service.playPlayable(titleId, eps[0]!.id)).toBe(true);
+    expect(fake.launches).toHaveLength(2);
+    expect(fake.launches[1]?.url).toBe("https://dm/embed/2");
+    expect(service.snapshot().status).toBe("playing");
+  } finally {
+    await service.stop().catch(() => {});
+    await fake.closeAll();
+  }
+});
+
+test("all candidates fail → false + error snapshot, no live handles", async () => {
+  const { service, fake, titleId, eps } = setup({ behaviorFor: () => "exit-early" });
+  try {
+    expect(await service.playPlayable(titleId, eps[0]!.id)).toBe(false);
+    expect(service.snapshot().status).toBe("error");
+    expect(service.snapshot().error).toContain("all sources failed");
+    expect(fake.liveHandles).toBe(0);
+  } finally {
+    await fake.closeAll();
+  }
+});
+
+test("external mpv exit mid-playback → progress saved, status idle", async () => {
+  const { service, fake, progress, titleId, eps } = setup();
+  try {
+    await service.playPlayable(titleId, eps[0]!.id);
+    fake.lastServer().emitTimePos(300);
+    await waitFor(() => service.snapshot().timePos === 300);
+    await fake.lastServer().closeFromOutside();
+    await waitFor(() => service.snapshot().status === "idle");
+    expect(progress.getByTitle(titleId)?.positionSec).toBe(300);
+  } finally {
+    await service.stop().catch(() => {});
+    await fake.closeAll();
+  }
+});
+
+test("EOF → ended with nextPlayable (current marked watched)", async () => {
+  const { service, fake, watched, titleId, eps } = setup();
+  try {
+    await service.playPlayable(titleId, eps[0]!.id);
+    fake.lastServer().emitTimePos(1200);
+    fake.lastServer().emitEof();
+    await waitFor(() => service.snapshot().status === "ended");
+    expect(watched.has(eps[0]!.id)).toBe(true);
+    expect(service.snapshot().nextPlayable?.playableId).toBe(eps[1]!.id);
+    expect(service.snapshot().nextPlayable?.label).toBe("2");
+  } finally {
+    await service.stop().catch(() => {});
+    await fake.closeAll();
+  }
+});
+
+test("playNextForTitle resumes unfinished episode with --start", async () => {
+  const { service, fake, progress, watched, titleId, eps } = setup();
+  try {
+    watched.mark(titleId, eps[0]!.id);
+    progress.upsert(titleId, eps[1]!.id, 450, 1200);
+    expect(await service.playNextForTitle(titleId)).toBe(true);
+    expect(fake.launches[0]?.startSec).toBe(450);
+  } finally {
+    await service.stop().catch(() => {});
+    await fake.closeAll();
+  }
+});
+
+test("rapid nextEpisode presses never leave more than one live mpv handle", async () => {
+  const { service, fake, titleId, eps } = setup();
+  try {
+    await service.playPlayable(titleId, eps[0]!.id);
+    await Promise.all([service.nextEpisode(), service.nextEpisode(), service.nextEpisode()]);
+    expect(fake.maxLiveHandles).toBe(1);
+    expect(fake.liveHandles).toBe(1);
+    // ep1 -> ep2 -> ep3 -> (no next) stays ep3
+    expect(service.snapshot().episodeLabel).toBe("3");
+  } finally {
+    await service.stop().catch(() => {});
+    await fake.closeAll();
+  }
+});
+
+test("stop() sends quit, saves progress, goes idle", async () => {
+  const { service, fake, progress, titleId, eps } = setup();
+  try {
+    await service.playPlayable(titleId, eps[0]!.id);
+    const server = fake.lastServer();
+    server.emitTimePos(200);
+    await waitFor(() => service.snapshot().timePos === 200);
+    await service.stop();
+    expect(server.commands.some((c) => c[0] === "quit")).toBe(true);
+    expect(service.snapshot().status).toBe("idle");
+    expect(progress.getByTitle(titleId)?.positionSec).toBe(200);
+  } finally {
+    await fake.closeAll();
+  }
+});
+
+test("mpv unavailable → false + clear error, launcher never called", async () => {
+  const { service, fake, titleId, eps } = setup({ mpvAvailable: false });
+  expect(await service.playPlayable(titleId, eps[0]!.id)).toBe(false);
+  expect(fake.launches).toHaveLength(0);
+  expect(service.snapshot().error).toContain("mpv not found");
+  await fake.closeAll();
+});
