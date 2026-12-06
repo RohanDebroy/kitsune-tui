@@ -31,6 +31,7 @@ export interface PlayerScreenProps {
   onPrev(): void;
   onCycleSub(): void;
   onCycleAudio(): void;
+  onSkipIntro(): void;
   images?: ImageService;
   protocol?: ImageProtocolMode;
   /** True while a modal (quit prompt) owns the keyboard — screen keys are gated off. */
@@ -51,6 +52,7 @@ export function PlayerScreen(props: PlayerScreenProps): ReactNode {
     else if (name === "N") props.onPrev();
     else if (name === "s") props.onCycleSub();
     else if (name === "a") props.onCycleAudio();
+    else if (key.name === "i") props.onSkipIntro();
   });
 
   const statusText =
@@ -81,6 +83,7 @@ export function PlayerScreen(props: PlayerScreenProps): ReactNode {
           Vol {snap.volume} · Subs: {snap.subTrack ?? "—"} · Audio: {snap.audioTrack ?? "—"}
         </text>
         {snap.error ? <text>{snap.error}</text> : null}
+        {snap.introEndAt !== null ? <text>[i] Skip intro</text> : null}
         <text>space pause · ←→ seek · ↑↓ volume · n/N episode · s subs · a audio · esc back</text>
       </box>
     </box>

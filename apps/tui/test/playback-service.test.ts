@@ -377,3 +377,73 @@ test("stop() during startup aborts the in-flight launch (play resolves false, no
     await fake.closeAll();
   }
 });
+
+// --- Phase 7 Task 2: Skip Intro ---
+
+test("intro-like chapters → introEndAt active in window; skipIntro seeks absolute past it", async () => {
+  const { service, fake, titleId, eps } = setup();
+  try {
+    expect(await service.playPlayable(titleId, eps[0]!.id)).toBe(true);
+    const server = fake.lastServer();
+    server.chapters = [
+      { title: "Intro", time: 0 },
+      { title: "Episode", time: 90 },
+      { title: "End", time: 1200 },
+    ];
+    server.emitChapters();
+    server.emitTimePos(10);
+    await waitFor(() => service.snapshot().introEndAt === 90);
+
+    server.emitTimePos(95); // past chapter 2 start → prompt gone
+    await waitFor(() => service.snapshot().introEndAt === null);
+
+    server.emitTimePos(10); // back inside intro window → prompt returns (≤90s, before ch2)
+    await waitFor(() => service.snapshot().introEndAt === 90);
+
+    await service.skipIntro();
+    await waitFor(() => server.commands.some((c) => c[0] === "seek" && c[1] === 90 && c[2] === "absolute"));
+    await waitFor(() => service.snapshot().introEndAt === null); // fake applied absolute seek → timePos 90
+  } finally {
+    await fake.closeAll();
+  }
+});
+
+test("no chapters (chapterless stream) → introEndAt always null, skipIntro is a no-op", async () => {
+  const { service, fake, titleId, eps } = setup();
+  try {
+    expect(await service.playPlayable(titleId, eps[0]!.id)).toBe(true);
+    const server = fake.lastServer();
+    server.emitTimePos(10);
+    await sleep(80);
+    expect(service.snapshot().introEndAt).toBeNull();
+    const before = server.commands.length;
+    await service.skipIntro();
+    await sleep(50);
+    expect(server.commands.length).toBe(before); // no seek issued
+  } finally {
+    await fake.closeAll();
+  }
+});
+
+test("chapter 2 starting after 120s (or single chapter) → not an intro", async () => {
+  const { service, fake, titleId, eps } = setup();
+  try {
+    expect(await service.playPlayable(titleId, eps[0]!.id)).toBe(true);
+    const server = fake.lastServer();
+    server.chapters = [
+      { title: "Cold open", time: 0 },
+      { title: "Episode", time: 300 },
+    ];
+    server.emitChapters();
+    server.emitTimePos(10);
+    await sleep(80);
+    expect(service.snapshot().introEndAt).toBeNull();
+
+    server.chapters = [{ title: "Only", time: 0 }];
+    server.emitChapters();
+    await sleep(80);
+    expect(service.snapshot().introEndAt).toBeNull();
+  } finally {
+    await fake.closeAll();
+  }
+});

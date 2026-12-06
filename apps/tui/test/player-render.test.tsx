@@ -17,6 +17,7 @@ const snap = (over: Partial<PlaybackSnapshot> = {}): PlaybackSnapshot => ({
   audioTrack: "Japanese",
   error: null,
   nextPlayable: null,
+  introEndAt: null,
   ...over,
 });
 
@@ -35,6 +36,7 @@ function spies() {
       onPrev: rec("prev"),
       onCycleSub: rec("sub"),
       onCycleAudio: rec("audio"),
+      onSkipIntro: rec("skipIntro"),
     },
   };
 }
@@ -108,5 +110,30 @@ test("UpNextScreen shows next episode + countdown and Enter plays", async () => 
     expect(played).toBe(true);
   } finally {
     setup.renderer.destroy();
+  }
+});
+
+test("Skip Intro hint shows only when introEndAt active; i key dispatches", async () => {
+  const { calls, props } = spies();
+  const setup = await testRender(<PlayerScreen snap={snap({ introEndAt: 90, timePos: 10 })} {...props} />, {
+    width: 80,
+    height: 16,
+  });
+  try {
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("[i] Skip intro");
+    setup.mockInput.pressKey("i");
+    await setup.renderOnce();
+    expect(calls).toContain("skipIntro");
+  } finally {
+    setup.renderer.destroy();
+  }
+
+  const quiet = await testRender(<PlayerScreen snap={snap()} {...props} />, { width: 80, height: 16 });
+  try {
+    await quiet.renderOnce();
+    expect(quiet.captureCharFrame()).not.toContain("Skip intro");
+  } finally {
+    quiet.renderer.destroy();
   }
 });

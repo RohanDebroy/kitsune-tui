@@ -94,6 +94,7 @@ export class FakeMpvServer {
   duration = 1200;
   paused = false;
   volume = 80;
+  chapters: { title: string; time: number }[] | null = null;
   onClose: (() => void) | null = null;
   errorEarly = false;
   ignoreQuit = false;
@@ -156,7 +157,7 @@ export class FakeMpvServer {
       this.#sendProp("pause", this.paused);
     }
     if (op === "seek" && typeof a === "number") {
-      this.timePos = Math.max(0, this.timePos + a);
+      this.timePos = b === "absolute" ? Math.max(0, a) : Math.max(0, this.timePos + a);
       this.#sendProp("time-pos", this.timePos);
     }
     if (op === "set_property" && a === "volume" && typeof b === "number") {
@@ -184,6 +185,8 @@ export class FakeMpvServer {
         return this.volume;
       case "eof-reached":
         return false;
+      case "chapter-list":
+        return this.chapters;
       case "track-list":
         return [
           { id: 1, type: "video", title: "main" },
@@ -207,6 +210,10 @@ export class FakeMpvServer {
   emitTimePos(sec: number): void {
     this.timePos = sec;
     this.#sendProp("time-pos", sec);
+  }
+
+  emitChapters(): void {
+    this.#sendProp("chapter-list", this.chapters);
   }
 
   emitError(message: string): void {

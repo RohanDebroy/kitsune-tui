@@ -344,6 +344,7 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
             onPrev={() => void playback.previousEpisode()}
             onCycleSub={() => void playback.cycleSub()}
             onCycleAudio={() => void playback.cycleAudio()}
+            onSkipIntro={() => void playback.skipIntro()}
             images={props.services.images}
             protocol={imageProtocol}
             inputLocked={quitPrompt}

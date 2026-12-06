@@ -30,6 +30,7 @@ export interface PlaybackSnapshot {
   audioTrack: string | null;
   error: string | null;
   nextPlayable: { playableId: number; label: string } | null;
+  introEndAt: number | null;
 }
 
 export interface MpvHandle {
@@ -55,7 +56,17 @@ const idleSnapshot = (volume = 100): PlaybackSnapshot => ({
   audioTrack: null,
   error: null,
   nextPlayable: null,
+  introEndAt: null,
 });
+
+/** Intro = chapter 1 with chapter 2 starting within 120s (spec §3.5). Malformed data → null. */
+function introCandidateFromChapterList(data: unknown): number | null {
+  if (!Array.isArray(data) || data.length < 2) return null;
+  const times = data.map((c) => (c && typeof c === "object" ? (c as { time?: unknown }).time : undefined));
+  if (times.some((t) => typeof t !== "number" || !Number.isFinite(t) || (t as number) < 0)) return null;
+  const second = times[1] as number;
+  return second <= 120 ? second : null;
+}
 
 type PropHandler = (data: unknown) => void;
 type EventHandler = (data: Record<string, unknown>) => void;
@@ -197,6 +208,8 @@ export class PlaybackService {
   #snap: PlaybackSnapshot = idleSnapshot();
   readonly #listeners = new Set<(s: PlaybackSnapshot) => void>();
   #current: CurrentPlayback | null = null;
+  /** Chapter-2 start (seconds) when chapter 1 looks like an intro; null otherwise. */
+  #introCandidate: number | null = null;
   #saveTimer: ReturnType<typeof setInterval> | null = null;
   /** Serializes launch/stop operations so rapid next/prev can't race two mpvs. */
   #chain: Promise<void> = Promise.resolve();
@@ -306,6 +319,12 @@ export class PlaybackService {
 
   async seekBy(sec: number): Promise<void> {
     this.#current?.ipc.command("seek", sec, "relative");
+  }
+
+  /** Seek past the intro chapter; a no-op unless the skip prompt is currently active. */
+  async skipIntro(): Promise<void> {
+    const end = this.#snap.introEndAt;
+    if (end !== null) this.#current?.ipc.command("seek", end, "absolute");
   }
 
   async setVolume(delta: number): Promise<void> {
@@ -467,8 +486,12 @@ export class PlaybackService {
     ipc.observe(4, "volume");
     ipc.observe(5, "eof-reached");
     ipc.observe(6, "track-list");
+    ipc.observe(7, "chapter-list");
     ipc.onProperty("time-pos", (d) => {
-      if (typeof d === "number") this.#setSnap({ timePos: d });
+      if (typeof d === "number") {
+        this.#setSnap({ timePos: d });
+        this.#refreshIntro();
+      }
     });
     ipc.onProperty("duration", (d) => {
       if (typeof d === "number") this.#setSnap({ duration: d });
@@ -476,6 +499,7 @@ export class PlaybackService {
     ipc.onProperty("pause", (d) => {
       const paused = d === true;
       this.#setSnap({ paused, status: paused ? "paused" : this.#snap.status === "paused" ? "playing" : this.#snap.status });
+      this.#refreshIntro();
       if (paused) this.#saveProgress(current);
     });
     ipc.onProperty("volume", (d) => {
@@ -497,10 +521,26 @@ export class PlaybackService {
       };
       this.#setSnap({ subTrack: label("sub"), audioTrack: label("audio") });
     });
+    ipc.onProperty("chapter-list", (d) => {
+      this.#introCandidate = introCandidateFromChapterList(d);
+      this.#refreshIntro();
+    });
     ipc.onEvent("end-file", (msg) => {
       if (msg.reason === "eof") this.#handleEof(current);
       else if (msg.reason === "error") this.#handleStreamError(current, msg);
     });
+  }
+
+  /** Re-derive the active skip-intro prompt from candidate + position + status (spec §3.5). */
+  #refreshIntro(): void {
+    const active =
+      this.#introCandidate !== null &&
+      this.#snap.timePos < this.#introCandidate &&
+      this.#snap.timePos <= 90 &&
+      (this.#snap.status === "playing" || this.#snap.status === "paused")
+        ? this.#introCandidate
+        : null;
+    if (active !== this.#snap.introEndAt) this.#setSnap({ introEndAt: active });
   }
 
   #handleEof(current: CurrentPlayback): void {
@@ -516,6 +556,7 @@ export class PlaybackService {
         ? { playableId: pick.playable.id, label: pick.playable.label }
         : null;
     this.#setSnap({ status: "ended", timePos: this.#snap.duration, nextPlayable });
+    this.#refreshIntro();
   }
 
   /** Stream died after a successful load: save progress, surface a clear error, clean up. */
@@ -523,6 +564,7 @@ export class PlaybackService {
     if (this.#current !== current) return; // startup phase — the launch race handles it
     this.#saveProgress(current);
     this.#clearSaveTimer();
+    this.#introCandidate = null;
     this.#current = null;
     current.ipc.close();
     void this.#terminate(current.handle);
@@ -533,6 +575,7 @@ export class PlaybackService {
   #onExternalExit(current: CurrentPlayback): void {
     if (this.#current !== current) return;
     this.#clearSaveTimer();
+    this.#introCandidate = null;
     current.ipc.close();
     this.#current = null;
     // Real mpv exits at EOF (no --keep-open): the ended snapshot + nextPlayable
@@ -548,6 +591,7 @@ export class PlaybackService {
   }
 
   async #stopLocked(): Promise<void> {
+    this.#introCandidate = null;
     const current = this.#current;
     if (!current) {
       if (this.#snap.status !== "idle") {

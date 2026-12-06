@@ -298,7 +298,7 @@ test("Up Next overlay fires again when the same episode is replayed to EOF", asy
   const baseSnap: Snap = {
     status: "idle", titleId: null, playableId: null, titleName: null, episodeLabel: null,
     timePos: 0, duration: 0, paused: false, volume: 80, subTrack: null, audioTrack: null,
-    error: null, nextPlayable: null,
+    error: null, nextPlayable: null, introEndAt: null,
   };
   let current: Snap = { ...baseSnap, titleId: 1, playableId: 10, titleName: "Show", episodeLabel: "1" };
   const listeners = new Set<(s: Snap) => void>();
