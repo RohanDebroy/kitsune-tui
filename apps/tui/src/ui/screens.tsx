@@ -1136,11 +1136,13 @@ export function DetailsScreen(props: {
   const pctByPlayable = new Map<number, number>();
   for (const r of dlRows) {
     const live = dlLive.get(r.id);
-    if (live) {
-      pctByPlayable.set(
-        r.playableId,
-        Math.round(live.pct ?? (live.bytesTotal > 0 ? (live.bytesDone / live.bytesTotal) * 100 : 0)),
-      );
+    // Only genuinely-downloading rows get a live %: pause() leaves the last
+    // parsed progress in the live map, so a paused row would otherwise keep
+    // showing "downloading N%" instead of "paused". Clamp keeps the 30-cell
+    // status budget ("not watched · downloading 100%") intact.
+    if (live && r.status === "downloading") {
+      const raw = live.pct ?? (live.bytesTotal > 0 ? (live.bytesDone / live.bytesTotal) * 100 : 0);
+      pctByPlayable.set(r.playableId, Math.min(100, Math.max(0, Math.round(raw))));
     }
   }
 

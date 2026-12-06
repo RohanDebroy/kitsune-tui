@@ -49,6 +49,8 @@ function seededService(provider?: Provider): { service: DetailsService; titleId:
     titles,
     refs,
     playables,
+    watched: new WatchedRepo(db),
+    downloads: new DownloadRepo(db),
   });
   return { service, titleId: title.id, db, playables };
 }
@@ -295,6 +297,71 @@ test("long episode labels truncate inside their chip (no wrap) at preview widths
     const zebraLines = setup.captureCharFrame().split("\n").filter((l) => l.includes("Zebra"));
     expect(zebraLines).toHaveLength(1); // truncated on one line, never wrapped onto the next
     expect(zebraLines[0]).toContain("…");
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("paused download chip shows paused, not downloading %, even with live progress", async () => {
+  const { service, titleId, db, playables } = seededService();
+  const eps = playables.listForTitle(titleId);
+  const dlRepo = new DownloadRepo(db);
+  const row = dlRepo.enqueue(titleId, eps[0]!.id);
+  dlRepo.update(row.id, { status: "paused" });
+  const live = new Map([[row.id, { id: row.id, pct: 42, bytesDone: 420, bytesTotal: 1000, speed: null, eta: null }]]);
+  const dlRows = [{
+    id: row.id, titleId, playableId: eps[0]!.id, path: null, status: "paused" as const,
+    bytesDone: 420, bytesTotal: 1000, pid: 4242, error: null,
+    createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z",
+    titleName: "The Great Ruler [Da Zhuzai]", epLabel: "51",
+  }];
+  const downloads = {
+    subscribe: (cb: (rows: typeof dlRows, live: Map<number, never>) => void) => { cb(dlRows, live as never); return () => {}; },
+    enqueue: async () => row.id,
+    enqueueMany: async (_t: number, ids: number[]) => ids,
+  } as unknown as import("../src/services/downloads").DownloadService;
+  const setup = await testRender(
+    <DetailsScreen service={service} titleId={titleId} downloads={downloads} />,
+    { width: 100, height: 40 },
+  );
+  try {
+    await setup.renderOnce();
+    await new Promise((r) => setTimeout(r, 80));
+    await setup.renderOnce();
+    const frame = setup.captureCharFrame();
+    expect(frame).toContain("paused");
+    expect(frame).not.toContain("downloading 42%");
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("live downloading percentage is clamped to 100", async () => {
+  const { service, titleId, playables } = seededService();
+  const eps = playables.listForTitle(titleId);
+  const live = new Map([[9, { id: 9, pct: 137, bytesDone: 1370, bytesTotal: 1000, speed: null, eta: null }]]);
+  const dlRows = [{
+    id: 9, titleId, playableId: eps[0]!.id, path: null, status: "downloading" as const,
+    bytesDone: 1370, bytesTotal: 1000, pid: 4242, error: null,
+    createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z",
+    titleName: "The Great Ruler [Da Zhuzai]", epLabel: "51",
+  }];
+  const downloads = {
+    subscribe: (cb: (rows: typeof dlRows, live: Map<number, never>) => void) => { cb(dlRows, live as never); return () => {}; },
+    enqueue: async () => 9,
+    enqueueMany: async (_t: number, ids: number[]) => ids,
+  } as unknown as import("../src/services/downloads").DownloadService;
+  const setup = await testRender(
+    <DetailsScreen service={service} titleId={titleId} downloads={downloads} />,
+    { width: 100, height: 40 },
+  );
+  try {
+    await setup.renderOnce();
+    await new Promise((r) => setTimeout(r, 80));
+    await setup.renderOnce();
+    const frame = setup.captureCharFrame();
+    expect(frame).toContain("downloading 100%");
+    expect(frame).not.toContain("137%");
   } finally {
     setup.renderer.destroy();
   }
