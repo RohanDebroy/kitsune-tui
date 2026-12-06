@@ -1,7 +1,8 @@
 import { useKeyboard } from "@opentui/react";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Settings, SettingsRepo, TitleRow } from "@tui-stream/storage";
 import { debounce, type SearchService } from "../services/search";
+import { type DetailsService, type DetailsView } from "../services/details";
 
 /** Phase 1 Home: empty states only — hero/shelves arrive in Phase 4 (spec §8). */
 export function HomeScreen() {
@@ -14,16 +15,22 @@ export function HomeScreen() {
       <text>No new episodes yet.</text>
       <text> </text>
       <text>My Watchlist</text>
-      <text>Your watchlist is empty — press a on a title to add it.</text>
+      <text>Your watchlist is empty — titles you follow will appear here (shelves arrive in Phase 4).</text>
     </box>
   );
 }
 
-export function SearchScreen(props: { service: SearchService; focused: boolean }) {
+export function SearchScreen(props: { service: SearchService; focused: boolean; onOpen: (titleId: number) => void }) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<TitleRow[]>([]);
+  const [selected, setSelected] = useState(0);
   const [warning, setWarning] = useState<string | null>(null);
   const generation = useRef(0);
+
+  useKeyboard((key) => {
+    if (key.name === "up") setSelected((s) => Math.max(0, s - 1));
+    else if (key.name === "down") setSelected((s) => Math.min(Math.max(0, results.length - 1), s + 1));
+  });
 
   const runSearch = useMemo(
     () =>
@@ -34,6 +41,7 @@ export function SearchScreen(props: { service: SearchService; focused: boolean }
           .then((rows) => {
             if (generation.current !== gen) return; // stale response
             setResults(rows);
+            setSelected(0);
             const errors = props.service.lastErrors();
             setWarning(errors.length > 0 ? `Some providers failed: ${errors.map((e) => e.providerId).join(", ")}` : null);
           })
@@ -57,6 +65,10 @@ export function SearchScreen(props: { service: SearchService; focused: boolean }
             setQuery(value);
             runSearch(value);
           }}
+          onSubmit={() => {
+            const row = results[selected];
+            if (row) props.onOpen(row.id);
+          }}
         />
       </box>
       {warning ? <text>{warning}</text> : null}
@@ -67,7 +79,7 @@ export function SearchScreen(props: { service: SearchService; focused: boolean }
       ) : (
         results.map((row, i) => (
           <text key={row.id}>
-            {i === 0 ? "▶ " : "  "}
+            {i === selected ? "▶ " : "  "}
             {row.name}
             {row.year ? ` (${row.year})` : ""}
             {row.genres.length > 0 ? ` · ${row.genres.join(", ")}` : ""}
@@ -160,11 +172,79 @@ export function SettingsScreen(props: { settings: SettingsRepo }) {
   );
 }
 
-/** Placeholder until Phase 2 wires real details/episodes (spec §8). */
-export function DetailsPlaceholderScreen(props: { titleId: number }) {
+/** Details + episode list (Phase 2): DB-first render, background refresh when stale. Play/download land in Phases 3/6. */
+export function DetailsScreen(props: { service: DetailsService; titleId: number }) {
+  const [view, setView] = useState<DetailsView | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [cursor, setCursor] = useState(0);
+  const [toast, setToast] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const first = await props.service.getDetails(props.titleId);
+        if (cancelled) return;
+        setView(first);
+        setCursor(0);
+        if (first.stale) {
+          await props.service.refresh(props.titleId).catch(() => {});
+          if (cancelled) return;
+          setView(await props.service.getDetails(props.titleId));
+        }
+      } catch (cause) {
+        if (!cancelled) setError(cause instanceof Error ? cause.message : String(cause));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [props.service, props.titleId]);
+
+  const count = view?.playables.length ?? 0;
+  useKeyboard((key) => {
+    if (key.name === "up" || key.name === "k") setCursor((c) => Math.max(0, c - 1));
+    else if (key.name === "down" || key.name === "j") setCursor((c) => Math.min(Math.max(0, count - 1), c + 1));
+    else if (key.name === "enter" || key.name === "return") setToast("Playback arrives in Phase 3 (mpv).");
+    else if (key.name === "d") setToast("Downloads arrive in Phase 6.");
+  });
+
+  if (error && !view) {
+    return (
+      <box flexDirection="column" padding={1}>
+        <text>Couldn't load this title: {error}</text>
+      </box>
+    );
+  }
+  if (!view) {
+    return (
+      <box flexDirection="column" padding={1}>
+        <text>Loading…</text>
+      </box>
+    );
+  }
+
+  const { title, playables } = view;
+  const refreshError = props.service.lastError();
   return (
     <box flexDirection="column" padding={1}>
-      <text>Details for title {props.titleId} — episode lists arrive in Phase 2.</text>
+      <text>{title.name}</text>
+      <text>
+        {title.kind} · {playables.length} episodes
+        {title.genres.length > 0 ? ` · ${title.genres.join(", ")}` : ""}
+      </text>
+      {refreshError ? <text>Couldn't refresh: {refreshError.message} — showing cached episodes.</text> : null}
+      {playables.length === 0 ? (
+        <text>No episodes found yet.</text>
+      ) : (
+        playables.map((ep, i) => (
+          <text key={ep.id}>
+            {i === cursor ? "▶ " : "  "}
+            {ep.label} ○
+          </text>
+        ))
+      )}
+      {toast ? <text>{toast}</text> : null}
     </box>
   );
 }

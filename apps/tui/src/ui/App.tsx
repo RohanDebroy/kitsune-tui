@@ -2,13 +2,15 @@ import { useKeyboard } from "@opentui/react";
 import { useReducer, useState, type ReactNode } from "react";
 import type { SettingsRepo } from "@tui-stream/storage";
 import { SearchService } from "../services/search";
+import { DetailsService } from "../services/details";
 import { keyToAction } from "./keys";
-import { DetailsPlaceholderScreen, HomeScreen, QueueScreen, SearchScreen, SettingsScreen } from "./screens";
+import { DetailsScreen, HomeScreen, QueueScreen, SearchScreen, SettingsScreen } from "./screens";
 import { initialUiState, uiReducer, type TabName } from "./state";
 
 export interface AppServices {
   search: SearchService;
   settings: SettingsRepo;
+  details: DetailsService;
   queueCount: number;
 }
 
@@ -21,10 +23,10 @@ const TABS: { name: TabName; label: string; key: string }[] = [
 
 const FOOTER_HINTS: Record<string, string> = {
   home: "1-4 tabs · / search · ? help · q quit",
-  search: "type to search · esc back · ? help",
+  search: "type to search · ↑↓ move · enter open · esc back · ? help",
   queue: "space pause · x cancel · r retry · esc back",
   settings: "↑↓ choose · ←→/enter change · esc back",
-  details: "enter play · d download · esc back",
+  details: "↑↓ episode · enter play (Phase 3) · d download (Phase 6) · esc back",
 };
 
 function HelpOverlay() {
@@ -34,8 +36,7 @@ function HelpOverlay() {
       <text>1-4 — switch tabs (Home/Search/Queue/Settings)</text>
       <text>/ — jump to search and focus the input</text>
       <text>↑↓←→ / hjkl — move and adjust (per screen)</text>
-      <text>enter — play (Home) or open (Search)</text>
-      <text>esc — back · ? — this help · q — Quit</text>
+      <text>enter — open details from search · esc — back · ? — this help · q — Quit</text>
     </box>
   );
 }
@@ -89,10 +90,19 @@ export function App(props: { services: AppServices; onQuit: () => void }): React
       </box>
       <box flexGrow={1}>
         {screenName === "home" ? <HomeScreen /> : null}
-        {screenName === "search" ? <SearchScreen service={props.services.search} focused={inputFocused} /> : null}
+        {screenName === "search" ? (
+          <SearchScreen
+            service={props.services.search}
+            focused={inputFocused}
+            onOpen={(titleId) => {
+              dispatch({ type: "open", screen: { name: "details", titleId } });
+              setSearchFocused(false);
+            }}
+          />
+        ) : null}
         {screenName === "queue" ? <QueueScreen /> : null}
         {screenName === "settings" ? <SettingsScreen settings={props.services.settings} /> : null}
-        {screenName === "details" ? <DetailsPlaceholderScreen titleId={state.screen.titleId} /> : null}
+        {screenName === "details" ? <DetailsScreen service={props.services.details} titleId={state.screen.titleId} /> : null}
         {state.helpOpen ? <HelpOverlay /> : null}
       </box>
       <box paddingLeft={1} height={1}>

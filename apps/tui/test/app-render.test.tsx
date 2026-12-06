@@ -3,11 +3,13 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { testRender } from "@opentui/react/test-utils";
-import { Aggregator, Registry, type Provider } from "@tui-stream/core";
+import { Aggregator, Registry, type Fetcher, type PageData, type Provider } from "@tui-stream/core";
 import { createLuciferProvider } from "@tui-stream/provider-lucifer";
-import { openDb, runMigrations, SettingsRepo, TitleRepo } from "@tui-stream/storage";
+import { openDb, runMigrations, PlayableRepo, ProviderRefRepo, SettingsRepo, TitleRepo } from "@tui-stream/storage";
 import { App, type AppServices } from "../src/ui/App";
 import { SearchService } from "../src/services/search";
+import { DetailsService } from "../src/services/details";
+import { readFileSync } from "node:fs";
 
 function makeServices(): AppServices {
   const path = join(mkdtempSync(join(tmpdir(), "tui-stream-app-")), "app.db");
@@ -23,12 +25,17 @@ function makeServices(): AppServices {
       return { status: 404, finalUrl: url, html: "", headers: {} };
     },
   };
-  const search = new SearchService({
-    aggregator: new Aggregator(new Registry([{ provider: createLuciferProvider(deadFetcher), priority: 10, enabled: true }])),
+  const aggregator = new Aggregator(
+    new Registry([{ provider: createLuciferProvider(deadFetcher), priority: 10, enabled: true }]),
+  );
+  const search = new SearchService({ aggregator, titles: new TitleRepo(db), providerId: "lucifer-donghua" });
+  const details = new DetailsService({
+    aggregator,
     titles: new TitleRepo(db),
-    providerId: "lucifer-donghua",
+    refs: new ProviderRefRepo(db),
+    playables: new PlayableRepo(db),
   });
-  return { search, settings, queueCount: 0 };
+  return { search, settings, details, queueCount: 0 };
 }
 
 test("shell shows header tabs and home empty state at 80x24", async () => {
@@ -74,6 +81,68 @@ test("pressing '?' shows the help overlay; pressing '4' opens settings with pers
     const frame = setup.captureCharFrame();
     expect(frame).toContain("Settings");
     expect(frame).toContain("85%"); // persisted watchedAtPct seeded in makeServices
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("search flow: typing a query then Enter opens details with episode rows", async () => {
+  const ORIGIN = "https://luciferdonghua.in";
+  const fixture = (name: string) => readFileSync(new URL(`../../../providers/lucifer/test/fixtures/${name}`, import.meta.url), "utf8");
+  const page = (url: string, html: string): PageData => ({ status: 200, finalUrl: url, html, headers: {} });
+  const fakeFetcher: Fetcher = {
+    async get(url: string) {
+      if (url.startsWith(`${ORIGIN}/wp-json/`)) return page(url, fixture("wp-search.json"));
+      if (url === `${ORIGIN}/anime/the-great-ruler-2023/`) return page(url, fixture("hub-page.html"));
+      if (url.includes("the-great-ruler-da-zhuzai-episode-")) return page(url, fixture("episode-page.html"));
+      return { status: 404, finalUrl: url, html: "", headers: {} };
+    },
+    async post(url: string) {
+      return page(url, fixture("live-search.json"));
+    },
+  };
+  const path = join(mkdtempSync(join(tmpdir(), "tui-stream-flow-")), "app.db");
+  const db = openDb(path);
+  runMigrations(db);
+  const aggregator = new Aggregator(
+    new Registry([{ provider: createLuciferProvider(fakeFetcher), priority: 10, enabled: true }]),
+  );
+  const services: AppServices = {
+    search: new SearchService({ aggregator, titles: new TitleRepo(db), providerId: "lucifer-donghua" }),
+    settings: new SettingsRepo(db),
+    details: new DetailsService({
+      aggregator,
+      titles: new TitleRepo(db),
+      refs: new ProviderRefRepo(db),
+      playables: new PlayableRepo(db),
+    }),
+    queueCount: 0,
+  };
+
+  const setup = await testRender(<App services={services} onQuit={() => {}} />, { width: 100, height: 60 });
+  try {
+    await setup.renderOnce();
+    setup.mockInput.pressKey("2"); // Search tab (focuses input)
+    await setup.renderOnce();
+    await new Promise((r) => setTimeout(r, 150)); // let focus/input mount settle before typing
+    await setup.renderOnce();
+    await setup.mockInput.typeText("great ruler");
+    await new Promise((r) => setTimeout(r, 600)); // debounce 300ms + fake search
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("Great Ruler");
+
+    setup.mockInput.pressEnter();
+    // Details loads async (DB-first + background refresh); poll frames until episodes render.
+    let frame = "";
+    for (let i = 0; i < 20; i++) {
+      await new Promise((r) => setTimeout(r, 120));
+      await setup.renderOnce();
+      frame = setup.captureCharFrame();
+      if (frame.includes("52")) break;
+    }
+    expect(frame).toContain("Great Ruler");
+    expect(frame).toContain("50 episodes"); // meta line: DB-backed count after refresh
+    expect(frame).toContain("52"); // episode 52 row (verbatim subtilte URL episode)
   } finally {
     setup.renderer.destroy();
   }
