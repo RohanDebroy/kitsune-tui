@@ -253,6 +253,7 @@ export function HomeScreen(props: {
     1 + (gapsOn ? 1 : 0) + posterFor(shelf.id).h + 1 + 1 + (shelf.cards.some((c) => c.progressPct !== null) ? 1 : 0);
   const worstBlockH = shelves.reduce((m, s) => Math.max(m, blockH(s)), 0);
   const heroDims = heroPosterSize(height, worstBlockH, gapsOn);
+  const panelW = Math.min(Math.max(24, width - 4), 118); // ultrawide: cap panel instead of stretching it
   const heroH = hero ? heroDims.h + 2 : 0; // panel: border rows only (poster bleeds flush)
   // Fit a window of shelves containing the focused one into the content box
   // (terminal height minus App chrome: header+rule and footer+rule = 4 rows,
@@ -303,16 +304,20 @@ export function HomeScreen(props: {
           borderStyle="single"
           borderColor={effShelf === -1 ? "#2a3648" : "#1c2735"}
           paddingLeft={1}
+          width={panelW}
           height={heroDims.h + 2}
         >
           <box flexDirection="column" flexGrow={1} justifyContent="center" paddingRight={1}>
-            <text attributes={createTextAttributes({ bold: true })} {...(effShelf === -1 ? {} : { fg: "#8b98a9" })}>
-              {truncate(hero.titleName, Math.max(8, width - heroDims.w - 8))}
+            <text
+              attributes={createTextAttributes({ bold: true })}
+              fg={effShelf === -1 ? "#ffffff" : "#8b98a9"}
+            >
+              {truncate(hero.titleName, Math.max(8, panelW - heroDims.w - 4))}
             </text>
-            <text {...(effShelf === -1 ? {} : { fg: "#8b98a9" })}>
+            <text fg={effShelf === -1 ? "#9fb2c8" : "#8b98a9"}>
               {truncate(
                 `EP${hero.episodeLabel}${hero.year ? ` · ${hero.year}` : ""} · ${hero.kind}${hero.genres.length > 0 ? ` · ${hero.genres.join(", ")}` : ""}`,
-                Math.max(8, width - heroDims.w - 8),
+                Math.max(8, panelW - heroDims.w - 4),
               )}
             </text>
             {heroDims.h >= 9 && hero.synopsis?.trim() ? <box height={1} /> : null}
@@ -320,7 +325,7 @@ export function HomeScreen(props: {
               <>
                 {wrapLines(
                   hero.synopsis.trim(),
-                  Math.max(8, width - heroDims.w - 8),
+                  Math.max(8, panelW - heroDims.w - 4),
                   Math.min(2, Math.max(1, heroDims.h - 3)),
                 ).map((line, i) => (
                   <text key={i} fg="#7d8ca3">
@@ -405,7 +410,10 @@ export function HomeScreen(props: {
                         <text>{card.badge ?? card.kind}</text>
                       </box>
                     )}
-                    <text fg={textFg}>
+                    <text
+                      fg={textFg}
+                      {...(focused ? { attributes: createTextAttributes({ bold: true }) } : {})}
+                    >
                       {focused ? "▶ " : ""}
                       {truncate(card.titleName, dims.w - (focused ? 2 : 0))}
                     </text>

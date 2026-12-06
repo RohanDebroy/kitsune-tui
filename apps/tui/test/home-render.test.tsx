@@ -455,3 +455,19 @@ test("next shelf peeks at the bottom edge instead of leaving void (footer intact
     setup.renderer.destroy();
   }
 });
+
+// --- Ultrawide hero panel cap ---
+
+test("hero panel width caps at wide terminals instead of stretching full-width", async () => {
+  const w = makeWorld();
+  const { setup } = await renderHome(() => ({ service: w.service, played: [], opened: [] }), { width: 200, height: 50 });
+  try {
+    const frame = setup.captureCharFrame();
+    const topBorder = frame.split("\n").find((l) => l.includes("┌")) ?? "";
+    const panelCells = topBorder.trim().length;
+    expect(panelCells).toBeGreaterThan(80); // panel is substantial…
+    expect(panelCells).toBeLessThanOrEqual(122); // …but not stretched across 200 cells
+  } finally {
+    setup.renderer.destroy();
+  }
+});
