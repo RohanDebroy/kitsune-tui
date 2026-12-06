@@ -982,7 +982,6 @@ export function DetailsScreen(props: {
   downloads?: DownloadService;
   images?: ImageService;
   protocol?: ImageProtocolMode;
-  showBanner?: boolean;
   /** True while a modal (quit prompt) owns the keyboard — screen keys are gated off. */
   inputLocked?: boolean;
 }) {
@@ -991,11 +990,11 @@ export function DetailsScreen(props: {
   const [cursor, setCursor] = useState(0);
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<number>>(new Set());
   const [toast, setToast] = useState<string | null>(null);
-  const [bannerOn, setBannerOn] = useState(props.showBanner ?? true);
+  const [dlRows, setDlRows] = useState<DownloadListRow[]>([]);
+  const [dlLive, setDlLive] = useState<Map<number, DownloadLiveProgress>>(new Map());
 
   useEffect(() => {
     let cancelled = false;
-    setBannerOn(props.showBanner ?? true);
     void (async () => {
       try {
         const first = await props.service.getDetails(props.titleId);
@@ -1017,13 +1016,15 @@ export function DetailsScreen(props: {
     };
   }, [props.service, props.titleId]);
 
-  // Live download-status icons: refresh the view when the queue changes
-  // (enqueue/progress/completion) so ○ ↓ ⇣ ✓ never go stale on screen.
+  // Live download state: refresh the view (status icons) and track per-episode
+  // live progress so downloading chips can show ⇣42% (same subscription as Queue).
   const downloadsService = props.downloads;
   useEffect(() => {
     if (!downloadsService) return;
     let cancelled = false;
-    return downloadsService.subscribe(() => {
+    return downloadsService.subscribe((rows, live) => {
+      setDlRows(rows.filter((r) => r.titleId === props.titleId));
+      setDlLive(live);
       if (cancelled) return;
       void props.service
         .getDetails(props.titleId)
@@ -1034,18 +1035,31 @@ export function DetailsScreen(props: {
     });
   }, [downloadsService, props.service, props.titleId]);
 
-  const count = view?.playables.length ?? 0;
+  const playables = view?.playables ?? [];
+  const count = playables.length;
   const { width, height } = useTerminalDimensions();
-  const visibleRows = Math.max(3, height - 8);
+  const perRow = Math.max(1, Math.floor((width - 4) / 13));
+  const posterH = Math.min(12, Math.max(8, height - 18));
+  const posterW = Math.round((posterH * 4) / 3);
+  const panelH = posterH + 2;
+  const refreshError = props.service.lastError();
+  const chipAreaH = Math.max(2, height - 7 - panelH - 1 - (refreshError ? 1 : 0) - (toast ? 1 : 0));
+  const visibleChipRows = Math.max(1, Math.floor(chipAreaH / 2));
+  const clampCursor = (n: number) => Math.max(0, Math.min(Math.max(0, count - 1), n));
+
   useKeyboard((key) => {
     if (props.inputLocked) return;
     const name = key.shift && (key.name === "g" || key.name === "d") ? key.name.toUpperCase() : key.name;
-    if (name === "up" || name === "k") setCursor((c) => Math.max(0, c - 1));
-    else if (name === "down" || name === "j") setCursor((c) => Math.min(Math.max(0, count - 1), c + 1));
+    if (name === "right" || name === "l") setCursor((c) => clampCursor(c + 1));
+    else if (name === "left" || name === "h") setCursor((c) => clampCursor(c - 1));
+    else if (name === "down" || name === "j") setCursor((c) => clampCursor(c + perRow));
+    else if (name === "up" || name === "k") setCursor((c) => clampCursor(c - perRow));
     else if (name === "g") setCursor(0);
     else if (name === "G") setCursor(Math.max(0, count - 1));
+    else if (name === "pagedown") setCursor((c) => clampCursor(c + perRow * visibleChipRows));
+    else if (name === "pageup") setCursor((c) => clampCursor(c - perRow * visibleChipRows));
     else if (key.name === "space") {
-      const ep = view?.playables[cursor];
+      const ep = playables[cursor];
       if (ep) {
         setSelectedIds((prev) => {
           const next = new Set(prev);
@@ -1056,11 +1070,11 @@ export function DetailsScreen(props: {
       }
     }
     else if (key.name === "enter" || key.name === "return") {
-      const ep = view?.playables[cursor];
+      const ep = playables[cursor];
       if (ep) props.onPlay?.(ep.id);
     }
     else if (name === "d") {
-      const ep = view?.playables[cursor];
+      const ep = playables[cursor];
       if (ep && props.downloads) {
         void props.downloads
           .enqueue(props.titleId, ep.id)
@@ -1071,7 +1085,7 @@ export function DetailsScreen(props: {
       }
     }
     else if (name === "D") {
-      const ids = selectedIds.size > 0 ? [...selectedIds] : view?.playables[cursor] ? [view.playables[cursor]!.id] : [];
+      const ids = selectedIds.size > 0 ? [...selectedIds] : playables[cursor] ? [playables[cursor]!.id] : [];
       if (ids.length > 0 && props.downloads) {
         void props.downloads
           .enqueueMany(props.titleId, ids)
@@ -1079,7 +1093,6 @@ export function DetailsScreen(props: {
           .catch(() => setToast("Failed to queue downloads"));
       }
     }
-    else if (key.name === "b") setBannerOn((v) => !v);
     else if (key.name === "r") {
       setToast("Refreshing…");
       void (async () => {
@@ -1087,7 +1100,7 @@ export function DetailsScreen(props: {
         try {
           setView(await props.service.getDetails(props.titleId));
         } catch {
-          // keep current view; error surfaces via lastError below
+          // keep current view; error surfaces via lastError
         }
         const err = props.service.lastError();
         setToast(err ? `Refresh failed: ${err.message}` : "Refreshed.");
@@ -1105,62 +1118,157 @@ export function DetailsScreen(props: {
   if (!view) {
     return (
       <box flexDirection="column" padding={1}>
-        <text>Loading…</text>
+        <box flexDirection="row" gap={1}>
+          <Spinner />
+          <text>Loading…</text>
+        </box>
       </box>
     );
   }
 
-  const { title, playables } = view;
-  const refreshError = props.service.lastError();
-  const hasPoster = Boolean(props.images && title.poster);
-  // Banner collapses on short terminals (spec §6: under ~30 rows) so episodes never clip.
-  const bannerShown = bannerOn && hasPoster && height >= 30;
-  const effectiveVisible = Math.max(1, visibleRows - (hasPoster ? 13 : 0) - (bannerShown ? 7 : 0));
-  const { slice, start } = windowedSlice(playables, cursor, effectiveVisible);
+  const { title } = view;
+  const watchedCount = view.watchedIds.length;
+  const downloadedCount = Object.values(view.downloadStatusByPlayableId).filter((s) => s === "done").length;
+  const pctByPlayable = new Map<number, number>();
+  for (const r of dlRows) {
+    const live = dlLive.get(r.id);
+    if (live) {
+      pctByPlayable.set(
+        r.playableId,
+        Math.round(live.pct ?? (live.bytesTotal > 0 ? (live.bytesDone / live.bytesTotal) * 100 : 0)),
+      );
+    }
+  }
+
+  const textW = Math.max(8, width - posterW - 9);
+  const titleLines = wrapLines(title.name, textW, 2);
+  const metaText = [title.year ? String(title.year) : "", title.kind, title.genres.join(", ")]
+    .filter(Boolean)
+    .join(" · ");
+  const metaLines = wrapLines(metaText, textW, 2);
+  const synLines = title.synopsis?.trim()
+    ? Math.max(0, Math.min(3, posterH - titleLines.length - metaLines.length - 2))
+    : 0;
+
+  const chipTotalRows = Math.max(1, Math.ceil(count / perRow));
+  const focusRow = count === 0 ? 0 : Math.floor(cursor / perRow);
+  const rowIndexes = Array.from({ length: chipTotalRows }, (_, i) => i);
+  const { slice: rowSlice } = windowedSlice(rowIndexes, focusRow, visibleChipRows);
+
   return (
-    <box flexDirection="column" padding={1}>
-      {bannerShown ? (
-        <Poster service={props.images!} url={title.poster} width={Math.max(10, width - 4)} height={6} protocol={props.protocol ?? null} label={title.kind} />
-      ) : null}
-      <box flexDirection="row">
-        {hasPoster ? (
-          <Poster service={props.images!} url={title.poster} width={18} height={12} protocol={props.protocol ?? null} label={title.kind} />
-        ) : null}
-        <box flexDirection="column" paddingLeft={hasPoster ? 2 : 0}>
-          <text>{title.name}</text>
-          <text>
-            {title.kind} · {playables.length} episodes
-            {title.genres.length > 0 ? ` · ${title.genres.join(", ")}` : ""}
+    <box flexDirection="column" paddingLeft={2} paddingRight={2}>
+      <box
+        flexDirection="row"
+        border
+        borderStyle="single"
+        borderColor="#2a3648"
+        paddingRight={1}
+        height={panelH}
+      >
+        {props.images && title.poster ? (
+          <Poster
+            service={props.images}
+            url={title.poster}
+            width={posterW}
+            height={posterH}
+            protocol={props.protocol ?? null}
+            label={title.kind}
+          />
+        ) : (
+          <box width={posterW} height={posterH} backgroundColor="#22344d" justifyContent="center" alignItems="center">
+            <text fg="#9fc2e8">{truncate(title.kind, posterW)}</text>
+          </box>
+        )}
+        <box flexDirection="column" flexGrow={1} paddingLeft={2} justifyContent="center">
+          {titleLines.map((line, i) => (
+            <text key={i} fg="#ffffff" attributes={createTextAttributes({ bold: true })}>
+              {line}
+            </text>
+          ))}
+          {metaLines.map((line, i) => (
+            <text key={i} fg="#9fb2c8">
+              {line}
+            </text>
+          ))}
+          {synLines > 0 && title.synopsis?.trim() ? <box height={1} /> : null}
+          {synLines > 0 && title.synopsis?.trim()
+            ? wrapLines(title.synopsis.trim(), textW, synLines).map((line, i) => (
+                <text key={i} fg="#7d8ca3">
+                  {line}
+                </text>
+              ))
+            : null}
+          <text fg="#5b6a7a">
+            {count} episodes · {watchedCount} watched · {downloadedCount} downloaded
+            {selectedIds.size > 0 ? ` · ${selectedIds.size} selected` : ""}
           </text>
-          {title.synopsis ? <text>{truncate(title.synopsis, 70)}</text> : null}
         </box>
       </box>
       {refreshError ? <text>Couldn't refresh: {refreshError.message} — showing cached episodes.</text> : null}
+      <box height={1} />
       {playables.length === 0 ? (
         <text>No episodes found yet.</text>
       ) : (
-        <>
-          {start > 0 ? <text>▲ {start} more above</text> : null}
-          {slice.map((ep, idx) => {
-            const i = start + idx;
-            const dlStatus = view.downloadStatusByPlayableId[ep.id];
-            const icon =
-              dlStatus === "done" ? "⇣"
-              : dlStatus === "queued" || dlStatus === "downloading" || dlStatus === "paused" ? "↓"
-              : view.watchedIds.includes(ep.id) ? "✓"
-              : "○";
+        <box
+          flexDirection="column"
+          onMouseScroll={(e) => {
+            if (props.inputLocked || !e.scroll) return;
+            const dir = e.scroll.direction === "down" ? 1 : e.scroll.direction === "up" ? -1 : 0;
+            if (dir !== 0) setCursor((c) => clampCursor(c + dir));
+          }}
+        >
+          {rowSlice.map((rowIdx) => {
+            const rowEps = playables.slice(rowIdx * perRow, (rowIdx + 1) * perRow);
             return (
-              <text key={ep.id}>
-                {i === cursor ? "▶ " : "  "}
-                {selectedIds.has(ep.id) ? "▣ " : "▯ "}
-                {ep.label} {icon}
-              </text>
+              <box key={rowIdx} flexDirection="row" height={2}>
+                {rowEps.map((ep, localIdx) => {
+                  const idx = rowIdx * perRow + localIdx;
+                  const isFocused = idx === cursor;
+                  const isSelected = selectedIds.has(ep.id);
+                  const watched = view.watchedIds.includes(ep.id);
+                  const dlStatus = view.downloadStatusByPlayableId[ep.id];
+                  const pct = pctByPlayable.get(ep.id);
+                  const dlText =
+                    pct !== undefined
+                      ? `⇣${pct}%`
+                      : dlStatus === "done"
+                        ? "⬇"
+                        : dlStatus === "downloading"
+                          ? "⇣"
+                          : dlStatus === "queued" || dlStatus === "paused"
+                            ? "↓"
+                            : "";
+                  const dlColor = dlStatus === "done" ? "#3fb68b" : "#9fc2e8";
+                  const labelBudget = Math.max(1, 12 - 2 - (watched ? 1 : 0) - dlText.length);
+                  return (
+                    <box
+                      key={ep.id}
+                      flexDirection="row"
+                      width={12}
+                      paddingRight={1}
+                      {...(isFocused ? { backgroundColor: "#1d3350" } : {})}
+                      onMouseDown={(e) => {
+                        if (props.inputLocked || e.button !== 0) return;
+                        if (isFocused) props.onPlay?.(ep.id);
+                        else setCursor(idx);
+                      }}
+                    >
+                      <text
+                        fg={isFocused ? "#ffffff" : isSelected ? "#ffb454" : "#d6deeb"}
+                        {...(isFocused ? { attributes: createTextAttributes({ bold: true }) } : {})}
+                      >
+                        {isFocused ? "▶ " : "  "}
+                        {truncate(ep.label, labelBudget)}
+                      </text>
+                      {watched ? <text fg="#3fb68b">✓</text> : null}
+                      {dlText ? <text fg={dlColor}>{dlText}</text> : null}
+                    </box>
+                  );
+                })}
+              </box>
             );
           })}
-          {start + slice.length < playables.length ? (
-            <text>▼ {playables.length - (start + slice.length)} more below</text>
-          ) : null}
-        </>
+        </box>
       )}
       {toast ? <text>{toast}</text> : null}
     </box>

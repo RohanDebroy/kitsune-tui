@@ -370,7 +370,6 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
             downloads={props.services.downloads}
             images={props.services.images}
             protocol={imageProtocol}
-            showBanner={appSettings.showBanner}
             inputLocked={quitPrompt}
             onPlay={(playableId) => {
               if (state.screen.name === "details") void handlePlay(state.screen.titleId, playableId);
