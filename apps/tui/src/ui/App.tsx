@@ -291,7 +291,7 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
           ))}
           {healths.length > 2 ? <text fg="#8b98a9"> +{healths.length - 2}</text> : null}
         </box>
-        <box flexDirection="row" paddingLeft={1} paddingBottom={1}>
+        <box flexDirection="row" paddingLeft={1} paddingTop={1}>
           {TABS.map((tab) => {
             const active = screenName === tab.name;
             const label = tab.name === "queue" ? `Queue${queueCount > 0 ? ` ·${queueCount}` : ""}` : tab.label;

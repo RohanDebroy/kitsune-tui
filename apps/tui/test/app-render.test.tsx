@@ -893,11 +893,11 @@ test("clicking a header tab switches screens", async () => {
     await setup.renderOnce();
     // Tabs row is frame line 1 (brand row 0, tabs row 1, rule row 2).
     // Home segment starts ~x=2; Search segment follows it.
-    await setup.mockMouse.click(10, 2); // Search segment on tabs row (y=2)
+    await setup.mockMouse.click(10, 3); // Search segment on tabs row (y=3, below brand gap)
     await setup.renderOnce();
     expect(setup.captureCharFrame()).toContain("Start typing"); // search screen
 
-    await setup.mockMouse.click(3, 2); // Home segment
+    await setup.mockMouse.click(3, 3); // Home segment
     await setup.renderOnce();
     expect(setup.captureCharFrame()).toContain("Nothing here yet");
   } finally {
