@@ -135,6 +135,7 @@ test("pressing '?' shows the help overlay; pressing '4' opens settings with pers
     expect(frame).toContain("Image mode");
     expect(frame).toContain("Show banner");
     expect(frame).toContain("Clear image cache"); // clear-cache action row
+    expect(frame).not.toContain("Poster size"); // retired setting (homepage redesign)
   } finally {
     setup.renderer.destroy();
   }
@@ -666,8 +667,8 @@ test("Settings: K/J reorder shelves (bounds no-op); Clear feed cache empties fee
     await setup.renderOnce();
     expect(setup.captureCharFrame()).toContain("Clear feed cache");
 
-    // 5 setting rows precede shelf rows; first shelf = Continue Watching.
-    for (let i = 0; i < 5; i++) setup.mockInput.pressArrow("down");
+    // 4 setting rows precede shelf rows; first shelf = Continue Watching.
+    for (let i = 0; i < 4; i++) setup.mockInput.pressArrow("down");
     await setup.renderOnce();
     setup.mockInput.pressKey("K"); // already first → no-op
     await setup.renderOnce();
@@ -683,8 +684,8 @@ test("Settings: K/J reorder shelves (bounds no-op); Clear feed cache empties fee
       "continue-watching",
     ]);
 
-    // Navigate to the last row (Clear feed cache): 15 rows total; selection followed the
-    // moved shelf to index 6, so 8 downs reach the final row.
+    // Navigate to the last row (Clear feed cache): 14 rows total; selection followed the
+    // moved shelf to index 5, so 8 downs reach the final row.
     for (let i = 0; i < 8; i++) setup.mockInput.pressArrow("down");
     await setup.renderOnce();
     setup.mockInput.pressEnter();
@@ -771,7 +772,6 @@ test("toasts overlay content instead of reflowing layout", async () => {
     const LABELS = [
       "Autoplay next",
       "Mark watched at",
-      "Poster size",
       "Image mode",
       "Show banner",
       "Continue Watching",
@@ -780,7 +780,7 @@ test("toasts overlay content instead of reflowing layout", async () => {
       "Latest Release",
     ];
     const visibleBefore = LABELS.filter((l) => before.includes(l));
-    expect(visibleBefore.length).toBeGreaterThan(3);
+    expect(visibleBefore.length).toBeGreaterThanOrEqual(3);
 
     services.toasts.push("info", "overlay sentinel toast");
     await setup.renderOnce();

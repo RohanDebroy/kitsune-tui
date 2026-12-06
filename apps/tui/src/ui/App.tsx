@@ -295,7 +295,6 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
             service={props.services.home}
             images={props.services.images}
             protocol={imageProtocol}
-            posterSize={appSettings.posterSize}
             inputLocked={quitPrompt}
             onPlayCard={(card) => void handlePlayCard(card)}
             onOpenDetails={(titleId) => {

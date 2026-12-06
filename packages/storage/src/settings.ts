@@ -2,13 +2,11 @@ import type { Database } from "bun:sqlite";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-export type PosterSize = "small" | "medium" | "large";
 export type ImageMode = "auto" | "kitty" | "sixel" | "iterm2" | "blocks" | "off";
 
 export interface Settings {
   autoplayNext: boolean;
   watchedAtPct: number;
-  posterSize: PosterSize;
   imageMode: ImageMode;
   downloadDir: string;
   cacheLimitMb: number;
@@ -18,7 +16,6 @@ export interface Settings {
 export const DEFAULT_SETTINGS: Settings = {
   autoplayNext: true,
   watchedAtPct: 90,
-  posterSize: "medium",
   imageMode: "auto",
   downloadDir: join(homedir(), "Videos", "anime"),
   cacheLimitMb: 500,
@@ -26,7 +23,6 @@ export const DEFAULT_SETTINGS: Settings = {
 };
 
 const SETTINGS_KEY = "app";
-const POSTER_SIZES: PosterSize[] = ["small", "medium", "large"];
 const IMAGE_MODES: ImageMode[] = ["auto", "kitty", "sixel", "iterm2", "blocks", "off"];
 
 /** Stored as a single JSON blob under settings key "app" (schema_version lives alongside it). */
@@ -70,7 +66,6 @@ function sanitizeSettings(stored: Record<string, unknown>): Settings {
     typeof stored.watchedAtPct === "number" && Number.isFinite(stored.watchedAtPct)
       ? Math.min(100, Math.max(1, Math.round(stored.watchedAtPct)))
       : DEFAULT_SETTINGS.watchedAtPct;
-  if (POSTER_SIZES.includes(stored.posterSize as PosterSize)) merged.posterSize = stored.posterSize as PosterSize;
   if (IMAGE_MODES.includes(stored.imageMode as ImageMode)) merged.imageMode = stored.imageMode as ImageMode;
   return merged;
 }

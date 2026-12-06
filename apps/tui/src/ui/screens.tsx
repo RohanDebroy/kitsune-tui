@@ -75,7 +75,6 @@ export function HomeScreen(props: {
   onOpenDetails?: (titleId: number) => void;
   images?: ImageService;
   protocol?: ImageProtocolMode;
-  posterSize?: Settings["posterSize"];
   /** True while a modal (quit prompt) owns the keyboard — screen keys are gated off. */
   inputLocked?: boolean;
 }) {
@@ -588,13 +587,11 @@ export function QueueScreen(props: {
 }
 
 const WATCHED_VALUES = [80, 85, 90, 95, 100];
-const POSTER_SIZES: Settings["posterSize"][] = ["small", "medium", "large"];
 
-export type SettingsRowKey = "autoplayNext" | "watchedAtPct" | "posterSize" | "imageMode" | "showBanner";
+export type SettingsRowKey = "autoplayNext" | "watchedAtPct" | "imageMode" | "showBanner";
 export const SETTINGS_ROWS: { key: SettingsRowKey; label: string }[] = [
   { key: "autoplayNext", label: "Autoplay next" },
   { key: "watchedAtPct", label: "Mark watched at" },
-  { key: "posterSize", label: "Poster size" },
   { key: "imageMode", label: "Image mode" },
   { key: "showBanner", label: "Show banner" },
 ];
@@ -610,11 +607,6 @@ export function cycleSetting(current: Settings, key: SettingsRowKey, dir: 1 | -1
       const idx = Math.max(0, WATCHED_VALUES.indexOf(current.watchedAtPct));
       const next = WATCHED_VALUES[(idx + dir + WATCHED_VALUES.length) % WATCHED_VALUES.length]!;
       return { watchedAtPct: next };
-    }
-    case "posterSize": {
-      const idx = Math.max(0, POSTER_SIZES.indexOf(current.posterSize));
-      const next = POSTER_SIZES[(idx + dir + POSTER_SIZES.length) % POSTER_SIZES.length]!;
-      return { posterSize: next };
     }
     case "imageMode": {
       const idx = Math.max(0, IMAGE_MODES.indexOf(current.imageMode));
@@ -632,8 +624,6 @@ function formatRow(key: SettingsRowKey, settings: Settings): string {
       return settings.autoplayNext ? "on" : "off";
     case "watchedAtPct":
       return `${settings.watchedAtPct}%`;
-    case "posterSize":
-      return settings.posterSize;
     case "imageMode":
       return settings.imageMode;
     case "showBanner":
