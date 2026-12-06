@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { Settings, SettingsRepo, TitleRow } from "@tui-stream/storage";
 import { debounce, type SearchService } from "../services/search";
 import { type DetailsService, type DetailsView } from "../services/details";
+import type { HomeLoad, HomeService, ShelfCard } from "../services/home";
 
 /**
  * Slice a long list around the cursor so it fits the terminal. Without this,
@@ -16,18 +17,200 @@ export function windowedSlice<T>(items: T[], cursor: number, visible: number): {
   return { slice: items.slice(start, start + v), start };
 }
 
-/** Phase 1 Home: empty states only — hero/shelves arrive in Phase 4 (spec §8). */
-export function HomeScreen() {
+function truncate(s: string, n: number): string {
+  return s.length > n ? `${s.slice(0, n - 1)}…` : s;
+}
+
+function progressBar(pct: number): string {
+  const f = Math.max(0, Math.min(10, Math.round(pct / 10)));
+  return `${"█".repeat(f)}${"░".repeat(10 - f)} ${pct}%`;
+}
+
+/**
+ * Streaming-style Home (spec §3.1): hero (auto-focused) + windowed shelves.
+ * Both axes window around the cursor so long lists never clip (the Phase 2 bug).
+ */
+export function HomeScreen(props: {
+  service?: HomeService;
+  onPlayCard?: (card: ShelfCard) => void;
+  onOpenDetails?: (titleId: number) => void;
+}) {
+  const [load, setLoad] = useState<HomeLoad | null>(null);
+  const [shelfFocus, setShelfFocus] = useState(-1);
+  const [cursors, setCursors] = useState<number[]>([]);
+  const [toast, setToast] = useState<string | null>(null);
+  const { width, height } = useTerminalDimensions();
+
+  const reload = async () => {
+    if (!props.service) return;
+    setLoad(await props.service.load());
+  };
+
+  useEffect(() => {
+    if (!props.service) return;
+    let cancelled = false;
+    void (async () => {
+      const first = await props.service!.load();
+      if (cancelled) return;
+      setLoad(first);
+      if (first.staleFeeds) {
+        await props.service!.refreshFeeds().catch(() => {});
+        if (!cancelled) setLoad(await props.service!.load());
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [props.service]);
+
+  const shelves = load?.shelves ?? [];
+  const hero = load?.hero ?? null;
+  const effShelf = shelves.length === 0 ? -1 : Math.min(shelfFocus, shelves.length - 1);
+  const cardCursor = (i: number) => Math.min(cursors[i] ?? 0, Math.max(0, (shelves[i]?.cards.length ?? 1) - 1));
+  const setCardCursor = (i: number, v: number) =>
+    setCursors((cs) => {
+      const next = [...cs];
+      next[i] = v;
+      return next;
+    });
+
+  const focusedCard = (): ShelfCard | null => {
+    if (effShelf === -1) {
+      return hero
+        ? {
+            titleId: hero.titleId,
+            titleName: hero.titleName,
+            kind: hero.kind,
+            badge: hero.episodeLabel ? `EP ${hero.episodeLabel}` : null,
+            playableId: hero.playableId,
+            progressPct: null,
+          }
+        : null;
+    }
+    const shelf = shelves[effShelf];
+    return shelf ? (shelf.cards[cardCursor(effShelf)] ?? null) : null;
+  };
+
+  useKeyboard((key) => {
+    if (!props.service) return;
+    const name = key.shift && key.name === "g" ? "G" : key.name;
+    if (name === "up" || name === "k") {
+      setShelfFocus((f) => Math.max(hero ? -1 : 0, f - 1));
+    } else if (name === "down" || name === "j") {
+      setShelfFocus((f) => Math.min(Math.max(0, shelves.length - 1), f + 1));
+    } else if (name === "left" || name === "h") {
+      if (effShelf >= 0) setCardCursor(effShelf, Math.max(0, cardCursor(effShelf) - 1));
+    } else if (name === "right" || name === "l") {
+      if (effShelf >= 0) {
+        const len = shelves[effShelf]?.cards.length ?? 1;
+        setCardCursor(effShelf, Math.min(Math.max(0, len - 1), cardCursor(effShelf) + 1));
+      }
+    } else if (name === "g") {
+      if (effShelf >= 0) setCardCursor(effShelf, 0);
+    } else if (name === "G") {
+      if (effShelf >= 0) setCardCursor(effShelf, Math.max(0, (shelves[effShelf]?.cards.length ?? 1) - 1));
+    } else if (name === "enter" || name === "return") {
+      const card = focusedCard();
+      if (card) props.onPlayCard?.(card);
+    } else if (name === "i") {
+      const card = focusedCard();
+      if (card) props.onOpenDetails?.(card.titleId);
+    } else if (name === "a") {
+      const card = focusedCard();
+      if (card) {
+        const nowWatched = props.service.toggleWatchlist(card.titleId);
+        setToast(nowWatched ? "Added to watchlist" : "Removed from watchlist");
+        void reload();
+      }
+    } else if (name === "d") {
+      setToast("Downloads arrive in Phase 6.");
+    }
+  });
+
+  if (!props.service) {
+    return (
+      <box flexDirection="column" padding={1}>
+        <text>Nothing here yet. Press / and search for something to watch.</text>
+      </box>
+    );
+  }
+  if (!load) {
+    return (
+      <box flexDirection="column" padding={1}>
+        <text>Loading home…</text>
+      </box>
+    );
+  }
+  if (!hero && shelves.length === 0) {
+    return (
+      <box flexDirection="column" padding={1}>
+        <text>Nothing here yet. Press / and search for something to watch.</text>
+        {toast ? <text>{toast}</text> : null}
+      </box>
+    );
+  }
+
+  const heroH = hero ? 8 : 2;
+  const visibleShelves = Math.max(1, Math.floor(Math.max(8, height - heroH - 3) / 8));
+  const { slice: shelfSlice, start: shelfStart } = windowedSlice(shelves, Math.max(0, effShelf), visibleShelves);
+  const visibleCards = Math.max(1, Math.floor(width / 16));
+
   return (
     <box flexDirection="column" padding={1}>
-      <text>Continue Watching</text>
-      <text>Nothing here yet. Press / and search for something to watch.</text>
-      <text> </text>
-      <text>New Episodes</text>
-      <text>No new episodes yet.</text>
-      <text> </text>
-      <text>My Watchlist</text>
-      <text>Your watchlist is empty — titles you follow will appear here (shelves arrive in Phase 4).</text>
+      {hero ? (
+        <box flexDirection="column" border borderStyle="single" paddingLeft={1} height={6}>
+          <text>
+            {effShelf === -1 ? "▶ " : "  "}
+            {hero.titleName}
+          </text>
+          <text>
+            EP{hero.episodeLabel} · {hero.kind}
+            {hero.genres.length > 0 ? ` · ${hero.genres.join(", ")}` : ""}
+          </text>
+          <text>
+            ▶ Play EP{hero.episodeLabel} · {hero.inWatchlist ? "✓ Watchlist (a removes)" : "+ Watchlist (a)"} · i info
+          </text>
+        </box>
+      ) : null}
+      {shelfStart > 0 ? <text>▲ {shelfStart} shelves above</text> : null}
+      {shelfSlice.map((shelf, idx) => {
+        const shelfIdx = shelfStart + idx;
+        const cursor = cardCursor(shelfIdx);
+        const { slice: cards, start: cardStart } = windowedSlice(shelf.cards, cursor, visibleCards);
+        return (
+          <box key={shelf.id} flexDirection="column">
+            <text>
+              {shelfIdx === effShelf ? "▸ " : "  "}
+              {shelf.title}
+            </text>
+            <box flexDirection="row">
+              {cards.map((card, cIdx) => {
+                const i = cardStart + cIdx;
+                const focused = shelfIdx === effShelf && i === cursor;
+                return (
+                  <box
+                    key={`${card.titleId}-${card.playableId ?? "next"}`}
+                    width={14}
+                    paddingRight={1}
+                    {...(focused ? { backgroundColor: "#264f78" } : {})}
+                  >
+                    <box width={12} height={3} justifyContent="center">
+                      <text>{card.badge ?? card.kind}</text>
+                    </box>
+                    <text>{truncate(card.titleName, 14)}</text>
+                    <text>{card.progressPct !== null ? progressBar(card.progressPct) : (card.badge ?? card.kind)}</text>
+                  </box>
+                );
+              })}
+              {cardStart + cards.length < shelf.cards.length ? <text>▶</text> : null}
+            </box>
+          </box>
+        );
+      })}
+      {shelfStart + shelfSlice.length < shelves.length ? (
+        <text>▼ {shelves.length - (shelfStart + shelfSlice.length)} shelves below</text>
+      ) : null}
+      {toast ? <text>{toast}</text> : null}
     </box>
   );
 }
