@@ -122,12 +122,14 @@ export function buildServices(db: Database, fetcher: Fetcher = new ResilientFetc
 export async function runTui(): Promise<void> {
   let db: Database | undefined;
   let renderer: CliRenderer | undefined;
+  let toastsToDispose: ToastService | undefined;
   try {
     db = openDb(process.env.TUI_STREAM_DB ?? DEFAULT_DB_PATH);
     runMigrations(db);
 
     const built = buildServices(db);
     const { search, settings, shelves, details, playback, downloads, images, home, toasts, providerStates, providers, feedCache } = built;
+    toastsToDispose = toasts;
 
     renderer = await createCliRenderer();
     await downloads.reconcileOnStartup().catch(() => {});
@@ -156,6 +158,7 @@ export async function runTui(): Promise<void> {
     console.error(`tui-stream: ${cause instanceof Error ? cause.message : String(cause)}`);
     process.exitCode = 1;
   } finally {
+    toastsToDispose?.dispose();
     db?.close();
   }
 }

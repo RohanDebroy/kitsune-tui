@@ -29,6 +29,8 @@ export class ToastService {
   push(kind: ToastKind, message: string): number {
     const id = this.#nextId++;
     const timer = setTimeout(() => this.#expire(id), this.#ttlMs);
+    // Never let a pending toast hold the process open on quit.
+    (timer as { unref?: () => void }).unref?.();
     this.#entries.push({ id, kind, message, timer });
     while (this.#entries.length > this.#max) {
       const dropped = this.#entries.shift()!;
@@ -40,6 +42,11 @@ export class ToastService {
 
   dismiss(id: number): void {
     this.#expire(id);
+  }
+
+  /** Clear all pending expiry timers (quit path). Toasts stay listed; they just never expire. */
+  dispose(): void {
+    for (const entry of this.#entries) clearTimeout(entry.timer);
   }
 
   list(): Toast[] {

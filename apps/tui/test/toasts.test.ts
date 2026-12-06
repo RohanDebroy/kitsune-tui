@@ -50,3 +50,12 @@ test("subscribe fires immediately and stops after unsubscribe", async () => {
   await sleep(60); // let expiry fire too — no more callbacks after unsubscribe
   expect(seen.at(-1)).toEqual(["hi"]);
 });
+
+test("dispose clears pending expiry timers (quit path: no lingering handles)", async () => {
+  const toasts = new ToastService({ ttlMs: 30 });
+  toasts.push("info", "linger");
+  toasts.dispose();
+  await sleep(70);
+  // Toast remains listed (dispose only stops expiry, so the process can exit promptly).
+  expect(toasts.list().map((t) => t.message)).toEqual(["linger"]);
+});

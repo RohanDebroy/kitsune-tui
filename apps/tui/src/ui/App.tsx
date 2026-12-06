@@ -83,6 +83,7 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
   const endedForRef = useRef<number | null>(null);
   const prevDownloadStatus = useRef(new Map<number, string>());
   const healthStatusRef = useRef(new Map<string, ProviderHealthStatus>());
+  const upNextAttemptRef = useRef<string | null>(null);
   const screenName = state.screen.name;
   const inputFocused = searchFocused && screenName === "search";
   const playback = props.services.playback;
@@ -168,15 +169,22 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
   const handleUpNextPlayNow = () => {
     const next = snap.nextPlayable;
     if (!next || snap.titleId === null) return;
+    // Attempt each (current → next) pair at most once: a failing autoplay must toast
+    // once, not spin at 0s re-firing play attempts.
+    const attemptKey = `${snap.playableId}:${next.playableId}`;
+    if (upNextAttemptRef.current === attemptKey) return;
+    upNextAttemptRef.current = attemptKey;
     void playback.playPlayable(snap.titleId, next.playableId).then((ok) => {
       if (ok) dispatch({ type: "replace", screen: { name: "player" } });
+      else toastIfPlayFailed(ok);
     });
   };
   const handleUpNextCancel = () => {
     void playback.stop().catch(() => {});
-    // Land on the show's Details so the viewer can pick another episode (Phase 7 polish).
+    // Land on the show's Details, discarding the stale player/upnext frames beneath it
+    // so the next esc leaves Details instead of flashing a dead Player (Phase 7 polish).
     if (snap.titleId !== null) {
-      dispatch({ type: "replace", screen: { name: "details", titleId: snap.titleId } });
+      dispatch({ type: "popTo", screen: { name: "details", titleId: snap.titleId } });
     } else {
       dispatch({ type: "back" });
     }
