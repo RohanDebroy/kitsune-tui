@@ -809,7 +809,7 @@ test("header and footer are framed by rule lines", async () => {
 
 // --- Homepage fix pass: App-composed cockpit (chrome-aware fit at short heights) ---
 
-test("App at 80x24/30/36: hero + first shelf card + meta fit inside the real chrome", async () => {
+test("App at 80x24/30/36/44: list + focus fit inside the real chrome", async () => {
   for (const height of [24, 30, 36, 44]) {
     const services = makeServices((db) => {
       const titles = new TitleRepo(db);
@@ -838,16 +838,15 @@ test("App at 80x24/30/36: hero + first shelf card + meta fit inside the real chr
       await new Promise((r) => setTimeout(r, 120));
       await setup.renderOnce();
       const frame = setup.captureCharFrame();
-      expect(frame, `height ${height}`).toContain("Continue Watching · 1");
-      expect(frame, `height ${height}`).toContain("Progress Sh"); // CW card title (ellipsized at floor)
+      expect(frame, `height ${height}`).toContain("Continue Watching");
+      expect(frame, `height ${height}`).toContain("Progress Show"); // CW row visible
       expect(frame, `height ${height}`).toContain("50%"); // CW meta visible (not clipped)
-      expect(frame, `height ${height}`).toContain("esc back"); // footer intact even when peek shelf overflows
+      expect(frame, `height ${height}`).toContain("esc back"); // footer intact
 
-      setup.mockInput.pressArrow("down"); // focus CW shelf + first card
+      setup.mockInput.pressArrow("down"); // hero B (NE) -> A (NE ep3)
       await setup.renderOnce();
-      const focused = setup.captureCharFrame();
-      const markerLine = focused.split("\n").find((l) => l.includes("▶") && l.includes("Progress"));
-      expect(markerLine, `height ${height}`).toBeTruthy();
+      const marker = setup.captureCharFrame().split("\n").find((l) => l.includes("▶") && l.includes("Progress"));
+      expect(marker, `height ${height}`).toBeTruthy();
     } finally {
       setup.renderer.destroy();
     }

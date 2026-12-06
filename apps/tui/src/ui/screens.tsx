@@ -24,46 +24,6 @@ export function windowedSlice<T>(items: T[], cursor: number, visible: number): {
   return { slice: items.slice(start, start + v), start };
 }
 
-export interface PosterSizeCells {
-  w: number;
-  h: number;
-}
-
-export interface HomePosterSizes {
-  feed: PosterSizeCells;
-  continueWatching: PosterSizeCells;
-  hero: PosterSizeCells;
-}
-
-/**
- * Homepage poster cell sizes (2026-12-06 redesign): fixed true-2:3 sizes on tall
- * terminals, proportionally shrunk (with floors) on short ones so hero + a shelf
- * never clip at 80×24. Bases: feed 16×12, Continue Watching 18×14.
- */
-export function homePosterSizes(height: number): Omit<HomePosterSizes, "hero"> {
-  const scale = Math.min(1, Math.max(0.6, (height - 10) / 26));
-  const sized = (baseW: number, baseH: number, floorW: number, floorH: number): PosterSizeCells => ({
-    w: Math.max(floorW, Math.ceil(baseW * scale)),
-    h: Math.max(floorH, Math.ceil(baseH * scale)),
-  });
-  return {
-    feed: sized(16, 12, 12, 9),
-    continueWatching: sized(18, 14, 12, 9),
-  };
-}
-
-/**
- * Hero poster size derived AFTER the worst shelf block is known, so the invariant
- * `heroPanel + worstShelfBlock + heroGap ≤ height − 4 (App chrome)` holds at every
- * height — the hero yields before shelf content ever clips (review Critical fix).
- * Panel chrome (border + padding) costs 4 rows; poster height clamps to [3, 15].
- */
-export function heroPosterSize(height: number, worstBlockH: number, gapsOn: boolean): PosterSizeCells {
-  const panelBudget = height - 4 - worstBlockH - (gapsOn ? 1 : 0);
-  const h = Math.min(11, Math.max(3, panelBudget - 2));
-  return { w: Math.max(4, Math.round((h * 4) / 3)), h };
-}
-
 function truncate(s: string, n: number): string {
   return s.length > n ? `${s.slice(0, n - 1)}…` : s;
 }
@@ -121,10 +81,9 @@ export function HomeScreen(props: {
   inputLocked?: boolean;
 }) {
   const [load, setLoad] = useState<HomeLoad | null>(null);
-  /** Focused shelf id; null = hero (or first shelf when there is no hero). */
-  const [focusId, setFocusId] = useState<string | null>(null);
-  const [cursors, setCursors] = useState<Record<string, number>>({});
   const [toast, setToast] = useState<string | null>(null);
+  const [focusIdx, setFocusIdx] = useState(0);
+  const seededFor = useRef<HomeLoad | null>(null);
   const { width, height } = useTerminalDimensions();
   const loadGen = useRef(0);
 
@@ -152,74 +111,62 @@ export function HomeScreen(props: {
   }, [runLoad]);
 
   const shelves = load?.shelves ?? [];
-  const hero = load?.hero ?? null;
-  // Write back focus when the focused shelf vanished (reload/toggle): fall to hero/first shelf.
-  useEffect(() => {
-    if (load && focusId !== null && !load.shelves.some((s) => s.id === focusId)) {
-      setFocusId(null);
-    }
-  }, [load, focusId]);
-  const idxById = focusId ? shelves.findIndex((s) => s.id === focusId) : -1;
-  const effShelf = idxById >= 0 ? idxById : hero ? -1 : shelves.length > 0 ? 0 : -1;
-  const cardCursorFor = (shelfId: string, len: number) =>
-    Math.min(cursors[shelfId] ?? 0, Math.max(0, len - 1));
-  const setCardCursor = (shelfId: string, v: number) =>
-    setCursors((cs) => ({ ...cs, [shelfId]: v }));
+  const items = shelves.flatMap((shelf) => shelf.cards.map((card) => ({ shelf, card })));
 
-  const focusedCard = (): ShelfCard | null => {
-    if (effShelf === -1) {
-      return hero
-        ? {
-            titleId: hero.titleId,
-            titleName: hero.titleName,
-            kind: hero.kind,
-            poster: hero.poster,
-            badge: hero.episodeLabel ? `EP ${hero.episodeLabel}` : null,
-            playableId: hero.playableId,
-            progressPct: null,
-            progressLabel: null,
-            synopsis: hero.synopsis,
-            year: hero.year,
-            genres: hero.genres,
-          }
-        : null;
+  // Initial focus = the hero pick's row (Continue Watching preferred), seeded once per load.
+  useEffect(() => {
+    if (!load || seededFor.current === load) return;
+    seededFor.current = load;
+    if (items.length === 0) return;
+    let idx = 0;
+    const hero = load.hero;
+    if (hero) {
+      const cwIdx = items.findIndex((i) => i.card.titleId === hero.titleId && i.shelf.id === "continue-watching");
+      const anyIdx = items.findIndex((i) => i.card.titleId === hero.titleId);
+      idx = cwIdx >= 0 ? cwIdx : anyIdx >= 0 ? anyIdx : 0;
     }
-    const shelf = shelves[effShelf];
-    return shelf ? (shelf.cards[cardCursorFor(shelf.id, shelf.cards.length)] ?? null) : null;
-  };
+    setFocusIdx(idx);
+    // items derives from load; re-seeding is keyed on load identity, not items.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [load]);
+
+  // Keep focus valid when the list shrinks (e.g. watchlist toggle reload).
+  useEffect(() => {
+    setFocusIdx((i) => (items.length === 0 ? 0 : Math.min(i, items.length - 1)));
+  }, [items.length]);
+
+  const focused = items[focusIdx] ?? null;
 
   useKeyboard((key) => {
     if (props.inputLocked) return;
-    if (!props.service) return;
+    if (!props.service || items.length === 0) return;
     const name = key.shift && key.name === "g" ? "G" : key.name;
-    const shelf = effShelf >= 0 ? shelves[effShelf] : undefined;
-    if (name === "up" || name === "k") {
-      if (effShelf > 0) setFocusId(shelves[effShelf - 1]!.id);
-      else if (effShelf === 0 && hero) setFocusId(null);
-    } else if (name === "down" || name === "j") {
-      const target = Math.min(Math.max(0, shelves.length - 1), effShelf + 1);
-      if (shelves[target]) setFocusId(shelves[target]!.id);
-    } else if (name === "left" || name === "h") {
-      if (shelf) setCardCursor(shelf.id, Math.max(0, cardCursorFor(shelf.id, shelf.cards.length) - 1));
-    } else if (name === "right" || name === "l") {
-      if (shelf) setCardCursor(shelf.id, Math.min(Math.max(0, shelf.cards.length - 1), cardCursorFor(shelf.id, shelf.cards.length) + 1));
-    } else if (name === "g") {
-      if (shelf) setCardCursor(shelf.id, 0);
-    } else if (name === "G") {
-      if (shelf) setCardCursor(shelf.id, Math.max(0, shelf.cards.length - 1));
-    } else if (name === "enter" || name === "return") {
-      const card = focusedCard();
-      if (card) props.onPlayCard?.(card);
+    const clamp = (n: number) => Math.max(0, Math.min(items.length - 1, n));
+    const sectionJump = (dir: 1 | -1): number => {
+      const cur = items[focusIdx];
+      if (!cur) return focusIdx;
+      const shelfIdx = shelves.findIndex((s) => s.id === cur.shelf.id);
+      const target = shelves[shelfIdx + dir];
+      if (!target) return focusIdx;
+      const t = items.findIndex((i) => i.shelf.id === target.id);
+      return t >= 0 ? t : focusIdx;
+    };
+    if (name === "up" || name === "k") setFocusIdx((i) => clamp(i - 1));
+    else if (name === "down" || name === "j") setFocusIdx((i) => clamp(i + 1));
+    else if (name === "left" || name === "h") setFocusIdx((i) => sectionJump(-1) === i ? i : sectionJump(-1));
+    else if (name === "right" || name === "l") setFocusIdx((i) => sectionJump(1) === i ? i : sectionJump(1));
+    else if (name === "g") setFocusIdx(0);
+    else if (name === "G") setFocusIdx(items.length - 1);
+    else if (name === "pageup") setFocusIdx((i) => clamp(i - 10));
+    else if (name === "pagedown") setFocusIdx((i) => clamp(i + 10));
+    else if (name === "enter" || name === "return") {
+      if (focused) props.onPlayCard?.(focused.card);
     } else if (name === "i") {
-      const card = focusedCard();
-      if (card) props.onOpenDetails?.(card.titleId);
-    } else if (name === "a") {
-      const card = focusedCard();
-      if (card) {
-        const nowWatched = props.service.toggleWatchlist(card.titleId);
-        setToast(nowWatched ? "Added to watchlist" : "Removed from watchlist");
-        void runLoad();
-      }
+      if (focused) props.onOpenDetails?.(focused.card.titleId);
+    } else if (name === "a" && focused) {
+      const nowWatched = props.service.toggleWatchlist(focused.card.titleId);
+      setToast(nowWatched ? "Added to watchlist" : "Removed from watchlist");
+      void runLoad();
     } else if (name === "d") {
       setToast("Open a title with i to download episodes.");
     }
@@ -239,7 +186,7 @@ export function HomeScreen(props: {
       </box>
     );
   }
-  if (!hero && shelves.length === 0) {
+  if (items.length === 0) {
     return (
       <box flexDirection="column" padding={1}>
         <text>Nothing here yet. Press / and search for something to watch.</text>
@@ -248,201 +195,164 @@ export function HomeScreen(props: {
     );
   }
 
-  const sizes = homePosterSizes(height);
-  const gapsOn = height >= 34; // decorative spacing rows only when the budget allows
-  // Shelf block heights: header + gap + poster + title + meta (+ progress bar row when any card has progress).
-  const posterFor = (shelfId: string): PosterSizeCells =>
-    shelfId === "continue-watching" ? sizes.continueWatching : sizes.feed;
-  const blockH = (shelf: Shelf): number =>
-    1 + (gapsOn ? 1 : 0) + posterFor(shelf.id).h + 1 + 1 + (shelf.cards.some((c) => c.progressPct !== null) ? 1 : 0);
-  const worstBlockH = shelves.reduce((m, s) => Math.max(m, blockH(s)), 0);
-  const heroDims = heroPosterSize(height, worstBlockH, gapsOn);
-  const panelW = Math.min(Math.max(24, width - 4), 118); // ultrawide: cap panel instead of stretching it
-  const heroH = hero ? heroDims.h + 2 : 0; // panel: border rows only (poster bleeds flush)
-  // Fit a window of shelves containing the focused one into the content box
-  // (terminal height minus App chrome: header+rule and footer+rule = 4 rows,
-  // minus hero panel/gap and the in-flow toast row when shown),
-  // expanding downward first, then upward, then downward again.
-  const innerH = Math.max(1, height - 4 - heroH - (hero && gapsOn ? 1 : 0) - (toast ? 1 : 0));
-  let shelfStart = 0;
-  let shelfEnd = Math.min(1, shelves.length);
-  let used = 0;
-  if (shelves.length > 0) {
-    const eff = Math.max(0, Math.min(effShelf, shelves.length - 1));
-    let lo = eff;
-    let hi = eff + 1;
-    used = blockH(shelves[eff]!);
-    const grow = (idx: number, dir: 1 | -1): boolean => {
-      const cost = 1 + blockH(shelves[idx]!); // +1 divider between shelves
-      if (used + cost > innerH) return false;
-      used += cost;
-      if (dir === 1) hi++;
-      else lo--;
-      return true;
-    };
-    let grew = true;
-    while (grew) {
-      grew = false;
-      if (hi < shelves.length && grow(hi, 1)) grew = true;
-      if (lo > 0 && grow(lo - 1, -1)) grew = true;
-    }
-    shelfStart = lo;
-    shelfEnd = hi;
+  const showPreview = width >= 90 && focused !== null;
+  const listW = width - 4 - (showPreview ? 36 : 0);
+
+  type Row =
+    | { kind: "header"; shelf: Shelf; h: number }
+    | { kind: "item"; shelf: Shelf; card: ShelfCard; itemIdx: number; h: number };
+  const rows: Row[] = [];
+  let itemCounter = 0;
+  for (const shelf of shelves) {
+    rows.push({ kind: "header", shelf, h: 1 });
+    for (const card of shelf.cards) rows.push({ kind: "item", shelf, card, itemIdx: itemCounter++, h: 3 });
   }
-  // Peek the next shelf at the bottom edge (clipped by the overflow-hidden container)
-  // so leftover budget never pools as void while more shelves exist. When everything
-  // fits, distribute slack as extra blank rows between shelves instead.
-  const peek = shelfEnd < shelves.length && innerH - used >= 3;
-  if (peek) shelfEnd++;
-  const slack = Math.max(0, innerH - used);
-  const gapCount = Math.max(0, shelfEnd - shelfStart - 1);
-  const extraBlanks = peek || gapCount === 0 ? 0 : Math.min(4, Math.floor(slack / gapCount));
-  const shelfSlice = shelves.slice(shelfStart, shelfEnd);
+
+  // Window rows around the focused row fitting the content height (App chrome = 4 rows).
+  const innerH = Math.max(1, height - 4 - (toast ? 1 : 0));
+  const focusRowIdx = Math.max(
+    0,
+    rows.findIndex((r) => r.kind === "item" && r.itemIdx === focusIdx),
+  );
+  let lo = focusRowIdx;
+  let hi = focusRowIdx + 1;
+  let used = rows[focusRowIdx]?.h ?? 0;
+  let grew = true;
+  while (grew) {
+    grew = false;
+    if (hi < rows.length && used + rows[hi]!.h <= innerH) {
+      used += rows[hi]!.h;
+      hi++;
+      grew = true;
+    }
+    if (lo > 0 && used + rows[lo - 1]!.h <= innerH) {
+      used += rows[lo - 1]!.h;
+      lo--;
+      grew = true;
+    }
+  }
+  const visibleRows = rows.slice(lo, hi);
+
+  const focusedCard = focused?.card ?? null;
 
   return (
-    <box flexDirection="column" paddingLeft={2} paddingRight={2}>
-      {hero ? (
-        <box
-          flexDirection="row"
-          border
-          borderStyle="single"
-          borderColor={effShelf === -1 ? "#2a3648" : "#1c2735"}
-          paddingLeft={1}
-          width={panelW}
-          height={heroDims.h + 2}
-        >
-          <box flexDirection="column" flexGrow={1} justifyContent="center" paddingRight={1}>
-            <text
-              attributes={createTextAttributes({ bold: true })}
-              fg={effShelf === -1 ? "#ffffff" : "#8b98a9"}
-            >
-              {truncate(hero.titleName, Math.max(8, panelW - heroDims.w - 4))}
-            </text>
-            <text fg={effShelf === -1 ? "#9fb2c8" : "#8b98a9"}>
-              {truncate(
-                `EP${hero.episodeLabel}${hero.year ? ` · ${hero.year}` : ""} · ${hero.kind}${hero.genres.length > 0 ? ` · ${hero.genres.join(", ")}` : ""}`,
-                Math.max(8, panelW - heroDims.w - 4),
-              )}
-            </text>
-            {heroDims.h >= 9 && hero.synopsis?.trim() ? <box height={1} /> : null}
-            {hero.synopsis?.trim() && heroDims.h > 3 ? (
-              <>
-                {wrapLines(
-                  hero.synopsis.trim(),
-                  Math.max(8, panelW - heroDims.w - 4),
-                  Math.min(2, Math.max(1, heroDims.h - 3)),
-                ).map((line, i) => (
-                  <text key={i} fg="#7d8ca3">
-                    {line}
-                  </text>
-                ))}
-              </>
-            ) : null}
-            {heroDims.h >= 9 ? <box height={1} /> : null}
-            <box flexDirection="row" gap={1}>
-              <box backgroundColor={effShelf === -1 ? "#d6deeb" : "#2a3648"}>
-                <text fg={effShelf === -1 ? "#0b0e13" : "#8b98a9"}>▶ Play EP{hero.episodeLabel}</text>
-              </box>
-              <text fg="#8b98a9">
-                {hero.inWatchlist ? "✓ Watchlist (a removes)" : "+ Watchlist (a)"} · i info
+    <box flexDirection="row" paddingLeft={2} paddingRight={2}>
+      <box flexDirection="column" flexGrow={1}>
+        {visibleRows.map((row, i) => {
+          if (row.kind === "header") {
+            return (
+              <text key={`h:${row.shelf.id}`} fg="#5b6a7a">
+                {row.shelf.title}
               </text>
+            );
+          }
+          const { card, itemIdx } = row;
+          const isFocused = itemIdx === focusIdx;
+          const textW = Math.max(8, listW - 6);
+          const filled =
+            card.progressPct !== null
+              ? Math.max(0, Math.min(24, Math.round((24 * card.progressPct) / 100)))
+              : 0;
+          return (
+            <box
+              key={`${card.titleId}-${card.playableId ?? "next"}-${itemIdx}`}
+              flexDirection="row"
+              height={3}
+              {...(isFocused ? { backgroundColor: "#1d3350" } : {})}
+            >
+              {props.images ? (
+                <Poster
+                  service={props.images}
+                  url={card.poster}
+                  width={4}
+                  height={3}
+                  protocol={props.protocol ?? null}
+                  label={card.badge ?? card.kind}
+                />
+              ) : (
+                <box width={4} height={3} backgroundColor="#22344d" justifyContent="center" alignItems="center">
+                  <text fg="#9fc2e8">{truncate(card.badge ?? card.kind, 4)}</text>
+                </box>
+              )}
+              <box flexDirection="column" flexGrow={1} paddingLeft={1} justifyContent="center">
+                <text
+                  fg={isFocused ? "#ffffff" : "#8b98a9"}
+                  {...(isFocused ? { attributes: createTextAttributes({ bold: true }) } : {})}
+                >
+                  {isFocused ? "▶ " : ""}
+                  {truncate(card.titleName, Math.max(8, textW - (isFocused ? 2 : 0)))}
+                </text>
+                <text fg={isFocused ? "#cfe0f2" : "#7d8ca3"}>
+                  {truncate(
+                    `${card.badge ? `[${card.badge}] ` : ""}${card.progressPct !== null ? `${card.progressPct}%` : card.kind}`,
+                    textW,
+                  )}
+                </text>
+                {card.progressPct !== null ? (
+                  <text fg="#3fb68b">
+                    {"█".repeat(filled)}
+                    {"░".repeat(Math.max(0, 24 - filled))}
+                  </text>
+                ) : null}
+              </box>
             </box>
-          </box>
-          {hero.poster && props.images ? (
+          );
+        })}
+        {toast ? <text>{toast}</text> : null}
+      </box>
+      {showPreview && focusedCard ? (
+        <box flexDirection="column" width={34} paddingLeft={2}>
+          {props.images ? (
             <Poster
               service={props.images}
-              url={hero.poster}
-              width={heroDims.w}
-              height={heroDims.h}
+              url={focusedCard.poster}
+              width={24}
+              height={18}
               protocol={props.protocol ?? null}
-              label={hero.kind}
+              label={focusedCard.badge ?? focusedCard.kind}
             />
           ) : (
-            <box width={heroDims.w} height={heroDims.h} />
+            <box width={24} height={18} backgroundColor="#22344d" justifyContent="center" alignItems="center">
+              <text fg="#9fc2e8">{focusedCard.badge ?? focusedCard.kind}</text>
+            </box>
           )}
+          <text fg="#ffffff" attributes={createTextAttributes({ bold: true })}>
+            {truncate(focusedCard.titleName, 32)}
+          </text>
+          <text fg="#9fb2c8">
+            {truncate(
+              [
+                focusedCard.badge ?? "",
+                focusedCard.year ? String(focusedCard.year) : "",
+                focusedCard.kind,
+                focusedCard.genres.join(", "),
+              ]
+                .filter(Boolean)
+                .join(" · "),
+              32,
+            )}
+          </text>
+          {focusedCard.synopsis?.trim()
+            ? wrapLines(focusedCard.synopsis.trim(), 32, 3).map((line, i) => (
+                <text key={i} fg="#7d8ca3">
+                  {line}
+                </text>
+              ))
+            : null}
+          {focusedCard.progressPct !== null ? (
+            <>
+              <text fg="#3fb68b">
+                {"█".repeat(Math.max(0, Math.min(24, Math.round((24 * focusedCard.progressPct) / 100))))}
+                {"░".repeat(Math.max(0, 24 - Math.round((24 * focusedCard.progressPct) / 100)))}
+              </text>
+              <text fg="#9fb2c8">
+                {focusedCard.progressPct}%{focusedCard.progressLabel ? ` · ${focusedCard.progressLabel}` : ""}
+              </text>
+            </>
+          ) : null}
+          <text fg="#5b6a7a">enter play · i info · a watchlist</text>
         </box>
       ) : null}
-      {hero && gapsOn ? <box height={1} /> : null}
-      <box flexDirection="column" height={innerH} overflow="hidden">
-      {shelfSlice.map((shelf, idx) => {
-        const shelfIdx = shelfStart + idx;
-        const dims = posterFor(shelf.id);
-        const cursor = cardCursorFor(shelf.id, shelf.cards.length);
-        const fitCards = Math.max(1, Math.floor((width - 4) / (dims.w + 1)));
-        // Reserve one cell for the › overflow marker when cards remain right.
-        const visibleCards = shelf.cards.length > fitCards ? Math.max(1, fitCards - 1) : fitCards;
-        const { slice: cards, start: cardStart } = windowedSlice(shelf.cards, cursor, visibleCards);
-        const shelfFocused = shelfIdx === effShelf;
-        const headerHints =
-          `${idx === 0 && shelfStart > 0 ? " · ↑ more above" : ""}` +
-          `${idx === shelfSlice.length - 1 && shelfEnd < shelves.length ? " · ↓ more shelves" : ""}`;
-        return (
-          <box key={shelf.id} flexDirection="column" flexShrink={0}>
-            {idx > 0 ? <text fg="#1c2735">{"─".repeat(Math.max(1, width - 4))}</text> : null}
-            {idx > 0 && extraBlanks > 0 ? <box height={extraBlanks} /> : null}
-            <text
-              fg={shelfFocused ? "#ffffff" : "#8b98a9"}
-              {...(shelfFocused ? { attributes: createTextAttributes({ bold: true }) } : {})}
-            >
-              {shelfFocused ? "▸ " : "  "}
-              {shelf.title} · {shelf.cards.length}
-              {headerHints}
-            </text>
-            {gapsOn ? <box height={1} /> : null}
-            <box flexDirection="row">
-              {cards.map((card, cIdx) => {
-                const i = cardStart + cIdx;
-                const focused = shelfFocused && i === cursor;
-                const textFg = focused ? "#ffffff" : "#8b98a9";
-                const filled =
-                  card.progressPct !== null
-                    ? Math.max(0, Math.min(dims.w, Math.round((dims.w * card.progressPct) / 100)))
-                    : 0;
-                return (
-                  <box key={`${card.titleId}-${card.playableId ?? "next"}`} width={dims.w + 1} paddingRight={1}>
-                    {props.images ? (
-                      <Poster
-                        service={props.images}
-                        url={card.poster}
-                        width={dims.w}
-                        height={dims.h}
-                        protocol={props.protocol ?? null}
-                        label={card.badge ?? card.kind}
-                      />
-                    ) : (
-                      <box width={dims.w} height={dims.h} justifyContent="center" alignItems="center">
-                        <text>{card.badge ?? card.kind}</text>
-                      </box>
-                    )}
-                    <text
-                      fg={textFg}
-                      {...(focused ? { attributes: createTextAttributes({ bold: true }) } : {})}
-                    >
-                      {focused ? "▶ " : ""}
-                      {truncate(card.titleName, dims.w - (focused ? 2 : 0))}
-                    </text>
-                    <text fg={textFg}>
-                      {truncate(
-                        `${card.badge ? `[${card.badge}] ` : ""}${card.progressPct !== null ? `${card.progressPct}%` : card.kind}`,
-                        dims.w,
-                      )}
-                    </text>
-                    {card.progressPct !== null ? (
-                      <text fg="#3fb68b">
-                        {"█".repeat(filled)}
-                        {"░".repeat(Math.max(0, dims.w - filled))}
-                      </text>
-                    ) : null}
-                  </box>
-                );
-              })}
-              {cardStart + cards.length < shelf.cards.length ? <text fg="#8b98a9">›</text> : null}
-            </box>
-          </box>
-        );
-      })}
-      </box>
-      {toast ? <text>{toast}</text> : null}
     </box>
   );
 }
