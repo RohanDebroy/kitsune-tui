@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
 export interface FakeSpawnArgs {
@@ -11,6 +11,8 @@ export interface FakeBehavior {
   failAfterTicks?: number;
   totalTicks?: number;
   wedged?: boolean;
+  /** Complete via separate audio+video fragments + [Merger] line, like real yt-dlp format merging. */
+  merge?: boolean;
 }
 
 interface FakeProc {
@@ -19,6 +21,7 @@ interface FakeProc {
   alive: boolean;
   stopped: boolean;
   wedged: boolean;
+  merge: boolean;
   ticks: number;
   totalTicks: number;
   timer: ReturnType<typeof setInterval> | null;
@@ -48,6 +51,7 @@ export class FakeDownloader {
       alive: true,
       stopped: false,
       wedged: behavior.wedged ?? false,
+      merge: behavior.merge ?? false,
       ticks: 0,
       totalTicks: behavior.totalTicks ?? 10,
       timer: null,
@@ -57,7 +61,23 @@ export class FakeDownloader {
     return { pid };
   };
 
-  pidAlive = (pid: number): boolean => this.#procs.get(pid)?.alive ?? false;
+  pidAlive = (pid: number): boolean => this.#procs.get(pid)?.alive ?? this.#foreignAlive.has(pid);
+
+  /** Command line for identity checks: spawned procs are yt-dlp; registerForeign simulates pid reuse. */
+  commandFor = (pid: number): string | null => {
+    const foreign = this.#foreign.get(pid);
+    if (foreign !== undefined) return this.#foreignAlive.has(pid) ? foreign : null;
+    const proc = this.#procs.get(pid);
+    return proc?.alive ? `yt-dlp --impersonate chrome -c -o ${proc.args.template} ${proc.args.url}` : null;
+  };
+
+  #foreign = new Map<number, string>();
+  #foreignAlive = new Set<number>();
+
+  registerForeign(pid: number, command: string): void {
+    this.#foreign.set(pid, command);
+    this.#foreignAlive.add(pid);
+  }
 
   signalProcess = (pid: number, signal: string): void => {
     this.signals.push({ pid, signal });
@@ -96,6 +116,10 @@ export class FakeDownloader {
     proc.ticks++;
     if (behavior.failAfterTicks !== undefined && proc.ticks >= behavior.failAfterTicks) {
       appendFileSync(proc.args.logPath, "ERROR: HTTP Error 403: Forbidden\n");
+      // Real yt-dlp leaves .part + .ytdl behind on failure.
+      const finalPath = proc.args.template.replace("%(ext)s", "mp4");
+      writeFileSync(`${finalPath}.part`, new Uint8Array(64));
+      writeFileSync(`${finalPath}.ytdl`, "{}");
       this.#die(proc);
       return;
     }
@@ -111,6 +135,20 @@ export class FakeDownloader {
   #complete(proc: FakeProc): void {
     const finalPath = proc.args.template.replace("%(ext)s", "mp4");
     mkdirSync(dirname(finalPath), { recursive: true });
+    if (proc.merge) {
+      const base = finalPath.replace(/\.mp4$/, "");
+      const fragV = `${base}.f137.mp4`;
+      const fragA = `${base}.f140.m4a`;
+      writeFileSync(fragV, new Uint8Array(512).fill(3));
+      writeFileSync(fragA, new Uint8Array(256).fill(4));
+      appendFileSync(proc.args.logPath, `[download] Destination: ${fragV}\n[download] Destination: ${fragA}\n`);
+      writeFileSync(finalPath, new Uint8Array(1024).fill(9));
+      appendFileSync(proc.args.logPath, `[Merger] Merging formats into "${finalPath}"\n`);
+      try { unlinkSync(fragV); } catch {}
+      try { unlinkSync(fragA); } catch {}
+      this.#die(proc);
+      return;
+    }
     writeFileSync(finalPath, new Uint8Array(1024).fill(9));
     appendFileSync(proc.args.logPath, `[download] Destination: ${finalPath}\n[download] 100% of    10.00MiB in 00:02\n`);
     this.#die(proc);

@@ -1,5 +1,6 @@
 /** Download queue service (spec §7.2): detached yt-dlp pool, log-tail progress, pause/cancel/retry, reconcile-ready pids. */
 
+import { spawnSync } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, statSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -37,6 +38,9 @@ interface Job {
   cancelled: boolean;
   detached: boolean;
   lastDbWrite: number;
+  startedAt: number;
+  /** True when the pid was inherited across a restart (identity must be verified before signalling). */
+  external: boolean;
   promise: Promise<void> | null;
 }
 
@@ -58,8 +62,22 @@ function sanitizeTitle(name: string): string {
   return name.replace(/[\\/:*?"<>|]/g, "").replace(/\s+/g, " ").trim() || "title";
 }
 
+/** yt-dlp fragment files from separate-format downloads: "…​.f137.mp4", "…​.f140.m4a". */
+function isFragmentFile(filename: string): boolean {
+  return /\.f\d+\./.test(filename);
+}
+
 function expandHome(p: string): string {
   return p === "~" ? homedir() : p.startsWith("~/") ? join(homedir(), p.slice(2)) : p;
+}
+
+/** Map a spawn/run failure to a clear user-facing error (spec §7.2: yt-dlp missing → clear error). */
+function describeSpawnError(err: unknown): string {
+  const msg = err instanceof Error ? err.message : String(err);
+  if (/not found|enoent|executable/i.test(msg)) {
+    return "yt-dlp not found on PATH — install yt-dlp to download";
+  }
+  return msg.split("\n")[0] ?? "Download failed";
 }
 
 const defaultSpawner: DownloadSpawner = {
@@ -89,6 +107,7 @@ export class DownloadService {
   readonly #spawner: DownloadSpawner;
   readonly #signalProcess: (pid: number, signal: string) => void;
   readonly #pidAlive: (pid: number) => boolean;
+  readonly #pidCommand: (pid: number) => string | null;
   readonly #logDir: string;
   readonly #pollMs: number;
   readonly #concurrency: number;
@@ -98,6 +117,8 @@ export class DownloadService {
   readonly #listeners = new Set<Listener>();
   #chain: Promise<void> = Promise.resolve();
   #stopped = false;
+  /** Set on quit (stopAll/detachAll): enqueue/retry must not re-arm the pump while quitting. */
+  #quitting = false;
 
   constructor(deps: {
     aggregator: Aggregator;
@@ -109,6 +130,8 @@ export class DownloadService {
     spawner?: DownloadSpawner;
     signalProcess?: (pid: number, signal: string) => void;
     pidAlive?: (pid: number) => boolean;
+    /** Command line for a pid (identity check before trusting/signalling inherited pids). */
+    pidCommand?: (pid: number) => string | null;
     logDir?: string;
     pollMs?: number;
     concurrency?: number;
@@ -137,6 +160,16 @@ export class DownloadService {
           return false;
         }
       });
+    this.#pidCommand =
+      deps.pidCommand ??
+      ((pid) => {
+        try {
+          const r = spawnSync("ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8" });
+          return r.status === 0 ? r.stdout.trim() : null;
+        } catch {
+          return null;
+        }
+      });
     this.#logDir = deps.logDir ?? join(homedir(), ".cache", "tui-stream", "download-logs");
     this.#pollMs = deps.pollMs ?? 250;
     this.#concurrency = deps.concurrency ?? 2;
@@ -160,9 +193,9 @@ export class DownloadService {
 
   async enqueue(titleId: number, playableId: number): Promise<number> {
     const row = this.#downloads.enqueue(titleId, playableId);
-    this.#stopped = false;
+    if (!this.#quitting) this.#stopped = false;
     this.#emit();
-    void this.#pump();
+    if (!this.#quitting) void this.#pump();
     return row.id;
   }
 
@@ -173,8 +206,11 @@ export class DownloadService {
   }
 
   pause(id: number): void {
+    const row = this.#downloads.get(id);
+    // Terminal rows must never be flipped to paused (e.g. a just-finished download).
+    if (!row || (row.status !== "downloading" && row.status !== "queued")) return;
     const job = this.#jobs.get(id);
-    if (job?.pid) this.#signalProcess(job.pid, "SIGSTOP");
+    if (job?.pid) this.#signalJob(job, "SIGSTOP");
     this.#downloads.update(id, { status: "paused" });
     this.#emit();
   }
@@ -184,12 +220,12 @@ export class DownloadService {
     if (!row || row.status !== "paused") return;
     const job = this.#jobs.get(id);
     if (job?.pid) {
-      this.#signalProcess(job.pid, "SIGCONT");
+      this.#signalJob(job, "SIGCONT");
       this.#downloads.update(id, { status: "downloading" });
       if (!job.promise) this.#trackMonitor(job, true); // paused-external shell: start monitoring now
     } else {
       this.#downloads.update(id, { status: "queued" });
-      this.#stopped = false;
+      if (!this.#quitting) this.#stopped = false;
       void this.#pump();
     }
     this.#emit();
@@ -201,12 +237,16 @@ export class DownloadService {
     const job = this.#jobs.get(id);
     if (job) {
       job.cancelled = true;
-      if (job.pid) await this.#terminatePid(job.pid);
+      if (job.pid) await this.#terminatePid(job.pid, job.external);
       await job.promise?.catch(() => {});
       this.#jobs.delete(id);
       this.#live.delete(id);
     }
-    this.#downloads.update(id, { status: "cancelled", pid: null });
+    // The job may have completed naturally during the awaits above — never clobber done.
+    const cur = this.#downloads.get(id);
+    if (cur && cur.status !== "done" && cur.status !== "failed" && cur.status !== "cancelled") {
+      this.#downloads.update(id, { status: "cancelled", pid: null });
+    }
     this.#emit();
     void this.#pump();
   }
@@ -215,9 +255,9 @@ export class DownloadService {
     const row = this.#downloads.get(id);
     if (!row || (row.status !== "failed" && row.status !== "cancelled")) return;
     this.#downloads.update(id, { status: "queued", error: null, pid: null });
-    this.#stopped = false;
+    if (!this.#quitting) this.#stopped = false;
     this.#emit();
-    void this.#pump();
+    if (!this.#quitting) void this.#pump();
   }
 
   move(id: number, dir: 1 | -1): void {
@@ -231,19 +271,28 @@ export class DownloadService {
   }
 
   localFileFor(playableId: number): string | null {
-    return this.#downloads.donePathForPlayable(playableId);
+    const path = this.#downloads.donePathForPlayable(playableId);
+    // A deleted/moved file must not shadow streaming — fall through to resolve.
+    return path && existsSync(path) ? path : null;
   }
 
   /** Terminate active downloads and requeue them (quit "stop" mode). */
   async stopAll(): Promise<void> {
+    this.#quitting = true;
     this.#stopped = true;
     const jobs = [...this.#jobs.values()];
     for (const job of jobs) {
       job.cancelled = true;
-      if (job.pid) await this.#terminatePid(job.pid);
+      if (job.pid) await this.#terminatePid(job.pid, job.external);
     }
     await Promise.all(jobs.map((j) => j.promise?.catch(() => {})));
     for (const job of jobs) {
+      // A job may have finished during the awaits — only requeue rows still downloading.
+      const cur = this.#downloads.get(job.id);
+      if (!cur || cur.status !== "downloading") {
+        this.#live.delete(job.id);
+        continue;
+      }
       const live = this.#live.get(job.id);
       this.#downloads.update(job.id, {
         status: "queued",
@@ -258,6 +307,7 @@ export class DownloadService {
 
   /** Leave detached yt-dlp processes running (quit "continue" mode); stop polling only. */
   detachAll(): void {
+    this.#quitting = true;
     this.#stopped = true;
     for (const job of this.#jobs.values()) job.detached = true;
     this.#jobs.clear();
@@ -270,35 +320,37 @@ export class DownloadService {
    * Any failure falls back to stop+requeue for that row.
    */
   async reconcileOnStartup(): Promise<void> {
+    this.#quitting = false;
     this.#stopped = false;
     for (const row of this.#downloads.list()) {
       try {
         if (row.status === "downloading") {
           const logPath = this.#logPathFor(row.id);
-          if (row.pid && this.#pidAlive(row.pid)) {
+          if (row.pid && this.#pidLooksLikeYtDlp(row.pid)) {
             this.#attachExternal(row, logPath);
           } else {
             const probe: Job = {
               id: row.id, pid: row.pid, logPath, templateBase: this.#templateBaseFor(row),
-              cancelled: false, detached: false, lastDbWrite: 0, promise: null,
+              cancelled: false, detached: false, lastDbWrite: 0, startedAt: 0, external: true, promise: null,
             };
             if (!this.#finalize(probe)) {
               this.#downloads.update(row.id, { status: "queued", pid: null });
             }
           }
         } else if (row.status === "paused") {
-          if (row.pid && this.#pidAlive(row.pid)) {
+          if (row.pid && this.#pidLooksLikeYtDlp(row.pid)) {
             this.#jobs.set(row.id, {
               id: row.id, pid: row.pid, logPath: this.#logPathFor(row.id), templateBase: this.#templateBaseFor(row),
-              cancelled: false, detached: false, lastDbWrite: 0, promise: null,
+              cancelled: false, detached: false, lastDbWrite: 0, startedAt: 0, external: true, promise: null,
             });
           } else {
             this.#downloads.update(row.id, { status: "queued", pid: null });
           }
         }
       } catch {
+        // Fallback stop+requeue — bounded ladder, and only ever signal a verified yt-dlp pid.
         try {
-          if (row.pid) this.#signalProcess(row.pid, "SIGTERM");
+          if (row.pid && this.#pidLooksLikeYtDlp(row.pid)) await this.#terminatePid(row.pid, true);
         } catch {}
         this.#downloads.update(row.id, { status: "queued", pid: null });
       }
@@ -309,6 +361,24 @@ export class DownloadService {
 
   #logPathFor(id: number): string {
     return join(this.#logDir, `${id}.log`);
+  }
+
+  /**
+   * Pid-reuse guard: a persisted pid from a previous session may now belong to an
+   * unrelated process. Only trust (attach to / signal) an inherited pid when it is
+   * alive AND its command line is yt-dlp. Fail-closed: unknown command → not ours.
+   */
+  #pidLooksLikeYtDlp(pid: number): boolean {
+    if (!this.#pidAlive(pid)) return false;
+    const cmd = this.#pidCommand(pid);
+    return cmd !== null && cmd.includes("yt-dlp");
+  }
+
+  /** Signal a job's pid; inherited (external) pids are identity-checked first. */
+  #signalJob(job: Job, signal: string): void {
+    if (!job.pid) return;
+    if (job.external && !this.#pidLooksLikeYtDlp(job.pid)) return;
+    this.#signalProcess(job.pid, signal);
   }
 
   #templateBaseFor(row: DownloadRow): string {
@@ -329,6 +399,8 @@ export class DownloadService {
       cancelled: false,
       detached: false,
       lastDbWrite: 0,
+      startedAt: 0,
+      external: true,
       promise: null,
     };
     this.#jobs.set(row.id, job);
@@ -338,9 +410,14 @@ export class DownloadService {
   /** Run the monitor for an externally-spawned job; on failure requeue (pump respawns with -c). */
   #trackMonitor(job: Job, requeueOnFail: boolean): void {
     job.promise = (async () => {
-      const outcome = await this.#monitor(job);
-      if (outcome === "failed" && requeueOnFail) {
-        this.#downloads.update(job.id, { status: "queued", pid: null });
+      try {
+        const outcome = await this.#monitor(job);
+        if (outcome === "failed" && requeueOnFail) {
+          this.#downloads.update(job.id, { status: "queued", pid: null });
+        }
+      } catch {
+        // Monitor threw (e.g. log read) — never leave an unhandled rejection; requeue.
+        if (requeueOnFail) this.#downloads.update(job.id, { status: "queued", pid: null });
       }
     })().finally(() => {
       this.#jobs.delete(job.id);
@@ -389,21 +466,45 @@ export class DownloadService {
       cancelled: false,
       detached: false,
       lastDbWrite: 0,
+      startedAt: Date.now(),
+      external: false,
       promise: null,
     };
     this.#jobs.set(id, job);
     // Claim the row synchronously: without this, the pump loop would re-start the
     // same queued row repeatedly while resolve/spawn are still in flight.
     this.#downloads.update(id, { status: "downloading" });
-    job.promise = this.#runJob(job, row.titleId, row.playableId, title.name).finally(() => {
-      this.#jobs.delete(id);
-      this.#live.delete(id);
-      this.#emit();
-      void this.#pump();
-    });
+    job.promise = this.#runJob(job, row.titleId, row.playableId, title.name)
+      .catch((err) => {
+        // Belt-and-braces: #runJob maps its own errors, but a rejection must never
+        // escape as an unhandled rejection and kill the TUI (spec §7.2).
+        const cur = this.#downloads.get(id);
+        if (cur && cur.status !== "done" && cur.status !== "cancelled" && cur.status !== "failed") {
+          this.#downloads.update(id, { status: "failed", error: describeSpawnError(err).slice(0, 300), pid: null });
+        }
+      })
+      .finally(() => {
+        this.#jobs.delete(id);
+        this.#live.delete(id);
+        this.#emit();
+        void this.#pump();
+      });
   }
 
   async #runJob(job: Job, titleId: number, playableId: number, titleName: string): Promise<void> {
+    try {
+      await this.#runJobInner(job, titleId, playableId, titleName);
+    } catch (err) {
+      if (job.cancelled || job.detached) return;
+      const cur = this.#downloads.get(job.id);
+      if (cur && cur.status !== "done" && cur.status !== "cancelled" && cur.status !== "failed") {
+        this.#downloads.update(job.id, { status: "failed", error: describeSpawnError(err).slice(0, 300), pid: null });
+        this.#emit();
+      }
+    }
+  }
+
+  async #runJobInner(job: Job, titleId: number, playableId: number, titleName: string): Promise<void> {
     const playable = this.#playableOf(titleId, playableId);
     if (!playable) {
       this.#downloads.update(job.id, { status: "failed", error: "Unknown episode" });
@@ -415,12 +516,21 @@ export class DownloadService {
     job.templateBase = join(downloadDir, `${sanitizeTitle(titleName)} EP${playable.label}`);
     const template = `${job.templateBase}.%(ext)s`;
 
-    const candidates = await this.#resolveCandidates(titleId, playable).catch(() => [] as string[]);
+    let candidates: string[] = [];
+    let resolveError: string | null = null;
+    try {
+      candidates = await this.#resolveCandidates(titleId, playable);
+    } catch (err) {
+      resolveError = err instanceof Error ? (err.message.split("\n")[0] ?? "") : String(err);
+    }
     if (job.cancelled) return;
     const fresh = this.#downloads.get(job.id);
     if (!fresh || fresh.status === "cancelled" || fresh.status === "paused") return;
     if (candidates.length === 0) {
-      this.#downloads.update(job.id, { status: "failed", error: "No playable sources found", pid: null });
+      const error = resolveError
+        ? `No playable sources found: ${resolveError}`.slice(0, 300)
+        : "No playable sources found";
+      this.#downloads.update(job.id, { status: "failed", error, pid: null });
       return;
     }
 
@@ -471,8 +581,7 @@ export class DownloadService {
   }
 
   #finalize(job: Job): boolean {
-    const logText = this.#readLog(job.logPath);
-    const dest = this.#destinationFromLog(logText) ?? this.#globFinalFile(job.templateBase);
+    const dest = this.#resolveFinalFile(job);
     if (dest) {
       try {
         const size = statSync(dest).size;
@@ -487,7 +596,42 @@ export class DownloadService {
     return false;
   }
 
-  async #terminatePid(pid: number): Promise<void> {
+  /**
+   * Find the real output file for a finished yt-dlp run. Preference order:
+   * 1. The [Merger] line (authoritative for separate audio+video formats).
+   * 2. [download] Destination lines, newest first — skipping fragments
+   *    (.f137.mp4/.f140.m4a) which yt-dlp deletes after merging, and .part files.
+   * 3. Glob fallback (non-fragment, non-partial, modified after job start).
+   */
+  #resolveFinalFile(job: Job): string | null {
+    const logText = this.#readLog(job.logPath);
+    const usable = (p: string): boolean => {
+      if (p.includes(".part")) return false;
+      if (isFragmentFile(basename(p))) return false;
+      try {
+        return statSync(p).size > 0;
+      } catch {
+        return false;
+      }
+    };
+
+    const mergerMatches = [...logText.matchAll(/\[Merger\][^\n]*into "([^"]+)"/g)];
+    for (let i = mergerMatches.length - 1; i >= 0; i--) {
+      const p = mergerMatches[i]![1]!;
+      if (usable(p)) return p;
+    }
+
+    const dests = this.#destinationsFromLog(logText);
+    for (let i = dests.length - 1; i >= 0; i--) {
+      if (usable(dests[i]!)) return dests[i]!;
+    }
+
+    return this.#globFinalFile(job.templateBase, job.startedAt);
+  }
+
+  async #terminatePid(pid: number, external = false): Promise<void> {
+    // Never signal an inherited pid that fails the yt-dlp identity check.
+    if (external && !this.#pidLooksLikeYtDlp(pid)) return;
     this.#signalProcess(pid, "SIGTERM");
     if (await this.#waitPidDead(pid, 1_000)) return;
     this.#signalProcess(pid, "SIGKILL");
@@ -543,22 +687,28 @@ export class DownloadService {
     return null;
   }
 
-  #destinationFromLog(logText: string): string | null {
-    const matches = [...logText.matchAll(/\[download\] Destination: (.+)$/gm)];
-    const last = matches.at(-1);
-    return last ? last[1]!.trim() : null;
+  #destinationsFromLog(logText: string): string[] {
+    return [...logText.matchAll(/\[download\] Destination: (.+)$/gm)].map((m) => m[1]!.trim());
   }
 
-  #globFinalFile(templateBase: string): string | null {
+  #globFinalFile(templateBase: string, startedAt = 0): string | null {
     try {
       const dir = dirname(templateBase);
       const base = basename(templateBase);
       const candidates = readdirSync(dir)
-        .filter((f) => f.startsWith(`${base}.`) && !f.includes(".part"))
+        .filter(
+          (f) =>
+            f.startsWith(`${base}.`) &&
+            !f.includes(".part") &&
+            !f.endsWith(".ytdl") &&
+            !f.includes(".temp") &&
+            !isFragmentFile(f),
+        )
         .map((f) => join(dir, f))
         .filter((f) => {
           try {
-            return statSync(f).size > 0;
+            const st = statSync(f);
+            return st.size > 0 && (startedAt === 0 || st.mtimeMs >= startedAt - 1000);
           } catch {
             return false;
           }
@@ -575,7 +725,9 @@ export class DownloadService {
       const dir = dirname(templateBase);
       const base = basename(templateBase);
       for (const f of readdirSync(dir)) {
-        if (f.startsWith(`${base}.`) && f.includes(".part")) {
+        if (!f.startsWith(`${base}.`)) continue;
+        // Remove yt-dlp resume state so the next candidate can't -c from the wrong source.
+        if (f.includes(".part") || f.endsWith(".ytdl") || f.includes(".temp") || isFragmentFile(f)) {
           try {
             unlinkSync(join(dir, f));
           } catch {}

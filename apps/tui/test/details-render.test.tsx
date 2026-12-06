@@ -303,6 +303,7 @@ test("status icons (watched/done/queued) + space select + d/D enqueue via downlo
 
   const enqueued: number[][] = [];
   const stubDownloads = {
+    subscribe: () => () => {},
     enqueue: async (_t: number, p: number) => {
       enqueued.push([p]);
       return 1;

@@ -25,7 +25,7 @@ async function waitFor(cond: () => boolean, timeoutMs = 4_000): Promise<void> {
   }
 }
 
-function setup(opts?: { behaviorFor?: (i: number) => FakeBehavior; candidates?: string[] }) {
+function setup(opts?: { behaviorFor?: (i: number) => FakeBehavior; candidates?: string[]; throwingSpawner?: boolean }) {
   const dir = mkdtempSync(join(tmpdir(), "tui-stream-dlsvc-"));
   const db = openDb(join(dir, "app.db"));
   runMigrations(db);
@@ -68,9 +68,16 @@ function setup(opts?: { behaviorFor?: (i: number) => FakeBehavior; candidates?: 
     playables,
     downloads,
     settings,
-    spawner: { spawn: (args) => fake.spawn(args) },
+    spawner: opts?.throwingSpawner
+      ? {
+          spawn: () => {
+            throw new Error("Executable not found in $PATH");
+          },
+        }
+      : { spawn: (args) => fake.spawn(args) },
     signalProcess: fake.signalProcess,
     pidAlive: fake.pidAlive,
+    pidCommand: fake.commandFor,
     logDir: join(dir, "logs"),
     pollMs: 15,
   });
@@ -145,7 +152,9 @@ test("candidate 1 fails → partials cleaned, candidate 2 completes", async () =
   const id = await service.enqueue(titleId, eps[0]!.id);
   await waitFor(() => downloads.get(id)?.status === "done");
   expect(fake.spawns.map((s) => s.url)).toEqual(["https://dm/embed/1", "https://dm/embed/2"]);
-  const leftovers = readdirSync(join(dir, "videos")).filter((f) => f.includes(".part"));
+  const leftovers = readdirSync(join(dir, "videos")).filter(
+    (f) => f.includes(".part") || f.endsWith(".ytdl") || f.includes(".temp"),
+  );
   expect(leftovers).toEqual([]);
 });
 
@@ -183,10 +192,64 @@ function secondService(w: ReturnType<typeof setup>) {
     spawner: { spawn: (a) => w.fake.spawn(a) },
     signalProcess: w.fake.signalProcess,
     pidAlive: w.fake.pidAlive,
+    pidCommand: w.fake.commandFor,
     logDir: w.logDir,
     pollMs: 15,
   });
 }
+
+test("pause on a done row is a no-op (terminal-state guard)", async () => {
+  const { service, downloads, titleId, eps } = setup();
+  const id = await service.enqueue(titleId, eps[0]!.id);
+  await waitFor(() => downloads.get(id)?.status === "done");
+  service.pause(id);
+  expect(downloads.get(id)?.status).toBe("done");
+  await service.stopAll().catch(() => {});
+  expect(downloads.get(id)?.status).toBe("done"); // stopAll must not clobber done → queued
+});
+
+test("throwing spawner (yt-dlp missing) → row failed with clear error, service stays alive", async () => {
+  const { service, downloads, titleId, eps } = setup({ throwingSpawner: true });
+  const id = await service.enqueue(titleId, eps[0]!.id);
+  await waitFor(() => downloads.get(id)?.status === "failed");
+  const row = downloads.get(id)!;
+  expect(row.error).toMatch(/yt-dlp/i);
+  expect(row.pid).toBeNull();
+  // Service still functional: a second enqueue also fails cleanly instead of crashing.
+  const id2 = await service.enqueue(titleId, eps[1]!.id);
+  await waitFor(() => downloads.get(id2)?.status === "failed");
+});
+
+test("merge completion (fragments + [Merger] line) finalizes done with the merged path", async () => {
+  const { service, downloads, titleId, eps } = setup({ behaviorFor: () => ({ merge: true }) });
+  const id = await service.enqueue(titleId, eps[0]!.id);
+  await waitFor(() => downloads.get(id)?.status === "done");
+  const row = downloads.get(id)!;
+  expect(row.path).toBeTruthy();
+  expect(row.path).not.toContain(".f140");
+  expect(row.path).not.toContain(".f137");
+  expect(existsSync(row.path!)).toBe(true);
+  expect(statSync(row.path!).size).toBeGreaterThan(0);
+});
+
+test("reconcile: pid reused by a foreign process is never attached or signalled (pid-reuse guard)", async () => {
+  const w = setup({ behaviorFor: () => ({ totalTicks: 10_000 }) });
+  const id = await w.service.enqueue(w.titleId, w.eps[0]!.id);
+  await waitFor(() => w.fake.spawns.length === 1);
+  w.service.detachAll();
+  // Simulate pid reuse: the persisted pid now belongs to an unrelated long-lived process.
+  const reusedPid = w.downloads.get(id)!.pid!;
+  w.fake.registerForeign(reusedPid, "sleep 100000");
+
+  const s2 = secondService(w);
+  await s2.reconcileOnStartup();
+  // Foreign pid must not be attached (no pool slot stolen) and never signalled by s2.
+  expect(w.fake.signalsFor(reusedPid)).toEqual([]);
+  await waitFor(() => w.fake.spawns.length === 2); // requeued + respawned fresh
+  expect(w.downloads.get(id)?.status).toBe("downloading");
+  expect(w.downloads.get(id)?.pid).not.toBe(reusedPid);
+  await s2.stopAll().catch(() => {});
+});
 
 test("reconcile: alive detached pid reattaches without respawn and finalizes on completion", async () => {
   const w = setup({ behaviorFor: () => ({ totalTicks: 10_000 }) });

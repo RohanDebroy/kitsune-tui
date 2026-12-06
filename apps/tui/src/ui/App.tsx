@@ -32,7 +32,7 @@ const TABS: { name: TabName; label: string; key: string }[] = [
 ];
 
 const FOOTER_HINTS: Record<string, string> = {
-  home: "enter play · i info · a watchlist · d download · ↑↓ shelf · ←→ card · esc back",
+  home: "enter play · i info · a watchlist · ↑↓ shelf · ←→ card · esc back",
   search: "type to search · ↑↓ move · enter open · ctrl+p play next · esc back · ? help",
   queue: "space pause/resume · x cancel · r retry · K/J reorder · c clear · p play · esc back",
   settings: "↑↓ choose · ←→/enter change · esc back",
@@ -214,6 +214,7 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
             images={props.services.images}
             protocol={imageProtocol}
             posterSize={appSettings.posterSize}
+            inputLocked={quitPrompt}
             onPlayCard={(card) => void handlePlayCard(card)}
             onOpenDetails={(titleId) => {
               dispatch({ type: "open", screen: { name: "details", titleId } });
@@ -232,11 +233,13 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
             onPlayNext={(titleId) => void handlePlayNext(titleId)}
             images={props.services.images}
             protocol={imageProtocol}
+            inputLocked={quitPrompt}
           />
         ) : null}
         {screenName === "queue" ? (
           <QueueScreen
             service={props.services.downloads}
+            inputLocked={quitPrompt}
             onPlay={(titleId, playableId) => void handlePlay(titleId, playableId)}
           />
         ) : null}
@@ -245,6 +248,7 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
             settings={props.services.settings}
             shelves={props.services.shelves}
             images={props.services.images}
+            inputLocked={quitPrompt}
             onChanged={(s) => setAppSettings(s)}
           />
         ) : null}
@@ -256,6 +260,7 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
             images={props.services.images}
             protocol={imageProtocol}
             showBanner={appSettings.showBanner}
+            inputLocked={quitPrompt}
             onPlay={(playableId) => {
               if (state.screen.name === "details") void handlePlay(state.screen.titleId, playableId);
             }}
@@ -273,10 +278,11 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
             onCycleAudio={() => void playback.cycleAudio()}
             images={props.services.images}
             protocol={imageProtocol}
+            inputLocked={quitPrompt}
           />
         ) : null}
         {screenName === "upnext" ? (
-          <UpNextScreen snap={snap} secondsLeft={upNextSeconds} onPlayNow={handleUpNextPlayNow} onCancel={handleUpNextCancel} onEpisodes={handleUpNextCancel} />
+          <UpNextScreen snap={snap} secondsLeft={upNextSeconds} inputLocked={quitPrompt} onPlayNow={handleUpNextPlayNow} onCancel={handleUpNextCancel} onEpisodes={handleUpNextCancel} />
         ) : null}
         {quitPrompt ? (
           <box flexDirection="column" padding={1} border borderStyle="single">

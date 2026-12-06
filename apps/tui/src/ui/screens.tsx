@@ -48,6 +48,8 @@ export function HomeScreen(props: {
   images?: ImageService;
   protocol?: ImageProtocolMode;
   posterSize?: Settings["posterSize"];
+  /** True while a modal (quit prompt) owns the keyboard — screen keys are gated off. */
+  inputLocked?: boolean;
 }) {
   const [load, setLoad] = useState<HomeLoad | null>(null);
   /** Focused shelf id; null = hero (or first shelf when there is no hero). */
@@ -114,6 +116,7 @@ export function HomeScreen(props: {
   };
 
   useKeyboard((key) => {
+    if (props.inputLocked) return;
     if (!props.service) return;
     const name = key.shift && key.name === "g" ? "G" : key.name;
     const shelf = effShelf >= 0 ? shelves[effShelf] : undefined;
@@ -145,7 +148,7 @@ export function HomeScreen(props: {
         void runLoad();
       }
     } else if (name === "d") {
-      setToast("Downloads arrive in Phase 6.");
+      setToast("Open a title with i to download episodes.");
     }
   });
 
@@ -264,6 +267,8 @@ export function SearchScreen(props: {
   onPlayNext?: (titleId: number) => void;
   images?: ImageService;
   protocol?: ImageProtocolMode;
+  /** True while a modal (quit prompt) owns the keyboard — screen keys are gated off. */
+  inputLocked?: boolean;
 }) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<TitleRow[]>([]);
@@ -272,6 +277,7 @@ export function SearchScreen(props: {
   const generation = useRef(0);
 
   useKeyboard((key) => {
+    if (props.inputLocked) return;
     if (key.name === "up") setSelected((s) => Math.max(0, s - 1));
     else if (key.name === "down") setSelected((s) => Math.min(Math.max(0, results.length - 1), s + 1));
     else if (key.name === "p" && key.ctrl) {
@@ -371,25 +377,33 @@ function fmtBytes(n: number): string {
   return `${n} B`;
 }
 
-/** Queue screen (spec §3.8): Downloading / Waiting / Completed sections, live progress, full key control. */
-export function QueueScreen(props: { service: DownloadService; onPlay: (titleId: number, playableId: number) => void }) {
+/** Queue screen (spec §3.8): Downloading / Waiting (queued+paused) / Completed sections, windowed so long queues never clip. */
+export function QueueScreen(props: {
+  service: DownloadService;
+  onPlay: (titleId: number, playableId: number) => void;
+  /** True while a modal (quit prompt) owns the keyboard — screen keys are gated off. */
+  inputLocked?: boolean;
+}) {
   const [rows, setRows] = useState<DownloadListRow[]>(() => props.service.list());
   const [live, setLive] = useState<Map<number, DownloadLiveProgress>>(new Map());
   const [cursor, setCursor] = useState(0);
+  const { height } = useTerminalDimensions();
 
   useEffect(() => props.service.subscribe((r, l) => {
     setRows(r);
     setLive(l);
   }), [props.service]);
 
-  const downloading = rows.filter((r) => r.status === "downloading" || r.status === "paused");
-  const waiting = rows.filter((r) => r.status === "queued");
+  const downloading = rows.filter((r) => r.status === "downloading");
+  const waiting = rows.filter((r) => r.status === "queued" || r.status === "paused");
   const completed = rows.filter((r) => r.status === "done" || r.status === "failed" || r.status === "cancelled");
   const flat = [...downloading, ...waiting, ...completed];
   const effCursor = flat.length === 0 ? -1 : Math.min(cursor, flat.length - 1);
   const focused = effCursor >= 0 ? flat[effCursor] : undefined;
+  const flatIndexById = new Map(flat.map((r, i) => [r.id, i]));
 
   useKeyboard((key) => {
+    if (props.inputLocked) return;
     const name = key.shift && (key.name === "k" || key.name === "j") ? key.name.toUpperCase() : key.name;
     if (name === "up" || name === "k") setCursor((c) => Math.max(0, c - 1));
     else if (name === "down" || name === "j") setCursor((c) => Math.min(Math.max(0, flat.length - 1), c + 1));
@@ -415,10 +429,14 @@ export function QueueScreen(props: { service: DownloadService; onPlay: (titleId:
     );
   }
 
-  let flatIndex = -1;
+  // Each row is 2 lines; reserve lines for App chrome (header+footer ≈2, padding ≈2)
+  // and up to 3 section headers + scroll indicators.
+  const visibleRows = Math.max(1, Math.floor(Math.max(6, height - 9) / 2));
+  const { slice: windowSlice, start: windowStart } = windowedSlice(flat, Math.max(0, effCursor), visibleRows);
+  const visibleIds = new Set(windowSlice.map((r) => r.id));
+
   const rowLine = (row: DownloadListRow) => {
-    flatIndex++;
-    const i = flatIndex;
+    const i = flatIndexById.get(row.id) ?? -1;
     const lv = live.get(row.id);
     let detail = "";
     if (row.status === "downloading") {
@@ -441,25 +459,25 @@ export function QueueScreen(props: { service: DownloadService; onPlay: (titleId:
     );
   };
 
+  const section = (label: string, sectionRows: DownloadListRow[]) => {
+    const visible = sectionRows.filter((r) => visibleIds.has(r.id));
+    if (visible.length === 0) return null;
+    return (
+      <>
+        <text>{label}</text>
+        {visible.map(rowLine)}
+      </>
+    );
+  };
+
   return (
     <box flexDirection="column" padding={1}>
-      {downloading.length > 0 ? (
-        <>
-          <text>Downloading</text>
-          {downloading.map(rowLine)}
-        </>
-      ) : null}
-      {waiting.length > 0 ? (
-        <>
-          <text>Waiting ({waiting.length})</text>
-          {waiting.map(rowLine)}
-        </>
-      ) : null}
-      {completed.length > 0 ? (
-        <>
-          <text>Completed ({completed.length})</text>
-          {completed.map(rowLine)}
-        </>
+      {windowStart > 0 ? <text>▲ {windowStart} above</text> : null}
+      {section("Downloading", downloading)}
+      {section(`Waiting (${waiting.length})`, waiting)}
+      {section(`Completed (${completed.length})`, completed)}
+      {windowStart + windowSlice.length < flat.length ? (
+        <text>▼ {flat.length - (windowStart + windowSlice.length)} below</text>
       ) : null}
     </box>
   );
@@ -524,6 +542,8 @@ export function SettingsScreen(props: {
   shelves?: ShelfLayoutRepo;
   images?: ImageService;
   onChanged?: (s: Settings) => void;
+  /** True while a modal (quit prompt) owns the keyboard — screen keys are gated off. */
+  inputLocked?: boolean;
 }) {
   const [values, setValues] = useState<Settings>(() => props.settings.get());
   const [layout, setLayout] = useState<ShelfLayoutRow[]>(() => props.shelves?.getLayout() ?? []);
@@ -569,6 +589,7 @@ export function SettingsScreen(props: {
   };
 
   useKeyboard((key) => {
+    if (props.inputLocked) return;
     if (key.name === "down" || key.name === "j") {
       setSelected((s) => (s + 1) % rows.length);
     } else if (key.name === "up" || key.name === "k") {
@@ -606,6 +627,8 @@ export function DetailsScreen(props: {
   images?: ImageService;
   protocol?: ImageProtocolMode;
   showBanner?: boolean;
+  /** True while a modal (quit prompt) owns the keyboard — screen keys are gated off. */
+  inputLocked?: boolean;
 }) {
   const [view, setView] = useState<DetailsView | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -638,10 +661,28 @@ export function DetailsScreen(props: {
     };
   }, [props.service, props.titleId]);
 
+  // Live download-status icons: refresh the view when the queue changes
+  // (enqueue/progress/completion) so ○ ↓ ⇣ ✓ never go stale on screen.
+  const downloadsService = props.downloads;
+  useEffect(() => {
+    if (!downloadsService) return;
+    let cancelled = false;
+    return downloadsService.subscribe(() => {
+      if (cancelled) return;
+      void props.service
+        .getDetails(props.titleId)
+        .then((v) => {
+          if (!cancelled) setView(v);
+        })
+        .catch(() => {});
+    });
+  }, [downloadsService, props.service, props.titleId]);
+
   const count = view?.playables.length ?? 0;
   const { width, height } = useTerminalDimensions();
   const visibleRows = Math.max(3, height - 8);
   useKeyboard((key) => {
+    if (props.inputLocked) return;
     const name = key.shift && (key.name === "g" || key.name === "d") ? key.name.toUpperCase() : key.name;
     if (name === "up" || name === "k") setCursor((c) => Math.max(0, c - 1));
     else if (name === "down" || name === "j") setCursor((c) => Math.min(Math.max(0, count - 1), c + 1));

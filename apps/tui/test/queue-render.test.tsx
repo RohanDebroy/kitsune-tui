@@ -55,6 +55,60 @@ function stubService() {
   return { service, calls };
 }
 
+test("52-row queue windows: first frame shows EP1 not EP52; cursor reaches EP52 via down keys", async () => {
+  const many: DownloadListRow[] = Array.from({ length: 52 }, (_, i) =>
+    row({ id: i + 1, playableId: 100 + i, epLabel: String(i + 1), status: "queued", pid: null }),
+  );
+  const service = {
+    subscribe: (cb: (rows: DownloadListRow[], live: Map<number, never>) => void) => {
+      cb(many, new Map<number, never>());
+      return () => {};
+    },
+    list: () => many,
+    pause: () => {},
+    resume: async () => {},
+    cancel: async () => {},
+    retry: async () => {},
+    move: () => {},
+    clearDone: () => {},
+  } as unknown as DownloadService;
+  const setup = await testRender(<QueueScreen service={service} onPlay={() => {}} />, { width: 80, height: 24 });
+  try {
+    await setup.renderOnce();
+    const first = setup.captureCharFrame();
+    expect(first).toContain("Download Show EP1");
+    expect(first).not.toContain("Download Show EP52");
+
+    for (let i = 0; i < 51; i++) setup.mockInput.pressArrow("down");
+    await setup.renderOnce();
+    const last = setup.captureCharFrame();
+    expect(last).toContain("Download Show EP52");
+    expect(last).toContain("▶ Download Show EP52");
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("inputLocked gates queue keys (quit prompt modal: c does not clear, space does not pause)", async () => {
+  const { service, calls } = stubService();
+  const setup = await testRender(<QueueScreen service={service} onPlay={() => {}} inputLocked />, {
+    width: 90,
+    height: 24,
+  });
+  try {
+    await setup.renderOnce();
+    setup.mockInput.pressKey("c");
+    await setup.renderOnce();
+    setup.mockInput.pressKey(" ");
+    await setup.renderOnce();
+    setup.mockInput.pressKey("x");
+    await setup.renderOnce();
+    expect(calls).toEqual([]);
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
 test("renders Downloading/Waiting/Completed sections with live progress", async () => {
   const { service } = stubService();
   const setup = await testRender(<QueueScreen service={service} onPlay={() => {}} />, { width: 90, height: 24 });
