@@ -436,6 +436,7 @@ test("quit with active downloads prompts detach vs stop; esc cancels, c detaches
     expect(modes).toEqual([]);
 
     setup.mockInput.pressEscape(); // abort quit
+    await new Promise((r) => setTimeout(r, 80));
     await setup.renderOnce();
     expect(setup.captureCharFrame()).not.toContain("Continue detached");
     expect(modes).toEqual([]);
