@@ -89,7 +89,7 @@ test("UpNextScreen shows next episode + countdown and Enter plays", async () => 
   let played = false;
   const setup = await testRender(
     <UpNextScreen
-      snap={snap({ status: "ended", nextPlayable: { playableId: 11, label: "36" } })}
+      snap={snap({ status: "ended", nextPlayable: { playableId: 11, label: "36", posterUrl: null } })}
       secondsLeft={5}
       onPlayNow={() => {
         played = true;
@@ -135,5 +135,44 @@ test("Skip Intro hint shows only when introEndAt active; i key dispatches", asyn
     expect(quiet.captureCharFrame()).not.toContain("Skip intro");
   } finally {
     quiet.renderer.destroy();
+  }
+});
+
+test("UpNextScreen requests the next-episode poster image", async () => {
+  const { mkdtempSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const { tmpdir } = await import("node:os");
+  const { ImageService } = await import("../src/services/images");
+  const fetched: string[] = [];
+  const images = new ImageService({
+    cacheDir: join(mkdtempSync(join(tmpdir(), "tui-stream-upnext-img-")), "cache"),
+    fetchFn: async (url: string) => {
+      fetched.push(url);
+      return new Response(Uint8Array.from({ length: 16 }, (_, i) => i));
+    },
+  });
+  const setup = await testRender(
+    <UpNextScreen
+      snap={snap({
+        status: "ended",
+        nextPlayable: { playableId: 11, label: "36", posterUrl: "https://img.example/next.webp" },
+      })}
+      secondsLeft={5}
+      images={images}
+      protocol="blocks"
+      onPlayNow={() => {}}
+      onCancel={() => {}}
+      onEpisodes={() => {}}
+    />,
+    { width: 80, height: 16 },
+  );
+  try {
+    await setup.renderOnce();
+    await new Promise((r) => setTimeout(r, 150));
+    await setup.renderOnce();
+    expect(fetched).toContain("https://img.example/next.webp");
+    expect(setup.captureCharFrame()).toContain("36");
+  } finally {
+    setup.renderer.destroy();
   }
 });

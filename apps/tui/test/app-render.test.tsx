@@ -315,8 +315,8 @@ test("Up Next overlay fires again when the same episode is replayed to EOF", asy
         listeners.delete(cb);
       };
     },
-    playPlayable: async () => {
-      emit({ ...baseSnap, titleId: 1, playableId: 10, titleName: "Show", episodeLabel: "1", status: "playing" });
+    playPlayable: async (titleId: number, playableId: number) => {
+      emit({ ...baseSnap, titleId, playableId, titleName: "Show", episodeLabel: "1", status: "playing" });
       return true;
     },
     playNextForTitle: async () => true,
@@ -390,24 +390,28 @@ test("Up Next overlay fires again when the same episode is replayed to EOF", asy
     await setup.renderOnce();
     expect(setup.captureCharFrame()).toContain("Playing");
 
-    const ended: Snap = { ...current, status: "ended", nextPlayable: { playableId: 11, label: "2" } };
+    const ended: Snap = { ...current, status: "ended", nextPlayable: { playableId: 11, label: "2", posterUrl: "https://img.example/poster.webp" } };
     emit(ended);
     await new Promise((r) => setTimeout(r, 150));
     await setup.renderOnce();
     expect(setup.captureCharFrame()).toContain("Up Next");
 
-    // Cancel via esc: stub stop() emits idle, App pops upnext -> player -> (idle) details.
+    // Cancel via esc: lands on Details (replace), and Up Next must not reopen.
     setup.mockInput.pressEscape();
     await new Promise((r) => setTimeout(r, 300));
     await setup.renderOnce();
     expect(setup.captureCharFrame()).toContain("50 episodes"); // back at Details
+    expect(setup.captureCharFrame()).not.toContain("Up Next");
+    await new Promise((r) => setTimeout(r, 250));
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).not.toContain("Up Next"); // no reopen loop
 
     // Replay the same episode to EOF again: Up Next must fire a second time.
     setup.mockInput.pressEnter(); // Details Enter -> play (stub emits playing) -> Player
     await new Promise((r) => setTimeout(r, 200));
     await setup.renderOnce();
     expect(setup.captureCharFrame()).toContain("Playing");
-    emit({ ...current, status: "ended", nextPlayable: { playableId: 11, label: "2" } });
+    emit({ ...current, status: "ended", nextPlayable: { playableId: 11, label: "2", posterUrl: "https://img.example/poster.webp" } });
     await new Promise((r) => setTimeout(r, 150));
     await setup.renderOnce();
     expect(setup.captureCharFrame()).toContain("Up Next");

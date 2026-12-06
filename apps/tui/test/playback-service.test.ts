@@ -31,6 +31,7 @@ function setup(opts?: {
   behaviorFor?: (i: number) => FakeBehavior;
   mpvAvailable?: boolean;
   seedPlayables?: boolean;
+  poster?: string;
 }) {
   const dir = mkdtempSync(join(tmpdir(), "tui-stream-playback-"));
   const db = openDb(join(dir, "app.db"));
@@ -46,6 +47,7 @@ function setup(opts?: {
     kind: "anime",
     name: "Play Show",
     externalId: "https://x/show",
+    ...(opts?.poster ? { poster: opts.poster } : {}),
   });
   if (opts?.seedPlayables ?? true) {
     playables.replaceForTitle(title.id, "lucifer-donghua", [
@@ -445,5 +447,31 @@ test("chapter 2 starting after 120s (or single chapter) → not an intro", async
     expect(service.snapshot().introEndAt).toBeNull();
   } finally {
     await fake.closeAll();
+  }
+});
+
+// --- Phase 7 Task 3: Up Next posterUrl ---
+
+test("EOF snapshot nextPlayable carries the title poster (null without one)", async () => {
+  const withPoster = setup({ poster: "https://img.example/poster.webp" });
+  try {
+    expect(await withPoster.service.playPlayable(withPoster.titleId, withPoster.eps[0]!.id)).toBe(true);
+    withPoster.fake.lastServer().emitEof();
+    await waitFor(() => withPoster.service.snapshot().status === "ended");
+    const next = withPoster.service.snapshot().nextPlayable;
+    expect(next?.label).toBe("2");
+    expect(next?.posterUrl).toBe("https://img.example/poster.webp");
+  } finally {
+    await withPoster.fake.closeAll();
+  }
+
+  const bare = setup();
+  try {
+    expect(await bare.service.playPlayable(bare.titleId, bare.eps[0]!.id)).toBe(true);
+    bare.fake.lastServer().emitEof();
+    await waitFor(() => bare.service.snapshot().status === "ended");
+    expect(bare.service.snapshot().nextPlayable?.posterUrl).toBeNull();
+  } finally {
+    await bare.fake.closeAll();
   }
 });

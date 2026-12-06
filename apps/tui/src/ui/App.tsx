@@ -173,7 +173,12 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
   };
   const handleUpNextCancel = () => {
     void playback.stop().catch(() => {});
-    dispatch({ type: "back" });
+    // Land on the show's Details so the viewer can pick another episode (Phase 7 polish).
+    if (snap.titleId !== null) {
+      dispatch({ type: "replace", screen: { name: "details", titleId: snap.titleId } });
+    } else {
+      dispatch({ type: "back" });
+    }
     setSearchFocused(false);
   };
 
@@ -351,7 +356,7 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
           />
         ) : null}
         {screenName === "upnext" ? (
-          <UpNextScreen snap={snap} secondsLeft={upNextSeconds} inputLocked={quitPrompt} onPlayNow={handleUpNextPlayNow} onCancel={handleUpNextCancel} onEpisodes={handleUpNextCancel} />
+          <UpNextScreen snap={snap} secondsLeft={upNextSeconds} inputLocked={quitPrompt} images={props.services.images} protocol={imageProtocol} onPlayNow={handleUpNextPlayNow} onCancel={handleUpNextCancel} onEpisodes={handleUpNextCancel} />
         ) : null}
         {quitPrompt ? (
           <box flexDirection="column" padding={1} border borderStyle="single">

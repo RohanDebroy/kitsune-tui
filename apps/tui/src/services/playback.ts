@@ -29,7 +29,7 @@ export interface PlaybackSnapshot {
   subTrack: string | null;
   audioTrack: string | null;
   error: string | null;
-  nextPlayable: { playableId: number; label: string } | null;
+  nextPlayable: { playableId: number; label: string; posterUrl: string | null } | null;
   introEndAt: number | null;
 }
 
@@ -553,7 +553,11 @@ export class PlaybackService {
     const pick = chooseNextPlayable(playables, null, this.#watched.watchedIdsForTitle(current.titleId));
     const nextPlayable =
       this.#settings.get().autoplayNext && pick && pick.playable.id !== current.playableId
-        ? { playableId: pick.playable.id, label: pick.playable.label }
+        ? {
+            playableId: pick.playable.id,
+            label: pick.playable.label,
+            posterUrl: this.#titles.get(current.titleId)?.poster ?? null,
+          }
         : null;
     this.#setSnap({ status: "ended", timePos: this.#snap.duration, nextPlayable });
     this.#refreshIntro();
