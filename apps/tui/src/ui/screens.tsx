@@ -919,6 +919,7 @@ export function SettingsScreen(props: {
   };
   const [pickerOpen, setPickerOpen] = useState(false);
   const { width, height } = useTerminalDimensions();
+  const contentW = Math.min(Math.max(20, width - 2), 76);
 
   const shelfRows = layout.map((s) => ({ key: `shelf:${s.shelfId}`, label: SHELF_LABELS[s.shelfId] ?? s.shelfId }));
   const cycleRow = (key: SettingsRowKey) => ({
@@ -945,7 +946,7 @@ export function SettingsScreen(props: {
     if (key === "__clearFeedCache") return "";
     if (key === "__downloadDir") {
       // Left-truncate long paths so the row never wraps (full path in the editor).
-      const budget = Math.max(8, width - 2 - 2 - "Download directory".length - 1);
+      const budget = Math.max(8, contentW - 2 - "Download directory".length - 1);
       const text = values.downloadDir;
       return text.length <= budget ? text : `…${text.slice(-(budget - 1))}`;
     }
@@ -1115,7 +1116,7 @@ export function SettingsScreen(props: {
             {line.title}
           </text>
         ) : (
-          <box key={line.key} flexDirection="row" {...(line.index === selected ? { backgroundColor: "#1d3350" } : {})}>
+          <box key={line.key} flexDirection="row" width={contentW} {...(line.index === selected ? { backgroundColor: "#1d3350" } : {})}>
             <text fg={line.index === selected ? "#ffffff" : "#4f8ff7"}>{line.index === selected ? "▶ " : "  "}</text>
             <text fg={line.index === selected ? "#ffffff" : "#d6deeb"}>{line.label}</text>
             <box flexGrow={1} />

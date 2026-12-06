@@ -316,6 +316,19 @@ test("left/right on the download directory row do nothing", async () => {
   }
 });
 
+test("settings column is capped at wide terminals (no far-edge value void)", async () => {
+  const s = seeded();
+  const setup = await testRender(screen(s), { width: 176, height: 50 });
+  try {
+    await setup.renderOnce();
+    const line = setup.captureCharFrame().split("\n").find((l) => l.includes("Autoplay next")) ?? "";
+    expect(line).toContain("on");
+    expect(line.trimEnd().length).toBeLessThan(90);
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
 test("keys are ignored while the native picker is open", async () => {
   const s = seeded();
   const start = join(s.base, "anime");
