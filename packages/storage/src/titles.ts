@@ -34,18 +34,27 @@ interface TitleDbRow {
   updated_at: string;
 }
 
+function parseStringArray(raw: string): string[] {
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === "string") : [];
+  } catch {
+    return []; // hand-corrupted cell -> empty, never throw out of a read path
+  }
+}
+
 function toTitleRow(r: TitleDbRow): TitleRow {
   return {
     id: r.id,
     kind: r.kind,
     name: r.name,
     matchKey: r.match_key,
-    aliases: JSON.parse(r.aliases) as string[],
+    aliases: parseStringArray(r.aliases),
     year: r.year,
     synopsis: r.synopsis,
     poster: r.poster,
     banner: r.banner,
-    genres: JSON.parse(r.genres) as string[],
+    genres: parseStringArray(r.genres),
     status: r.status,
     createdAt: r.created_at,
     updatedAt: r.updated_at,

@@ -14,6 +14,7 @@ export function openDb(path: string): Database {
   mkdirSync(dirname(path), { recursive: true });
   const db = new Database(path);
   db.exec("PRAGMA journal_mode = WAL;");
+  db.exec("PRAGMA busy_timeout = 5000;");
   db.exec("PRAGMA foreign_keys = ON;");
   return db;
 }
@@ -124,9 +125,17 @@ export function runMigrations(db: Database): void {
   // The settings table may not exist on a brand-new DB yet.
   db.exec("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);");
   const row = db.query<{ value: string }, [string]>("SELECT value FROM settings WHERE key = ?").get("schema_version");
-  const existing = row ? Number.parseInt(row.value, 10) : 0;
-  if (existing > SCHEMA_VERSION) {
-    throw new Error(`unsupported schema version ${existing} (this build supports <= ${SCHEMA_VERSION})`);
+  let existing = 0;
+  if (row) {
+    const raw = row.value;
+    const parsed = Number(raw);
+    if (raw.trim() === "" || !Number.isInteger(parsed) || parsed < 0) {
+      throw new Error(`corrupt schema version "${raw}"`);
+    }
+    if (parsed > SCHEMA_VERSION) {
+      throw new Error(`unsupported schema version ${parsed} (this build supports <= ${SCHEMA_VERSION})`);
+    }
+    existing = parsed;
   }
   if (existing < 1) {
     db.exec(MIGRATION_V1);

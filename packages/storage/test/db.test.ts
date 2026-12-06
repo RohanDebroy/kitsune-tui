@@ -67,5 +67,15 @@ test("runMigrations throws on a newer schema_version", () => {
   db.close();
 });
 
+test("runMigrations throws a clear error on garbage schema_version values", () => {
+  for (const garbage of ["abc", "", "1.5", "-3"]) {
+    const db = openDb(tmpDbPath());
+    runMigrations(db);
+    db.query("INSERT OR REPLACE INTO settings(key, value) VALUES(?, ?)").run("schema_version", garbage);
+    expect(() => runMigrations(db)).toThrow(/schema version/);
+    db.close();
+  }
+});
+
 // Database re-exported type check: openDb returns a bun:sqlite Database (compile-time only).
 export type { Database };

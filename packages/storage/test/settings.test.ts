@@ -63,3 +63,22 @@ test("invalid enum values fall back to defaults", () => {
   expect(repo.get().posterSize).toBe("medium");
   expect(repo.get().imageMode).toBe("auto");
 });
+
+test("a null or unparseable settings blob falls back to defaults (app must still start)", () => {
+  const { repo } = freshRepo();
+  const db = (repo as unknown as { db: import("bun:sqlite").Database }).db;
+  for (const blob of ["null", "not json at all", "[1,2]", "42"]) {
+    db.query("INSERT OR REPLACE INTO settings(key, value) VALUES(?, ?)").run("app", blob);
+    expect(repo.get().watchedAtPct).toBe(90);
+    expect(repo.get().posterSize).toBe("medium");
+  }
+});
+
+test("set() persists the sanitized merge, not the raw patch", () => {
+  const { repo } = freshRepo();
+  const db = (repo as unknown as { db: import("bun:sqlite").Database }).db;
+  repo.set({ watchedAtPct: 140 });
+  const raw = db.query<{ value: string }, [string]>("SELECT value FROM settings WHERE key = ?").get("app")?.value ?? "";
+  expect((JSON.parse(raw) as { watchedAtPct: number }).watchedAtPct).toBe(100);
+  expect(repo.get().watchedAtPct).toBe(100);
+});

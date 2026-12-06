@@ -39,8 +39,7 @@ test("upsertByProviderRef inserts then updates same title (stable id, ref reused
   expect(titles.get(first.id)?.genres).toEqual(["Action"]);
 });
 
-test("replaceForTitle replaces atomically and listForTitle sorts by number", () => {
-  const { titles, playables } = freshRepos();
+test("replaceForTitle replaces atomically and listForTitle sorts by number", () => {  const { titles, playables } = freshRepos();
   const title = titles.upsertByProviderRef("lucifer-donghua", dto());
   playables.replaceForTitle(title.id, "lucifer-donghua", [
     { externalRef: "https://x/ep-2", label: "2", number: 2 },
@@ -53,4 +52,14 @@ test("replaceForTitle replaces atomically and listForTitle sorts by number", () 
     { externalRef: "https://x/ep-9", label: "9", number: 9 },
   ]);
   expect(playables.listForTitle(title.id).map((p) => p.label)).toEqual(["9"]);
+});
+
+test("corrupt aliases/genres JSON cells read back as empty arrays instead of throwing", () => {
+  const { db, titles } = freshRepos();
+  const title = titles.upsertByProviderRef("lucifer-donghua", dto());
+  db.query("UPDATE title SET aliases = 'not-json', genres = '{broken' WHERE id = ?").run(title.id);
+  const row = titles.get(title.id);
+  expect(row?.aliases).toEqual([]);
+  expect(row?.genres).toEqual([]);
+  expect(titles.list()).toHaveLength(1);
 });

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Aggregator, Registry } from "@tui-stream/core";
+import { Aggregator, Registry, type TitleDTO } from "@tui-stream/core";
 import { luciferProvider } from "@tui-stream/provider-lucifer";
 import { openDb, runMigrations, TitleRepo } from "@tui-stream/storage";
 import { SearchService } from "../src/services/search";
@@ -29,8 +29,7 @@ test("search('great ruler') returns DB rows and upserts titles (second call reus
   expect(service.lastErrors()).toEqual([]);
 });
 
-test("search('   ') returns [] and never calls the aggregator", async () => {
-  const path = join(mkdtempSync(join(tmpdir(), "tui-stream-search-ws-")), "app.db");
+test("search('   ') returns [] and never calls the aggregator", async () => {  const path = join(mkdtempSync(join(tmpdir(), "tui-stream-search-ws-")), "app.db");
   const db = openDb(path);
   runMigrations(db);
   let calls = 0;
@@ -46,4 +45,25 @@ test("search('   ') returns [] and never calls the aggregator", async () => {
 
   expect(await service.search("   ")).toEqual([]);
   expect(calls).toBe(0);
+});
+
+test("one malformed DTO does not lose the good titles (partial results at the service boundary)", async () => {
+  const path = join(mkdtempSync(join(tmpdir(), "tui-stream-search-baddto-")), "app.db");
+  const db = openDb(path);
+  runMigrations(db);
+  const mixedProvider = {
+    ...luciferProvider,
+    search: async () => [
+      { kind: "anime", name: "Good Show", externalId: "https://x/good" },
+      // Malformed (name is null at runtime) — upsert throws in normalizeTitleKey.
+      { kind: "anime", name: null, externalId: "https://x/bad" },
+    ] as unknown as TitleDTO[],
+  };
+  const aggregator = new Aggregator(new Registry([{ provider: mixedProvider, priority: 1, enabled: true }]));
+  const service = new SearchService({ aggregator, titles: new TitleRepo(db), providerId: "lucifer-donghua" });
+
+  const rows = await service.search("show");
+  expect(rows.map((r) => r.name)).toEqual(["Good Show"]);
+  expect(service.lastErrors()).toHaveLength(1);
+  expect(service.lastErrors()[0]?.providerId).toBe("lucifer-donghua");
 });

@@ -29,12 +29,18 @@ export function SearchScreen(props: { service: SearchService; focused: boolean }
     () =>
       debounce((value: string) => {
         const gen = ++generation.current;
-        void props.service.search(value).then((rows) => {
-          if (generation.current !== gen) return; // stale response
-          setResults(rows);
-          const errors = props.service.lastErrors();
-          setWarning(errors.length > 0 ? `Some providers failed: ${errors.map((e) => e.providerId).join(", ")}` : null);
-        });
+        void props.service
+          .search(value)
+          .then((rows) => {
+            if (generation.current !== gen) return; // stale response
+            setResults(rows);
+            const errors = props.service.lastErrors();
+            setWarning(errors.length > 0 ? `Some providers failed: ${errors.map((e) => e.providerId).join(", ")}` : null);
+          })
+          .catch((cause: unknown) => {
+            if (generation.current !== gen) return;
+            setWarning(`Search failed: ${cause instanceof Error ? cause.message : String(cause)}`);
+          });
       }, 300),
     [props.service],
   );

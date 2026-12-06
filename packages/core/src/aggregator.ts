@@ -39,6 +39,10 @@ export class Aggregator {
     results.forEach((result, i) => {
       const provider = providers[i]!;
       if (result.status === "fulfilled") {
+        if (!Array.isArray(result.value)) {
+          errors.push({ providerId: provider.id, error: new Error(`${provider.id} returned a non-array result`) });
+          return;
+        }
         for (const dto of result.value) titles.push({ providerId: provider.id, dto });
       } else {
         errors.push({ providerId: provider.id, error: toError(result.reason) });
@@ -55,6 +59,10 @@ export class Aggregator {
     results.forEach((result, i) => {
       const provider = providers[i]!;
       if (result.status === "fulfilled") {
+        if (!Array.isArray(result.value)) {
+          errors.push({ providerId: provider.id, error: new Error(`${provider.id} returned a non-array result`) });
+          return;
+        }
         for (const spec of result.value) specs.push({ providerId: provider.id, spec });
       } else {
         errors.push({ providerId: provider.id, error: toError(result.reason) });
@@ -68,7 +76,9 @@ export class Aggregator {
     const timeout = new Promise<never>((_resolve, reject) => {
       timer = setTimeout(() => reject(new ProviderTimeoutError(`${providerId} timed out after ${this.#timeoutMs}ms`)), this.#timeoutMs);
     });
-    const work = run();
+    // Invoke via a microtask so a synchronously-throwing provider becomes a handled
+    // rejection instead of escaping before the race/timer exists (orphan-timer crash).
+    const work = Promise.resolve().then(run);
     // If the timeout wins, the provider promise may reject later — keep it handled.
     work.catch(() => {});
     try {

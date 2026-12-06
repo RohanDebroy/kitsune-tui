@@ -34,37 +34,43 @@ export class SettingsRepo {
   constructor(readonly db: Database) {}
 
   get(): Settings {
-    const merged: Settings = { ...DEFAULT_SETTINGS };
     const row = this.db.query<{ value: string }, [string]>("SELECT value FROM settings WHERE key = ?").get(SETTINGS_KEY);
-    if (!row) return merged;
-    let stored: Record<string, unknown>;
+    if (!row) return { ...DEFAULT_SETTINGS };
+    let stored: unknown;
     try {
-      stored = JSON.parse(row.value) as Record<string, unknown>;
+      stored = JSON.parse(row.value) as unknown;
     } catch {
-      return merged; // corrupt blob -> defaults, app must still start (spec §7.4)
+      return { ...DEFAULT_SETTINGS }; // corrupt blob -> defaults, app must still start (spec §7.4)
     }
-    if (typeof stored.autoplayNext === "boolean") merged.autoplayNext = stored.autoplayNext;
-    if (typeof stored.showBanner === "boolean") merged.showBanner = stored.showBanner;
-    if (typeof stored.downloadDir === "string" && stored.downloadDir.length > 0) merged.downloadDir = stored.downloadDir;
-    if (typeof stored.cacheLimitMb === "number" && Number.isFinite(stored.cacheLimitMb) && stored.cacheLimitMb > 0) {
-      merged.cacheLimitMb = stored.cacheLimitMb;
-    }
-    // watchedAtPct: non-numeric -> 90; numeric -> clamp 1..100 (Review Focus: garbage settings)
-    merged.watchedAtPct =
-      typeof stored.watchedAtPct === "number" && Number.isFinite(stored.watchedAtPct)
-        ? Math.min(100, Math.max(1, Math.round(stored.watchedAtPct)))
-        : DEFAULT_SETTINGS.watchedAtPct;
-    if (POSTER_SIZES.includes(stored.posterSize as PosterSize)) merged.posterSize = stored.posterSize as PosterSize;
-    if (IMAGE_MODES.includes(stored.imageMode as ImageMode)) merged.imageMode = stored.imageMode as ImageMode;
-    return merged;
+    if (!stored || typeof stored !== "object" || Array.isArray(stored)) return { ...DEFAULT_SETTINGS };
+    return sanitizeSettings(stored as Record<string, unknown>);
   }
 
-  /** Persist a patch over current effective settings; returns the merged result. */
+  /** Persist the sanitized merge (never the raw patch); returns the effective settings. */
   set(patch: Partial<Settings>): Settings {
-    const next: Settings = { ...this.get(), ...patch };
+    const next = sanitizeSettings({ ...this.get(), ...patch });
     this.db
       .query("INSERT OR REPLACE INTO settings(key, value) VALUES(?, ?)")
       .run(SETTINGS_KEY, JSON.stringify(next));
-    return this.get();
+    return next;
   }
+}
+
+/** Merge an untrusted record over defaults, validating each field (garbage in -> defaults/clamps out). */
+function sanitizeSettings(stored: Record<string, unknown>): Settings {
+  const merged: Settings = { ...DEFAULT_SETTINGS };
+  if (typeof stored.autoplayNext === "boolean") merged.autoplayNext = stored.autoplayNext;
+  if (typeof stored.showBanner === "boolean") merged.showBanner = stored.showBanner;
+  if (typeof stored.downloadDir === "string" && stored.downloadDir.length > 0) merged.downloadDir = stored.downloadDir;
+  if (typeof stored.cacheLimitMb === "number" && Number.isFinite(stored.cacheLimitMb) && stored.cacheLimitMb > 0) {
+    merged.cacheLimitMb = stored.cacheLimitMb;
+  }
+  // watchedAtPct: non-numeric -> 90; numeric -> clamp 1..100 (Review Focus: garbage settings)
+  merged.watchedAtPct =
+    typeof stored.watchedAtPct === "number" && Number.isFinite(stored.watchedAtPct)
+      ? Math.min(100, Math.max(1, Math.round(stored.watchedAtPct)))
+      : DEFAULT_SETTINGS.watchedAtPct;
+  if (POSTER_SIZES.includes(stored.posterSize as PosterSize)) merged.posterSize = stored.posterSize as PosterSize;
+  if (IMAGE_MODES.includes(stored.imageMode as ImageMode)) merged.imageMode = stored.imageMode as ImageMode;
+  return merged;
 }

@@ -32,10 +32,19 @@ export class SearchService {
       return [];
     }
     const outcome = await this.#aggregator.search(query, page);
-    this.#errors = outcome.errors;
+    this.#errors = [...outcome.errors];
     const rows: TitleRow[] = [];
     for (const { providerId, dto } of outcome.titles) {
-      rows.push(this.#titles.upsertByProviderRef(providerId || this.#fallbackProviderId, dto));
+      try {
+        rows.push(this.#titles.upsertByProviderRef(providerId || this.#fallbackProviderId, dto));
+      } catch (cause) {
+        // One malformed DTO must not lose the good titles (spec §3.4 partials-always,
+        // extended across the service boundary where Phase 2 scraped data lands).
+        this.#errors.push({
+          providerId: providerId || this.#fallbackProviderId,
+          error: cause instanceof Error ? cause : new Error(String(cause)),
+        });
+      }
     }
     return rows;
   }
