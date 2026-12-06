@@ -21,6 +21,8 @@ export class DetailsService {
   readonly #playables: PlayableRepo;
   readonly #now: () => number;
   readonly #inflight = new Map<number, Promise<void>>();
+  /** Titles already opened this session (one service instance == one app launch). */
+  readonly #openedThisSession = new Set<number>();
   #lastError: Error | null = null;
 
   constructor(deps: {
@@ -41,7 +43,11 @@ export class DetailsService {
     const title = this.#titles.get(titleId);
     if (!title) throw new Error(`unknown title ${titleId}`);
     const playables = this.#playables.listForTitle(titleId);
-    const stale = this.#isStale(title, playables);
+    // Refresh-on-open (throttled): the first open of a title per app launch always
+    // revalidates in the background (deduped); after that the 1h TTL governs.
+    const firstOpenThisSession = !this.#openedThisSession.has(titleId);
+    this.#openedThisSession.add(titleId);
+    const stale = firstOpenThisSession || this.#isStale(title, playables);
     if (stale) {
       void this.refresh(titleId).catch(() => {});
     }

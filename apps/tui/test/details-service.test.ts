@@ -46,7 +46,7 @@ function setup(provider: Provider) {
   return { service, titles, refs, playables, title };
 }
 
-test("fresh cache (stamped now) → zero provider calls, stale=false", async () => {
+test("first open per session refreshes even with fresh stamps; second open does not", async () => {
   let calls = 0;
   const counting = fakeProvider({
     details: async (ref: string) => {
@@ -55,17 +55,22 @@ test("fresh cache (stamped now) → zero provider calls, stale=false", async () 
     },
     playables: async () => {
       calls++;
-      return [];
+      return [{ externalRef: "https://x/ep-1/", label: "1", number: 1 }];
     },
   });
   const { service, titles, playables, title } = setup(counting);
   titles.setDetailsFetchedAt(title.id, iso(NOW - 60_000));
   playables.replaceForTitle(title.id, "lucifer-donghua", [{ externalRef: "https://x/ep-1/", label: "1", number: 1 }], iso(NOW - 60_000));
 
-  const view = await service.getDetails(title.id);
-  expect(view.stale).toBe(false);
-  expect(view.playables).toHaveLength(1);
-  expect(calls).toBe(0);
+  const first = await service.getDetails(title.id);
+  expect(first.stale).toBe(true); // first open this session always revalidates in background
+  await service.refresh(title.id); // joins the in-flight background refresh
+  expect(calls).toBe(2); // details + playables, once each
+
+  const second = await service.getDetails(title.id);
+  expect(second.stale).toBe(false);
+  expect(second.playables).toHaveLength(1);
+  expect(calls).toBe(2); // throttled: no further provider calls this session
 });
 
 test("empty playables → stale=true and refresh populates DB (deduped in-flight)", async () => {
