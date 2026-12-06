@@ -37,27 +37,68 @@ export interface HomePosterSizes {
 /**
  * Homepage poster cell sizes (2026-12-06 redesign): fixed true-2:3 sizes on tall
  * terminals, proportionally shrunk (with floors) on short ones so hero + a shelf
- * never clip at 80×24. Bases: feed 16×12, Continue Watching 18×14, hero 20×15.
- * The hero is decorative next to shelf content, so instead of a floor it gets a
- * height budget: panel (= poster + 4 chrome) + shelf header/poster/title/meta
- * must fit the content box (terminal height − 4 chrome rows) at every height.
+ * never clip at 80×24. Bases: feed 16×12, Continue Watching 18×14.
  */
-export function homePosterSizes(height: number): HomePosterSizes {
+export function homePosterSizes(height: number): Omit<HomePosterSizes, "hero"> {
   const scale = Math.min(1, Math.max(0.6, (height - 10) / 26));
   const sized = (baseW: number, baseH: number, floorW: number, floorH: number): PosterSizeCells => ({
     w: Math.max(floorW, Math.ceil(baseW * scale)),
     h: Math.max(floorH, Math.ceil(baseH * scale)),
   });
-  const heroH = Math.min(15, Math.max(4, height - 20));
   return {
     feed: sized(16, 12, 12, 9),
     continueWatching: sized(18, 14, 12, 9),
-    hero: { w: Math.round((heroH * 4) / 3), h: heroH },
   };
+}
+
+/**
+ * Hero poster size derived AFTER the worst shelf block is known, so the invariant
+ * `heroPanel + worstShelfBlock + heroGap ≤ height − 4 (App chrome)` holds at every
+ * height — the hero yields before shelf content ever clips (review Critical fix).
+ * Panel chrome (border + padding) costs 4 rows; poster height clamps to [3, 15].
+ */
+export function heroPosterSize(height: number, worstBlockH: number, gapsOn: boolean): PosterSizeCells {
+  const panelBudget = height - 4 - worstBlockH - (gapsOn ? 1 : 0);
+  const h = Math.min(15, Math.max(3, panelBudget - 4));
+  return { w: Math.max(4, Math.round((h * 4) / 3)), h };
 }
 
 function truncate(s: string, n: number): string {
   return s.length > n ? `${s.slice(0, n - 1)}…` : s;
+}
+
+/** Word-wrap to at most `maxLines` lines of ≤width chars; ellipsize the last line when cut. */
+export function wrapLines(s: string, width: number, maxLines: number): string[] {
+  const words = s.split(/\s+/).filter(Boolean);
+  const lines: string[] = [];
+  let cur = "";
+  let truncated = false;
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i]!;
+    if (cur.length === 0) {
+      if (w.length > width) lines.push(truncate(w, width));
+      else cur = w;
+    } else if (cur.length + 1 + w.length <= width) {
+      cur += ` ${w}`;
+    } else {
+      lines.push(cur);
+      if (lines.length === maxLines) {
+        truncated = true;
+        cur = "";
+        break;
+      }
+      cur = w;
+    }
+    if (i === words.length - 1 && cur.length > 0) {
+      lines.push(cur);
+      cur = "";
+    }
+  }
+  if (truncated && lines.length > 0) {
+    const last = lines[lines.length - 1]!;
+    lines[lines.length - 1] = last.length >= width ? `${last.slice(0, width - 1)}…` : `${last}…`;
+  }
+  return lines;
 }
 
 function pctBar(pct: number): string {
@@ -203,16 +244,20 @@ export function HomeScreen(props: {
   }
 
   const sizes = homePosterSizes(height);
-  const heroH = hero ? sizes.hero.h + 4 : 0;
-  // Shelf block heights: header + poster + title + meta (+ progress bar row when any card has progress).
+  const gapsOn = height >= 34; // decorative spacing rows only when the budget allows
+  // Shelf block heights: header + gap + poster + title + meta (+ progress bar row when any card has progress).
   const posterFor = (shelfId: string): PosterSizeCells =>
     shelfId === "continue-watching" ? sizes.continueWatching : sizes.feed;
   const blockH = (shelf: Shelf): number =>
-    1 + posterFor(shelf.id).h + 1 + 1 + (shelf.cards.some((c) => c.progressPct !== null) ? 1 : 0);
+    1 + (gapsOn ? 1 : 0) + posterFor(shelf.id).h + 1 + 1 + (shelf.cards.some((c) => c.progressPct !== null) ? 1 : 0);
+  const worstBlockH = shelves.reduce((m, s) => Math.max(m, blockH(s)), 0);
+  const heroDims = heroPosterSize(height, worstBlockH, gapsOn);
+  const heroH = hero ? heroDims.h + 4 : 0;
   // Fit a window of shelves containing the focused one into the content box
-  // (terminal height minus App chrome: header+rule and footer+rule = 4 rows),
+  // (terminal height minus App chrome: header+rule and footer+rule = 4 rows,
+  // minus hero panel/gap and the in-flow toast row when shown),
   // expanding downward first, then upward, then downward again.
-  const innerH = Math.max(1, height - 4 - heroH);
+  const innerH = Math.max(1, height - 4 - heroH - (hero && gapsOn ? 1 : 0) - (toast ? 1 : 0));
   let shelfStart = 0;
   let shelfEnd = Math.min(1, shelves.length);
   if (shelves.length > 0) {
@@ -249,25 +294,30 @@ export function HomeScreen(props: {
           borderColor={effShelf === -1 ? "#2a3648" : "#1c2735"}
           padding={1}
           gap={2}
-          height={sizes.hero.h + 4}
+          height={heroDims.h + 4}
         >
-          <box flexDirection="column" flexGrow={1}>
+          <box flexDirection="column" flexGrow={1} justifyContent="center">
             <text {...(effShelf === -1 ? {} : { fg: "#8b98a9" })}>
-              {truncate(hero.titleName, Math.max(8, width - sizes.hero.w - 8))}
+              {truncate(hero.titleName, Math.max(8, width - heroDims.w - 10))}
             </text>
             <text {...(effShelf === -1 ? {} : { fg: "#8b98a9" })}>
               {truncate(
                 `EP${hero.episodeLabel}${hero.year ? ` · ${hero.year}` : ""} · ${hero.kind}${hero.genres.length > 0 ? ` · ${hero.genres.join(", ")}` : ""}`,
-                Math.max(8, width - sizes.hero.w - 8),
+                Math.max(8, width - heroDims.w - 10),
               )}
             </text>
-            {hero.synopsis ? (
-              <text fg="#7d8ca3">
-                {truncate(
-                  hero.synopsis,
-                  Math.max(8, width - sizes.hero.w - 8) * Math.min(2, Math.max(1, sizes.hero.h - 3)),
-                )}
-              </text>
+            {hero.synopsis?.trim() && heroDims.h > 3 ? (
+              <>
+                {wrapLines(
+                  hero.synopsis.trim(),
+                  Math.max(8, width - heroDims.w - 10),
+                  Math.min(2, Math.max(1, heroDims.h - 3)),
+                ).map((line, i) => (
+                  <text key={i} fg="#7d8ca3">
+                    {line}
+                  </text>
+                ))}
+              </>
             ) : null}
             <box flexDirection="row" gap={1}>
               <box backgroundColor={effShelf === -1 ? "#d6deeb" : "#2a3648"}>
@@ -282,21 +332,24 @@ export function HomeScreen(props: {
             <Poster
               service={props.images}
               url={hero.poster}
-              width={sizes.hero.w}
-              height={sizes.hero.h}
+              width={heroDims.w}
+              height={heroDims.h}
               protocol={props.protocol ?? null}
               label={hero.kind}
             />
           ) : (
-            <box width={sizes.hero.w} height={sizes.hero.h} />
+            <box width={heroDims.w} height={heroDims.h} />
           )}
         </box>
       ) : null}
+      {hero && gapsOn ? <box height={1} /> : null}
       {shelfSlice.map((shelf, idx) => {
         const shelfIdx = shelfStart + idx;
         const dims = posterFor(shelf.id);
         const cursor = cardCursorFor(shelf.id, shelf.cards.length);
-        const visibleCards = Math.max(1, Math.floor((width - 4) / (dims.w + 1)));
+        const fitCards = Math.max(1, Math.floor((width - 4) / (dims.w + 1)));
+        // Reserve one cell for the › overflow marker when cards remain right.
+        const visibleCards = shelf.cards.length > fitCards ? Math.max(1, fitCards - 1) : fitCards;
         const { slice: cards, start: cardStart } = windowedSlice(shelf.cards, cursor, visibleCards);
         const shelfFocused = shelfIdx === effShelf;
         const headerHints =
@@ -306,9 +359,11 @@ export function HomeScreen(props: {
           <box key={shelf.id} flexDirection="column">
             {idx > 0 ? <text fg="#1c2735">{"─".repeat(Math.max(1, width - 4))}</text> : null}
             <text fg={shelfFocused ? "#ffffff" : "#8b98a9"}>
+              {shelfFocused ? "▸ " : "  "}
               {shelf.title} · {shelf.cards.length}
               {headerHints}
             </text>
+            {gapsOn ? <box height={1} /> : null}
             <box flexDirection="row">
               {cards.map((card, cIdx) => {
                 const i = cardStart + cIdx;

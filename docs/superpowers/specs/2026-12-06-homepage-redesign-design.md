@@ -54,8 +54,8 @@ Fixed sizes (poster cells; display ratio 2:3 given ~1:2 terminal cells):
 
 Fixed sizes assume ≥~36 rows. Below that, poster dimensions scale down proportionally so hero + ≥1 shelf never clip at 80×24:
 
-- Scale factor from content height: `s = clamp((height − 10) / 26, 0.66, 1)` applied to card/hero poster heights (widths follow at 2:3, rounded).
-- Floors: feed cards 12×9, Continue Watching 14×11, hero poster 14×11.
+- Card scale: `s = clamp((height − 10) / 26, 0.6, 1)` (ceil rounding), floors 12×9 for both tiers (Continue Watching tiering kicks in ≥30 rows).
+- Hero height is derived from the worst shelf block so `heroPanel + worstShelfBlock + heroGap ≤ height − 4` at every height (hero yields before shelf content clips; clamp [3, 15] poster rows).
 - Above the threshold everything is exactly the fixed sizes. (User-approved trade-off: pure-fixed was offered and declined in favor of no-clipping at 24 rows.)
 
 ## Focus & dimming

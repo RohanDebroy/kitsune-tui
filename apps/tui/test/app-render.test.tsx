@@ -806,3 +806,49 @@ test("header and footer are framed by rule lines", async () => {
     setup.renderer.destroy();
   }
 });
+
+// --- Homepage fix pass: App-composed cockpit (chrome-aware fit at short heights) ---
+
+test("App at 80x24/30/36: hero + first shelf card + meta fit inside the real chrome", async () => {
+  for (const height of [24, 30, 36]) {
+    const services = makeServices((db) => {
+      const titles = new TitleRepo(db);
+      const playables = new PlayableRepo(db);
+      const progress = new ProgressRepo(db);
+      const watchlist = new WatchlistRepo(db);
+      const a = titles.upsertByProviderRef("lucifer-donghua", { kind: "anime", name: "Progress Show", externalId: "https://x/progress-show" });
+      const b = titles.upsertByProviderRef("lucifer-donghua", { kind: "anime", name: "Watchlist Show", externalId: "https://x/watchlist-show" });
+      const seed = (titleId: number, n: number) => {
+        playables.replaceForTitle(
+          titleId,
+          "lucifer-donghua",
+          Array.from({ length: n }, (_, i) => ({ externalRef: `https://x/t${titleId}-ep-${i + 1}/`, label: String(i + 1), number: i + 1 })),
+        );
+        return playables.listForTitle(titleId);
+      };
+      const epsA = seed(a.id, 3);
+      seed(b.id, 2);
+      progress.upsert(a.id, epsA[1]!.id, 600, 1200);
+      watchlist.add(b.id);
+      db.query("UPDATE title SET updated_at = '2999-01-01 00:00:00' WHERE id = ?").run(b.id);
+    });
+    const setup = await testRender(<App services={services} onQuit={() => {}} />, { width: 80, height });
+    try {
+      await setup.renderOnce();
+      await new Promise((r) => setTimeout(r, 120));
+      await setup.renderOnce();
+      const frame = setup.captureCharFrame();
+      expect(frame, `height ${height}`).toContain("Continue Watching · 1");
+      expect(frame, `height ${height}`).toContain("Progress Sh"); // CW card title (ellipsized at floor)
+      expect(frame, `height ${height}`).toContain("50%"); // CW meta visible (not clipped)
+
+      setup.mockInput.pressArrow("down"); // focus CW shelf + first card
+      await setup.renderOnce();
+      const focused = setup.captureCharFrame();
+      const markerLine = focused.split("\n").find((l) => l.includes("▶") && l.includes("Progress"));
+      expect(markerLine, `height ${height}`).toBeTruthy();
+    } finally {
+      setup.renderer.destroy();
+    }
+  }
+});

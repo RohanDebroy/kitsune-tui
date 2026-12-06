@@ -222,3 +222,42 @@ test("load() is cache-only: a failing refresh keeps cached feed cards (no blanki
   const after = await w.service.load();
   expect(after.shelves.find((s) => s.id === "latest-release")?.cards).toHaveLength(1);
 });
+
+test("feed-fallback hero carries synopsis/year/genres from the cached title row", async () => {
+  const path = join(mkdtempSync(join(tmpdir(), "tui-stream-home-fallback-")), "app.db");
+  const db = openDb(path);
+  runMigrations(db);
+  const titles = new TitleRepo(db);
+  const title = titles.upsertByProviderRef("lucifer-donghua", {
+    kind: "anime",
+    name: "Feed Only Show",
+    externalId: "https://x/feed-only",
+    synopsis: "A feed-only synopsis.",
+    year: 2024,
+    genres: ["Fantasy"],
+  });
+  // Not followed (no progress/watchlist/watched) → not a local candidate; hero must
+  // come from the first feed shelf's top card, fields resolved via titles.get().
+  const stubFeed = {
+    readCached: () => ({
+      items: [{ id: title.id, kind: "anime", name: "Feed Only Show", poster: null }],
+      stale: false,
+    }),
+    refresh: async () => {},
+  } as unknown as FeedService;
+  const service = new HomeService({
+    titles,
+    playables: new PlayableRepo(db),
+    progress: new ProgressRepo(db),
+    watched: new WatchedRepo(db),
+    watchlist: new WatchlistRepo(db),
+    shelves: new ShelfLayoutRepo(db),
+    feed: stubFeed,
+  });
+  const load = await service.load();
+  expect(load.hero?.titleId).toBe(title.id);
+  expect(load.hero?.synopsis).toBe("A feed-only synopsis.");
+  expect(load.hero?.year).toBe(2024);
+  expect(load.hero?.genres).toEqual(["Fantasy"]);
+  db.close();
+});

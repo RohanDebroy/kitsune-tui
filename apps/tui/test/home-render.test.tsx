@@ -292,14 +292,13 @@ test("stale load resolution cannot overwrite a newer snapshot (generation guard)
 
 // --- Homepage redesign Task 2: hero panel ---
 
-test("hero panel: EP·year meta, synopsis truncated, play segment", async () => {
+test("hero panel: EP·year meta + play segment at 80x24 (synopsis yields to budget)", async () => {
   const w = makeWorld();
   const { setup } = await renderHome(() => ({ service: w.service, played: [], opened: [] }));
   try {
     const frame = setup.captureCharFrame();
     expect(frame).toContain("EP2 · 2026"); // newest unwatched of hero title + year
-    expect(frame).toContain("Mu Chen journeys"); // synopsis start
-    expect(frame).toContain("…"); // long synopsis truncated
+    expect(frame).not.toContain("Mu Chen"); // synopsis omitted at 24-row hero budget (h=3)
     expect(frame).toContain("Play EP2");
   } finally {
     setup.renderer.destroy();
@@ -390,6 +389,47 @@ test("long titles ellipsize to one line; focus marker follows G jump", async () 
     setup.mockInput.pressKey("G"); // last card in New Episodes
     await setup.renderOnce();
     expect(setup.captureCharFrame()).toContain("▶");
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+// --- Homepage fix pass: hero long-text lines, hints matrix, all-fit tall ---
+
+test("hero long title/genres/synopsis stay within their line budgets at 80x30", async () => {
+  const w = makeWorld();
+  w.db.query("UPDATE title SET name = ?, genres = ? WHERE id = ?").run(
+    "The Extremely Long Donghua Title That Goes On And On",
+    JSON.stringify(["Action", "Adventure", "Comedy", "Demons", "Fantasy", "Martial Art", "Re-Birth", "Romance", "Supernatural"]),
+    w.ids.b,
+  );
+  const { setup } = await renderHome(() => ({ service: w.service, played: [], opened: [] }), { width: 80, height: 30 });
+  try {
+    const lines = setup.captureCharFrame().split("\n");
+    const titleIdx = lines.findIndex((l) => l.includes("Extremely"));
+    expect(titleIdx).toBeGreaterThanOrEqual(0);
+    const metaLine = lines[titleIdx + 1] ?? "";
+    expect(metaLine).toContain("EP2"); // title fits one line (no wrap into meta)
+    expect(metaLine).toContain("…"); // long genre list truncated on the meta line
+    const playIdx = lines.findIndex((l) => l.includes("Play EP2"));
+    expect(playIdx).toBeGreaterThan(titleIdx + 1);
+    const synopsisLines = lines.slice(titleIdx + 2, playIdx);
+    expect(synopsisLines.length).toBeLessThanOrEqual(2);
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("tall terminal all-fit: dividers between shelves, no scroll hints", async () => {
+  const w = makeWorld();
+  const { setup } = await renderHome(() => ({ service: w.service, played: [], opened: [] }), { width: 100, height: 80 });
+  try {
+    const frame = setup.captureCharFrame();
+    const dividers = frame.split("\n").filter((l) => /^─{20,}\s*$/.test(l.trim()));
+    expect(dividers.length).toBeGreaterThanOrEqual(2);
+    expect(frame).not.toContain("more above");
+    expect(frame).not.toContain("more shelves");
+    expect(frame).toContain("My Watchlist · 1");
   } finally {
     setup.renderer.destroy();
   }
