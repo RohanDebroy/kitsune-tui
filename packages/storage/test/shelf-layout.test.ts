@@ -47,3 +47,30 @@ test("setOrder repositions shelves", () => {
   repo.setOrder([...ids.slice(3), ...ids.slice(0, 3)]);
   expect(repo.getLayout().map((s) => s.shelfId).slice(0, 2)).toEqual(["latest-release", "popular-today"]);
 });
+
+test("move swaps a shelf with its neighbour (down then up)", () => {
+  const { db } = freshDb();
+  const repo = new ShelfLayoutRepo(db);
+  repo.move("continue-watching", 1);
+  expect(repo.getLayout().map((s) => s.shelfId).slice(0, 3)).toEqual([
+    "new-episodes",
+    "continue-watching",
+    "watchlist",
+  ]);
+  repo.move("continue-watching", -1);
+  expect(repo.getLayout().map((s) => s.shelfId).slice(0, 3)).toEqual([
+    "continue-watching",
+    "new-episodes",
+    "watchlist",
+  ]);
+});
+
+test("move at bounds and for unknown ids is a no-op", () => {
+  const { db } = freshDb();
+  const repo = new ShelfLayoutRepo(db);
+  const before = repo.getLayout().map((s) => s.shelfId);
+  repo.move("continue-watching", -1); // first, up
+  repo.move("recommendation", 1); // last, down
+  repo.move("no-such-shelf", 1);
+  expect(repo.getLayout().map((s) => s.shelfId)).toEqual(before);
+});

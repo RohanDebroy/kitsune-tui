@@ -1,11 +1,13 @@
 import { useKeyboard } from "@opentui/react";
 import { useEffect, useReducer, useRef, useState, type ReactNode } from "react";
-import type { Settings, SettingsRepo, ShelfLayoutRepo } from "@tui-stream/storage";
+import type { FeedCacheRepo, ProviderStateRepo, Settings, SettingsRepo, ShelfLayoutRepo } from "@tui-stream/storage";
 import { SearchService } from "../services/search";
 import { DetailsService } from "../services/details";
 import type { HomeService, ShelfCard } from "../services/home";
 import type { PlaybackService, PlaybackSnapshot } from "../services/playback";
 import type { DownloadService } from "../services/downloads";
+import { deriveProviderHealth, type ProviderHealthStatus } from "../services/health";
+import type { Toast, ToastService } from "../services/toasts";
 import type { DownloadRow } from "@tui-stream/storage";
 import { protocolForMode, type ImageService } from "../services/images";
 import { keyToAction } from "./keys";
@@ -22,6 +24,20 @@ export interface AppServices {
   images: ImageService;
   home: HomeService;
   queueCount: number;
+  toasts: ToastService;
+  providerStates: ProviderStateRepo;
+  providers: { id: string; label: string }[];
+  feedCache: FeedCacheRepo;
+}
+
+const HEALTH_COLORS: Record<ProviderHealthStatus, string> = {
+  healthy: "#3fb68b",
+  degraded: "#d9a13b",
+  open: "#d9534f",
+};
+
+function fmtCooling(sec: number): string {
+  return sec >= 60 ? `${Math.ceil(sec / 60)}m` : `${sec}s`;
 }
 
 const TABS: { name: TabName; label: string; key: string }[] = [
@@ -65,52 +81,113 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
   const imageProtocol = protocolForMode(appSettings.imageMode);
   const [upNextSeconds, setUpNextSeconds] = useState(8);
   const endedForRef = useRef<number | null>(null);
+  const prevDownloadStatus = useRef(new Map<number, string>());
+  const healthStatusRef = useRef(new Map<string, ProviderHealthStatus>());
+  const upNextAttemptRef = useRef<string | null>(null);
   const screenName = state.screen.name;
   const inputFocused = searchFocused && screenName === "search";
   const playback = props.services.playback;
 
   useEffect(() => playback.subscribe(setSnap), [playback]);
 
+  const toastsService = props.services.toasts;
+  const [toasts, setToasts] = useState<Toast[]>([]);
+  useEffect(() => toastsService.subscribe(setToasts), [toastsService]);
+
+  // Provider health: derived from persisted circuit state; 1s tick drives cooldown countdown.
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    const iv = setInterval(() => setNowMs(Date.now()), 1_000);
+    return () => clearInterval(iv);
+  }, []);
+  const healths = props.services.providers.map((p) =>
+    deriveProviderHealth(props.services.providerStates.get(p.id), p.id, p.label, nowMs),
+  );
+  const healthKey = healths.map((h) => `${h.id}:${h.status}`).join(",");
+  useEffect(() => {
+    for (const h of healths) {
+      const prev = healthStatusRef.current.get(h.id);
+      // Baseline on first derivation — a pre-existing open circuit at mount stays silent.
+      if (prev !== undefined && prev !== "open" && h.status === "open") {
+        toastsService.push("error", "Provider unavailable — cooling down, will retry shortly");
+      }
+      healthStatusRef.current.set(h.id, h.status);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [healthKey, toastsService]);
+
   useEffect(
     () =>
       props.services.downloads.subscribe((rows) => {
         setDlRows(rows);
         setQueueCount(rows.filter((r) => r.status === "queued" || r.status === "downloading" || r.status === "paused").length);
+        // Toast on terminal transitions only (baseline = first snapshot per row).
+        const prev = prevDownloadStatus.current;
+        const next = new Map<number, string>();
+        for (const r of rows) {
+          const before = prev.get(r.id);
+          if (before !== undefined && before !== "done" && r.status === "done") {
+            toastsService.push("done", `Downloaded ${r.titleName} EP${r.epLabel}`);
+          } else if (before !== undefined && before !== "failed" && r.status === "failed") {
+            toastsService.push("error", `Download failed: ${(r.error ?? "failed").split("\n")[0]}`);
+          }
+          next.set(r.id, r.status);
+        }
+        prevDownloadStatus.current = next;
       }),
-    [props.services.downloads],
+    [props.services.downloads, toastsService],
   );
   const downloadsActive = dlRows.some((r) => r.status === "downloading" || r.status === "paused");
 
   const openPlayer = () => {
     if (screenName !== "player") dispatch({ type: "open", screen: { name: "player" } });
   };
+  const toastIfPlayFailed = (ok: boolean) => {
+    if (ok) return;
+    const s = playback.snapshot();
+    if (s.error) toastsService.push("error", s.error);
+  };
   const handlePlay = async (titleId: number, playableId: number) => {
     // Open the player even on failure: it renders the snapshot error (mpv missing, no sources…).
-    await playback.playPlayable(titleId, playableId);
+    const ok = await playback.playPlayable(titleId, playableId);
+    toastIfPlayFailed(ok);
     openPlayer();
   };
   const handlePlayNext = async (titleId: number) => {
-    await playback.playNextForTitle(titleId);
+    const ok = await playback.playNextForTitle(titleId);
+    toastIfPlayFailed(ok);
     openPlayer();
   };
   const handlePlayCard = async (card: ShelfCard) => {
-    if (card.playableId !== null) {
-      await playback.playPlayable(card.titleId, card.playableId);
-    } else {
-      await playback.playNextForTitle(card.titleId);
-    }
+    const ok =
+      card.playableId !== null
+        ? await playback.playPlayable(card.titleId, card.playableId)
+        : await playback.playNextForTitle(card.titleId);
+    toastIfPlayFailed(ok);
     openPlayer();
   };
   const handleUpNextPlayNow = () => {
     const next = snap.nextPlayable;
     if (!next || snap.titleId === null) return;
+    // Attempt each (current → next) pair at most once: a failing autoplay must toast
+    // once, not spin at 0s re-firing play attempts.
+    const attemptKey = `${snap.playableId}:${next.playableId}`;
+    if (upNextAttemptRef.current === attemptKey) return;
+    upNextAttemptRef.current = attemptKey;
     void playback.playPlayable(snap.titleId, next.playableId).then((ok) => {
       if (ok) dispatch({ type: "replace", screen: { name: "player" } });
+      else toastIfPlayFailed(ok);
     });
   };
   const handleUpNextCancel = () => {
     void playback.stop().catch(() => {});
-    dispatch({ type: "back" });
+    // Land on the show's Details, discarding the stale player/upnext frames beneath it
+    // so the next esc leaves Details instead of flashing a dead Player (Phase 7 polish).
+    if (snap.titleId !== null) {
+      dispatch({ type: "popTo", screen: { name: "details", titleId: snap.titleId } });
+    } else {
+      dispatch({ type: "back" });
+    }
     setSearchFocused(false);
   };
 
@@ -204,7 +281,12 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
             {screenName === tab.name ? `[${tab.name === "queue" ? `Queue(${queueCount})` : tab.label}] ` : `${tab.name === "queue" ? `Queue(${queueCount})` : tab.label} `}
           </text>
         ))}
-        <text> ● lucifer</text>
+        {healths.map((h) => (
+          <text key={h.id} fg={HEALTH_COLORS[h.status]}>
+            ● {h.label}
+            {h.status === "open" ? ` (cooling ${fmtCooling(h.cooldownRemainingSec)})` : h.status === "degraded" ? " (degraded)" : ""}{" "}
+          </text>
+        ))}
         {showNowPlaying ? <text> ▶ {snap.titleName} EP{snap.episodeLabel}</text> : null}
       </box>
       <box flexGrow={1}>
@@ -248,6 +330,7 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
             settings={props.services.settings}
             shelves={props.services.shelves}
             images={props.services.images}
+            feedCache={props.services.feedCache}
             inputLocked={quitPrompt}
             onChanged={(s) => setAppSettings(s)}
           />
@@ -276,13 +359,14 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
             onPrev={() => void playback.previousEpisode()}
             onCycleSub={() => void playback.cycleSub()}
             onCycleAudio={() => void playback.cycleAudio()}
+            onSkipIntro={() => void playback.skipIntro()}
             images={props.services.images}
             protocol={imageProtocol}
             inputLocked={quitPrompt}
           />
         ) : null}
         {screenName === "upnext" ? (
-          <UpNextScreen snap={snap} secondsLeft={upNextSeconds} inputLocked={quitPrompt} onPlayNow={handleUpNextPlayNow} onCancel={handleUpNextCancel} onEpisodes={handleUpNextCancel} />
+          <UpNextScreen snap={snap} secondsLeft={upNextSeconds} inputLocked={quitPrompt} images={props.services.images} protocol={imageProtocol} onPlayNow={handleUpNextPlayNow} onCancel={handleUpNextCancel} onEpisodes={handleUpNextCancel} />
         ) : null}
         {quitPrompt ? (
           <box flexDirection="column" padding={1} border borderStyle="single">
@@ -291,6 +375,16 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
         ) : null}
         {state.helpOpen ? <HelpOverlay /> : null}
       </box>
+      {toasts.length > 0 ? (
+        <box flexDirection="column" paddingLeft={1}>
+          {toasts.map((t) => (
+            <text key={t.id}>
+              {t.kind === "error" ? "✗ " : t.kind === "done" ? "✓ " : "• "}
+              {t.message}
+            </text>
+          ))}
+        </box>
+      ) : null}
       <box paddingLeft={1} height={1}>
         <text>{FOOTER_HINTS[screenName] ?? ""}</text>
       </box>

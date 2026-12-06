@@ -56,6 +56,19 @@ export class ShelfLayoutRepo {
     this.db.query("UPDATE shelf_layout SET enabled = ? WHERE shelf_id = ?").run(enabled ? 1 : 0, shelfId);
   }
 
+  /** Swap a shelf with its neighbour; boundary/unknown id = no-op. */
+  move(shelfId: string, dir: 1 | -1): void {
+    const layout = this.getLayout();
+    const idx = layout.findIndex((s) => s.shelfId === shelfId);
+    const target = idx + dir;
+    if (idx < 0 || target < 0 || target >= layout.length) return;
+    const ids = layout.map((s) => s.shelfId);
+    const tmp = ids[idx]!;
+    ids[idx] = ids[target]!;
+    ids[target] = tmp;
+    this.setOrder(ids);
+  }
+
   setOrder(shelfIdsInOrder: string[]): void {
     this.getLayout();
     const update = this.db.query("UPDATE shelf_layout SET position = ? WHERE shelf_id = ?");

@@ -1,7 +1,7 @@
 import { basename } from "node:path";
 import { useKeyboard, useTerminalDimensions } from "@opentui/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Settings, SettingsRepo, ShelfLayoutRepo, ShelfLayoutRow, TitleRow } from "@tui-stream/storage";
+import type { FeedCacheRepo, Settings, SettingsRepo, ShelfLayoutRepo, ShelfLayoutRow, TitleRow } from "@tui-stream/storage";
 import { SHELF_LABELS } from "@tui-stream/storage";
 import { debounce, type SearchService } from "../services/search";
 import { DownloadService, type DownloadLiveProgress } from "../services/downloads";
@@ -541,6 +541,7 @@ export function SettingsScreen(props: {
   settings: SettingsRepo;
   shelves?: ShelfLayoutRepo;
   images?: ImageService;
+  feedCache?: FeedCacheRepo;
   onChanged?: (s: Settings) => void;
   /** True while a modal (quit prompt) owns the keyboard — screen keys are gated off. */
   inputLocked?: boolean;
@@ -556,10 +557,12 @@ export function SettingsScreen(props: {
     ...SETTINGS_ROWS.map((r) => ({ key: r.key as string, label: r.label })),
     ...shelfRows,
     ...(props.images ? [{ key: "__clearCache", label: "Clear image cache" }] : []),
+    ...(props.feedCache ? [{ key: "__clearFeedCache", label: "Clear feed cache" }] : []),
   ];
 
   const formatAny = (key: string): string => {
     if (key === "__clearCache") return `${(cacheSize / 1_000_000).toFixed(1)} MB`;
+    if (key === "__clearFeedCache") return "";
     if (key.startsWith("shelf:")) {
       const row = layout.find((s) => s.shelfId === key.slice("shelf:".length));
       return row?.enabled ? "on" : "off";
@@ -576,6 +579,11 @@ export function SettingsScreen(props: {
       setCacheStatus("Image cache cleared");
       return;
     }
+    if (row.key === "__clearFeedCache") {
+      const n = props.feedCache?.clear() ?? 0;
+      setCacheStatus(`Feed cache cleared (${n} entries)`);
+      return;
+    }
     if (row.key.startsWith("shelf:")) {
       const shelfId = row.key.slice("shelf:".length);
       const current = layout.find((s) => s.shelfId === shelfId);
@@ -590,9 +598,23 @@ export function SettingsScreen(props: {
 
   useKeyboard((key) => {
     if (props.inputLocked) return;
-    if (key.name === "down" || key.name === "j") {
+    const name = key.shift && (key.name === "k" || key.name === "j") ? key.name.toUpperCase() : key.name;
+    if ((name === "K" || name === "J") && props.shelves) {
+      const row = rows[selected];
+      if (row?.key.startsWith("shelf:")) {
+        const shelfId = row.key.slice("shelf:".length);
+        props.shelves.move(shelfId, name === "J" ? 1 : -1);
+        const nextLayout = props.shelves.getLayout();
+        setLayout(nextLayout);
+        const shelfIdx = nextLayout.findIndex((s) => s.shelfId === shelfId);
+        const firstShelfRow = rows.findIndex((r) => r.key.startsWith("shelf:"));
+        if (shelfIdx >= 0 && firstShelfRow >= 0) setSelected(firstShelfRow + shelfIdx);
+      }
+      return;
+    }
+    if (name === "down" || name === "j") {
       setSelected((s) => (s + 1) % rows.length);
-    } else if (key.name === "up" || key.name === "k") {
+    } else if (name === "up" || name === "k") {
       setSelected((s) => (s + rows.length - 1) % rows.length);
     } else if (key.name === "right" || key.name === "l" || key.name === "enter" || key.name === "return" || key.name === "space") {
       apply(1);
@@ -603,7 +625,7 @@ export function SettingsScreen(props: {
 
   return (
     <box flexDirection="column" padding={1}>
-      <text>Settings — ↑↓ choose · ←→/enter change (saved immediately)</text>
+      <text>Settings — ↑↓ choose · ←→/enter change · K/J reorder shelves (saved immediately)</text>
       {rows.map((row, i) => (
         <text key={row.key}>
           {i === selected ? "▶ " : "  "}

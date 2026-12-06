@@ -27,3 +27,25 @@ test("toggleHelp flips helpOpen without touching navigation; closeHelp clears it
   expect(withHelp.screen).toEqual({ name: "home" });
   expect(uiReducer(withHelp, { type: "closeHelp" }).helpOpen).toBe(false);
 });
+
+test("popTo truncates stack above the matching screen (Up Next cancel → Details)", () => {
+  // Flow: home → search → details(7) → player → upnext; cancel pops back to details(7)
+  // with everything above it (player) discarded, so the next esc goes to search.
+  let s = initialUiState;
+  s = uiReducer(s, { type: "open", screen: { name: "search" } });
+  s = uiReducer(s, { type: "open", screen: { name: "details", titleId: 7 } });
+  s = uiReducer(s, { type: "open", screen: { name: "player" } });
+  s = uiReducer(s, { type: "open", screen: { name: "upnext" } });
+  const popped = uiReducer(s, { type: "popTo", screen: { name: "details", titleId: 7 } });
+  expect(popped.screen).toEqual({ name: "details", titleId: 7 });
+  expect(popped.backStack).toEqual([{ name: "home" }, { name: "search" }]);
+  const back = uiReducer(popped, { type: "back" });
+  expect(back.screen).toEqual({ name: "search" });
+});
+
+test("popTo with no matching frame falls back to replace semantics", () => {
+  const opened = uiReducer(initialUiState, { type: "open", screen: { name: "details", titleId: 9 } });
+  const popped = uiReducer(opened, { type: "popTo", screen: { name: "details", titleId: 7 } });
+  expect(popped.screen).toEqual({ name: "details", titleId: 7 });
+  expect(popped.backStack).toEqual([{ name: "home" }]);
+});

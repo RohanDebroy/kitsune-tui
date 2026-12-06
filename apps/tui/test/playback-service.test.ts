@@ -31,6 +31,7 @@ function setup(opts?: {
   behaviorFor?: (i: number) => FakeBehavior;
   mpvAvailable?: boolean;
   seedPlayables?: boolean;
+  poster?: string;
 }) {
   const dir = mkdtempSync(join(tmpdir(), "tui-stream-playback-"));
   const db = openDb(join(dir, "app.db"));
@@ -46,6 +47,7 @@ function setup(opts?: {
     kind: "anime",
     name: "Play Show",
     externalId: "https://x/show",
+    ...(opts?.poster ? { poster: opts.poster } : {}),
   });
   if (opts?.seedPlayables ?? true) {
     playables.replaceForTitle(title.id, "lucifer-donghua", [
@@ -375,5 +377,101 @@ test("stop() during startup aborts the in-flight launch (play resolves false, no
     expect(service.snapshot().status).toBe("idle");
   } finally {
     await fake.closeAll();
+  }
+});
+
+// --- Phase 7 Task 2: Skip Intro ---
+
+test("intro-like chapters → introEndAt active in window; skipIntro seeks absolute past it", async () => {
+  const { service, fake, titleId, eps } = setup();
+  try {
+    expect(await service.playPlayable(titleId, eps[0]!.id)).toBe(true);
+    const server = fake.lastServer();
+    server.chapters = [
+      { title: "Intro", time: 0 },
+      { title: "Episode", time: 90 },
+      { title: "End", time: 1200 },
+    ];
+    server.emitChapters();
+    server.emitTimePos(10);
+    await waitFor(() => service.snapshot().introEndAt === 90);
+
+    server.emitTimePos(95); // past chapter 2 start → prompt gone
+    await waitFor(() => service.snapshot().introEndAt === null);
+
+    server.emitTimePos(10); // back inside intro window → prompt returns (≤90s, before ch2)
+    await waitFor(() => service.snapshot().introEndAt === 90);
+
+    await service.skipIntro();
+    await waitFor(() => server.commands.some((c) => c[0] === "seek" && c[1] === 90 && c[2] === "absolute"));
+    await waitFor(() => service.snapshot().introEndAt === null); // fake applied absolute seek → timePos 90
+  } finally {
+    await fake.closeAll();
+  }
+});
+
+test("no chapters (chapterless stream) → introEndAt always null, skipIntro is a no-op", async () => {
+  const { service, fake, titleId, eps } = setup();
+  try {
+    expect(await service.playPlayable(titleId, eps[0]!.id)).toBe(true);
+    const server = fake.lastServer();
+    server.emitTimePos(10);
+    await sleep(80);
+    expect(service.snapshot().introEndAt).toBeNull();
+    const before = server.commands.length;
+    await service.skipIntro();
+    await sleep(50);
+    expect(server.commands.length).toBe(before); // no seek issued
+  } finally {
+    await fake.closeAll();
+  }
+});
+
+test("chapter 2 starting after 120s (or single chapter) → not an intro", async () => {
+  const { service, fake, titleId, eps } = setup();
+  try {
+    expect(await service.playPlayable(titleId, eps[0]!.id)).toBe(true);
+    const server = fake.lastServer();
+    server.chapters = [
+      { title: "Cold open", time: 0 },
+      { title: "Episode", time: 300 },
+    ];
+    server.emitChapters();
+    server.emitTimePos(10);
+    await sleep(80);
+    expect(service.snapshot().introEndAt).toBeNull();
+
+    server.chapters = [{ title: "Only", time: 0 }];
+    server.emitChapters();
+    await sleep(80);
+    expect(service.snapshot().introEndAt).toBeNull();
+  } finally {
+    await fake.closeAll();
+  }
+});
+
+// --- Phase 7 Task 3: Up Next posterUrl ---
+
+test("EOF snapshot nextPlayable carries the title poster (null without one)", async () => {
+  const withPoster = setup({ poster: "https://img.example/poster.webp" });
+  try {
+    expect(await withPoster.service.playPlayable(withPoster.titleId, withPoster.eps[0]!.id)).toBe(true);
+    withPoster.fake.lastServer().emitEof();
+    await waitFor(() => withPoster.service.snapshot().status === "ended");
+    const next = withPoster.service.snapshot().nextPlayable;
+    expect(next?.label).toBe("2");
+    expect(next?.posterUrl).toBe("https://img.example/poster.webp");
+  } finally {
+    await withPoster.fake.closeAll();
+  }
+
+  const bare = setup();
+  try {
+    expect(await bare.service.playPlayable(bare.titleId, bare.eps[0]!.id)).toBe(true);
+    bare.fake.lastServer().emitEof();
+    await waitFor(() => bare.service.snapshot().status === "ended");
+    expect(bare.service.snapshot().nextPlayable?.posterUrl).toBeNull();
+  } finally {
+    await bare.fake.closeAll();
   }
 });

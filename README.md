@@ -2,7 +2,7 @@
 
 A Netflix-style terminal streaming app: **Home is for watching** (Enter plays), **Search is for choosing** (Enter opens details), playback in mpv over IPC, downloads via a persistent yt-dlp queue, all tracking in one local SQLite database.
 
-> **Status: Phase 6 (Downloads) complete.** Persistent yt-dlp queue (pool of 2, live progress, pause/resume/cancel/retry/reorder) with a real Queue screen; Details multi-select (`space`, `d`/`D`); downloaded episodes play locally first. Quitting mid-download offers **continue detached** (relaunch reconciles and reattaches) or **stop & requeue**. See `docs/superpowers/specs/2026-12-06-tui-stream-design.md`.
+> **Status: Phase 7 (Polish) complete — v1 feature set done.** Provider health marker + global toasts in the header, Skip Intro prompt on chaptered streams, Up Next poster with cancel→Details, Settings shelf reorder (`K`/`J`) and cache clears. See `docs/superpowers/specs/2026-12-06-tui-stream-design.md` and `docs/superpowers/specs/2026-12-06-phase-7-design.md`.
 
 ## Run
 
@@ -12,7 +12,7 @@ bun run dev        # launch the TUI
 ```
 
 - Target terminals: **Ghostty** (Kitty graphics) first, iTerm2 second. Any terminal works (half-block fallback lands with images in Phase 5).
-- Database: `~/.local/share/tui-stream/app.db` (override with `TUI_STREAM_DB=/path/to/db.sqlite`). Schema v2.
+- Database: `~/.local/share/tui-stream/app.db` (override with `TUI_STREAM_DB=/path/to/db.sqlite`). Schema v3.
 - Playback needs **mpv** on PATH (`brew install mpv`) and `yt-dlp` (mpv uses it for Dailymotion streams). Downloads (Phase 6) also need `yt-dlp`.
 - Force the browser fetching path (Cloudflare debugging): `TUI_STREAM_FETCHER=browser bun run dev`. First challenged load launches Chrome (system Chrome preferred; otherwise `bunx playwright install chromium`).
 
@@ -28,13 +28,33 @@ bun run dev        # launch the TUI
 | `space` / `←→` / `↑↓` | Pause · Seek 5s · Volume (Player) |
 | `n` / `N` | Next / previous episode (Player) |
 | `s` / `a` | Cycle subtitles / audio (Player) |
+| `i` | Skip intro (Player, only while the prompt is shown) |
 | `ctrl+p` | Play next unwatched (Search) |
 | `d` / `D` | Download focused / selected episodes (Details) |
 | `space` | Pause/resume (Queue) · Select episode (Details) |
 | `x` / `r` / `K`/`J` / `c` | Cancel · Retry · Reorder · Clear finished (Queue) |
+| `K` / `J` | Reorder shelf up/down (Settings, on a shelf row) |
 | `?` | Help overlay |
 | `esc` | Back |
 | `q` | Quit |
+
+The header dot shows provider health from the circuit breaker: green = healthy, amber = degraded (recent failures), red `(cooling …)` = circuit open and counting down. Transient toasts (bottom of screen) report playback failures, download completions/failures, and circuit-open transitions.
+
+## Phase 7 exit checklist
+
+- [x] Provider health marker from `provider_state`: green/amber/red + `(cooling …)` countdown, derived live each second
+- [x] Global toasts: playback failures, download done/failed, circuit-open edge (silent at mount)
+- [x] Skip Intro: `[i] Skip intro` prompt while inside an intro-like first chapter (≤90s window, chapter 2 ≤120s); completely inert on chapterless streams
+- [x] Up Next: next-episode poster + labels; `esc`/`e` land on Details
+- [x] Shelf reorder: `K`/`J` on Settings shelf rows, persisted in `shelf_layout.position`
+- [x] Cache clears: image cache + feed cache rows in Settings
+- [x] `bun test` and `bun run typecheck` green
+
+## Deferred beyond v1
+
+- Gallery / Characters / Trailer tabs — pending a metadata provider (spec §1)
+- MAL / AniList list sync — spec §1
+- Download-log retention/cleanup and process-group signalling for yt-dlp children — internal minors, see `.superpowers/sdd/` ledgers
 
 ## Development
 

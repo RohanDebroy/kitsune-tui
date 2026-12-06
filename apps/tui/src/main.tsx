@@ -28,6 +28,7 @@ import { FeedService } from "./services/feed";
 import { HomeService } from "./services/home";
 import { PlaybackService } from "./services/playback";
 import { DownloadService } from "./services/downloads";
+import { ToastService } from "./services/toasts";
 import { ImageService } from "./services/images";
 import { App } from "./ui/App";
 
@@ -42,6 +43,10 @@ export interface BuiltServices {
   feed: FeedService;
   home: HomeService;
   images: ImageService;
+  toasts: ToastService;
+  providerStates: ProviderStateRepo;
+  providers: { id: string; label: string }[];
+  feedCache: FeedCacheRepo;
 }
 
 /** Wire the whole service graph over an open DB. Extracted so composition is testable (regression pin for unwired deps). */
@@ -100,33 +105,38 @@ export function buildServices(db: Database, fetcher: Fetcher = new ResilientFetc
     settings,
     localFileFor: (playableId) => downloads.localFileFor(playableId),
   });
+  const feedCache = new FeedCacheRepo(db);
   const feed = new FeedService({
     aggregator,
     titles,
-    feedCache: new FeedCacheRepo(db),
+    feedCache,
     providerId: luciferProvider.id,
   });
   const home = new HomeService({ titles, playables, progress, watched, watchlist, shelves, feed });
   const images = new ImageService({ maxBytes: () => settings.get().cacheLimitMb * 1_000_000 });
-  return { fetcher, search, settings, shelves, details, playback, downloads, feed, home, images };
+  const toasts = new ToastService();
+  const providers = [{ id: luciferProvider.id, label: "lucifer" }];
+  return { fetcher, search, settings, shelves, details, playback, downloads, feed, home, images, toasts, providerStates, providers, feedCache };
 }
 
 export async function runTui(): Promise<void> {
   let db: Database | undefined;
   let renderer: CliRenderer | undefined;
+  let toastsToDispose: ToastService | undefined;
   try {
     db = openDb(process.env.TUI_STREAM_DB ?? DEFAULT_DB_PATH);
     runMigrations(db);
 
     const built = buildServices(db);
-    const { search, settings, shelves, details, playback, downloads, images, home } = built;
+    const { search, settings, shelves, details, playback, downloads, images, home, toasts, providerStates, providers, feedCache } = built;
+    toastsToDispose = toasts;
 
     renderer = await createCliRenderer();
     await downloads.reconcileOnStartup().catch(() => {});
     const root = createRoot(renderer);
     root.render(
       <App
-        services={{ search, settings, shelves, details, playback, downloads, images, home, queueCount: 0 }}
+        services={{ search, settings, shelves, details, playback, downloads, images, home, queueCount: 0, toasts, providerStates, providers, feedCache }}
         onQuit={(mode) => {
           void (async () => {
             if (mode === "stop") {
@@ -148,6 +158,7 @@ export async function runTui(): Promise<void> {
     console.error(`tui-stream: ${cause instanceof Error ? cause.message : String(cause)}`);
     process.exitCode = 1;
   } finally {
+    toastsToDispose?.dispose();
     db?.close();
   }
 }

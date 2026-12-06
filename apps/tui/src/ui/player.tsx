@@ -31,6 +31,7 @@ export interface PlayerScreenProps {
   onPrev(): void;
   onCycleSub(): void;
   onCycleAudio(): void;
+  onSkipIntro(): void;
   images?: ImageService;
   protocol?: ImageProtocolMode;
   /** True while a modal (quit prompt) owns the keyboard — screen keys are gated off. */
@@ -51,6 +52,7 @@ export function PlayerScreen(props: PlayerScreenProps): ReactNode {
     else if (name === "N") props.onPrev();
     else if (name === "s") props.onCycleSub();
     else if (name === "a") props.onCycleAudio();
+    else if (key.name === "i") props.onSkipIntro();
   });
 
   const statusText =
@@ -81,6 +83,7 @@ export function PlayerScreen(props: PlayerScreenProps): ReactNode {
           Vol {snap.volume} · Subs: {snap.subTrack ?? "—"} · Audio: {snap.audioTrack ?? "—"}
         </text>
         {snap.error ? <text>{snap.error}</text> : null}
+        {snap.introEndAt !== null ? <text>[i] Skip intro</text> : null}
         <text>space pause · ←→ seek · ↑↓ volume · n/N episode · s subs · a audio · esc back</text>
       </box>
     </box>
@@ -93,6 +96,8 @@ export interface UpNextScreenProps {
   onPlayNow(): void;
   onCancel(): void;
   onEpisodes(): void;
+  images?: ImageService;
+  protocol?: ImageProtocolMode;
   /** True while a modal (quit prompt) owns the keyboard — screen keys are gated off. */
   inputLocked?: boolean;
 }
@@ -106,13 +111,18 @@ export function UpNextScreen(props: UpNextScreenProps): ReactNode {
   });
   const next = props.snap.nextPlayable;
   return (
-    <box flexDirection="column" padding={1} border borderStyle="single">
-      <text>Up Next</text>
-      <text>
-        {props.snap.titleName ?? ""} — EP{next?.label ?? "?"}
-      </text>
-      <text>Playing in {Math.ceil(props.secondsLeft)}s…</text>
-      <text>[enter] Play now · [esc] Cancel · [e] Episodes</text>
+    <box flexDirection="row" padding={1} border borderStyle="single">
+      {props.images && next?.posterUrl ? (
+        <Poster service={props.images} url={next.posterUrl} width={14} height={8} protocol={props.protocol ?? null} label={next.label} />
+      ) : null}
+      <box flexDirection="column" paddingLeft={props.images && next?.posterUrl ? 2 : 0}>
+        <text>Up Next</text>
+        <text>
+          {props.snap.titleName ?? ""} — EP{next?.label ?? "?"}
+        </text>
+        <text>Playing in {Math.ceil(props.secondsLeft)}s…</text>
+        <text>[enter] Play now · [esc] Cancel · [e] Episodes</text>
+      </box>
     </box>
   );
 }
