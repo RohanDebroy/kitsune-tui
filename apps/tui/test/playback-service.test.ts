@@ -519,3 +519,39 @@ test("stream error clears the skip-intro hint", async () => {
     await fake.closeAll();
   }
 });
+
+// --- Deferred minors: malformed chapter payloads are inert ---
+
+test("malformed chapter-list payloads never activate Skip Intro (valid control does)", async () => {
+  const { service, fake, titleId, eps } = setup();
+  try {
+    expect(await service.playPlayable(titleId, eps[0]!.id)).toBe(true);
+    const server = fake.lastServer();
+    const malformed: unknown[] = [
+      "not-an-array",
+      [{ title: "A", time: 0 }, null],
+      [{ title: "A", time: 0 }, { title: "B", time: "90" }],
+      [{ title: "A", time: 0 }, { title: "B", time: -5 }],
+      [{ title: "A", time: 0 }, { title: "B", time: null }], // NaN wire form
+      [{}, {}],
+      [],
+    ];
+    for (const payload of malformed) {
+      server.chapters = payload as never;
+      server.emitChapters();
+      server.emitTimePos(10);
+      await sleep(60);
+      expect(service.snapshot().introEndAt).toBeNull();
+    }
+    // Control: a well-formed intro payload activates the prompt.
+    server.chapters = [
+      { title: "Intro", time: 0 },
+      { title: "Episode", time: 90 },
+    ];
+    server.emitChapters();
+    server.emitTimePos(10);
+    await waitFor(() => service.snapshot().introEndAt === 90);
+  } finally {
+    await fake.closeAll();
+  }
+});

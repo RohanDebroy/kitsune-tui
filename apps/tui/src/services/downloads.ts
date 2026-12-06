@@ -1,7 +1,7 @@
 /** Download queue service (spec §7.2): detached yt-dlp pool, log-tail progress, pause/cancel/retry, reconcile-ready pids. */
 
 import { spawnSync } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, statSync, unlinkSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, statSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import type { Aggregator } from "@tui-stream/core";
@@ -80,6 +80,22 @@ function describeSpawnError(err: unknown): string {
   return msg.split("\n")[0] ?? "Download failed";
 }
 
+/**
+ * Signal a whole process group (negative pid) so yt-dlp's postprocessor children
+ * (e.g. ffmpeg during merge) don't escape pause/cancel. Detached spawns are group
+ * leaders on POSIX; falls back to the bare pid when the group is already gone.
+ */
+export function signalProcessGroup(pid: number, signal: string): void {
+  const sig = signal as Parameters<typeof process.kill>[1];
+  try {
+    process.kill(-pid, sig);
+    return;
+  } catch {}
+  try {
+    process.kill(pid, sig);
+  } catch {}
+}
+
 const defaultSpawner: DownloadSpawner = {
   spawn({ url, template, logPath }) {
     mkdirSync(dirname(logPath), { recursive: true });
@@ -143,13 +159,7 @@ export class DownloadService {
     this.#downloads = deps.downloads;
     this.#settings = deps.settings;
     this.#spawner = deps.spawner ?? defaultSpawner;
-    this.#signalProcess =
-      deps.signalProcess ??
-      ((pid, signal) => {
-        try {
-          process.kill(pid, signal as Parameters<typeof process.kill>[1]);
-        } catch {}
-      });
+    this.#signalProcess = deps.signalProcess ?? signalProcessGroup;
     this.#pidAlive =
       deps.pidAlive ??
       ((pid) => {
@@ -667,9 +677,31 @@ export class DownloadService {
     }
   }
 
+  /** Read only the last `maxBytes` of a log file — poll loops must not re-read whole logs. */
+  #readLogTail(path: string, maxBytes: number): string {
+    let fd: number;
+    try {
+      fd = openSync(path, "r");
+    } catch {
+      return "";
+    }
+    try {
+      const size = statSync(path).size;
+      const start = Math.max(0, size - maxBytes);
+      const buf = Buffer.alloc(size - start);
+      readSync(fd, buf, 0, buf.length, start);
+      return buf.toString("utf8");
+    } catch {
+      return "";
+    } finally {
+      closeSync(fd);
+    }
+  }
+
   #parseLastProgress(logPath: string, id: number): DownloadLiveProgress | null {
     // yt-dlp separates progress updates with \r (not \n) — split on both.
-    const tail = this.#readLog(logPath).slice(-16_384);
+    // Poll path: read only the tail (logs grow unbounded across candidates/retries).
+    const tail = this.#readLogTail(logPath, 16_384);
     const lines = tail.split(/[\r\n]+/);
     for (let i = lines.length - 1; i >= 0; i--) {
       const parsed = parseProgressLine(lines[i]!);

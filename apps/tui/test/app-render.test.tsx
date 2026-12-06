@@ -695,3 +695,101 @@ test("Settings: K/J reorder shelves (bounds no-op); Clear feed cache empties fee
     setup.renderer.destroy();
   }
 });
+
+// --- Deferred minors: download-failed toast, circuit flap, toast overlay ---
+
+test("download failure transition raises an error toast (first error line)", async () => {
+  let seededRepo: DownloadRepo | undefined;
+  const services = makeServices((db) => {
+    const titles = new TitleRepo(db);
+    const playables = new PlayableRepo(db);
+    seededRepo = new DownloadRepo(db);
+    const t = titles.upsertByProviderRef("lucifer-donghua", {
+      kind: "anime",
+      name: "Fail Dl Show",
+      externalId: "https://x/fail-dl-show",
+    });
+    playables.replaceForTitle(t.id, "lucifer-donghua", [{ externalRef: "https://x/fail-dl-show/ep-2/", label: "2", number: 2 }]);
+    const row = seededRepo.enqueue(t.id, playables.listForTitle(t.id)[0]!.id);
+    seededRepo.update(row.id, { status: "downloading" });
+  });
+  const setup = await testRender(<App services={services} onQuit={() => {}} />, { width: 100, height: 30 });
+  try {
+    await setup.renderOnce();
+    const row = seededRepo!.list()[0]!;
+    seededRepo!.update(row.id, { status: "failed", error: "ERROR: HTTP Error 403: Forbidden\ntrace line" });
+    services.downloads.move(row.id, 1);
+    const frame = await waitForFrame(setup, "Download failed");
+    expect(frame).toContain("Download failed: ERROR: HTTP Error 403: Forbidden");
+    expect(frame).not.toContain("trace line");
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("circuit flap: each fresh open transition toasts exactly once", async () => {
+  const services = makeServices();
+  services.toasts = new ToastService({ ttlMs: 60_000 }); // isolate edge logic from expiry timing
+  const setup = await testRender(<App services={services} onQuit={() => {}} />, { width: 80, height: 24 });
+  const openCount = () =>
+    services.toasts.list().filter((t) => t.message.includes("Provider unavailable")).length;
+  const future = () => new Date(Date.now() + 90_000).toISOString();
+  try {
+    await setup.renderOnce();
+    const waitForCount = async (n: number) => {
+      const start = Date.now();
+      while (Date.now() - start < 4_000) {
+        await setup.renderOnce();
+        if (openCount() >= n) return;
+        await sleepMs(100);
+      }
+      throw new Error(`expected ${n} circuit-open toasts, saw ${openCount()}`);
+    };
+
+    services.providerStates.upsert("lucifer-donghua", { failureCount: 3, cooldownUntil: future() });
+    await waitForCount(1);
+    services.providerStates.upsert("lucifer-donghua", { failureCount: 0, cooldownUntil: null });
+    await waitForFrameAbsent(setup, "cooling");
+    services.providerStates.upsert("lucifer-donghua", { failureCount: 3, cooldownUntil: future() });
+    await waitForCount(2);
+    await sleepMs(1_300); // further ticks while open: no repeat toasts
+    await setup.renderOnce();
+    expect(openCount()).toBe(2);
+  } finally {
+    setup.renderer.destroy();
+  }
+}, 15_000);
+
+test("toasts overlay content instead of reflowing layout", async () => {
+  const services = makeServices();
+  const setup = await testRender(<App services={services} onQuit={() => {}} />, { width: 60, height: 12 });
+  try {
+    await setup.renderOnce();
+    setup.mockInput.pressKey("4"); // Settings: many rows at small height
+    await setup.renderOnce();
+    const before = setup.captureCharFrame();
+    const LABELS = [
+      "Autoplay next",
+      "Mark watched at",
+      "Poster size",
+      "Image mode",
+      "Show banner",
+      "Continue Watching",
+      "New Episodes",
+      "My Watchlist",
+      "Latest Release",
+    ];
+    const visibleBefore = LABELS.filter((l) => before.includes(l));
+    expect(visibleBefore.length).toBeGreaterThan(3);
+
+    services.toasts.push("info", "overlay sentinel toast");
+    await setup.renderOnce();
+    const after = setup.captureCharFrame();
+    expect(after).toContain("overlay sentinel toast");
+    // No Settings row may be clipped by the toast appearing (overlay, not reflow).
+    const visibleAfter = LABELS.filter((l) => after.includes(l));
+    expect(visibleAfter.length).toBeGreaterThanOrEqual(visibleBefore.length);
+  } finally {
+    setup.renderer.destroy();
+  }
+});
