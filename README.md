@@ -2,7 +2,7 @@
 
 A Netflix-style terminal streaming app: **Home is for watching** (Enter plays), **Search is for choosing** (Enter opens details), playback in mpv over IPC, downloads via a persistent yt-dlp queue, all tracking in one local SQLite database.
 
-> **Status: Phase 3 (Playback) complete.** Episodes play in mpv driven over JSON IPC from the TUI: Details Enter plays, Search `ctrl+p` plays next-unwatched, Player remote (pause/seek/volume/subs/`n`/`N`), progress every 10s, watched@90%, resume, Up Next overlay at EOF, mpv stopped cleanly on quit. Home shelves (Phase 4), images (Phase 5), and downloads (Phase 6) follow. See `docs/superpowers/specs/2026-12-06-tui-stream-design.md`.
+> **Status: Phase 4 (Home) complete.** Streaming-style Home: hero pick (auto-focused Play) plus Continue Watching / New Episodes / My Watchlist local shelves and Lucifer feed shelves (Popular Today, Latest Release, Top Movies, Completed, Recommendation), TV-remote navigation with windowed shelves/cards, Enter-to-play per shelf, watchlist toggling (`a`), and shelf enable toggles in Settings. Local shelves render instantly from SQLite; feeds refresh in the background (30m SWR). Posters are Phase 5.
 
 ## Run
 
@@ -22,7 +22,8 @@ bun run dev        # launch the TUI
 | --- | --- |
 | `1`–`4` | Home / Search / Queue / Settings |
 | `/` | Jump to search and focus |
-| `↑↓` | Move in search results / episode list |
+| `↑↓` / `←→` | Move between shelves/cards (Home), episodes (Details) |
+| `g` / `G` | First/last card in shelf (Home), first/last episode (Details) |
 | `enter` | Open details (Search) · Play episode (Details) |
 | `space` / `←→` / `↑↓` | Pause · Seek 5s · Volume (Player) |
 | `n` / `N` | Next / previous episode (Player) |
@@ -46,6 +47,14 @@ Monorepo layout (dependency rule: UI → services → aggregator/storage; only `
 - `packages/core` — domain DTOs, Provider contract, Registry, Aggregator (circuit breaker), resilient fetching, generic site-parsing utilities
 - `packages/storage` — `bun:sqlite` (WAL), migrations, repositories
 - `providers/lucifer` — Lucifer Donghua adapter (live; parsers pinned by captured fixtures in `test/fixtures/`)
+
+## Phase 4 exit checklist
+
+- [x] Home shows hero + local shelves from SQLite instantly and feed shelves from cache/background refresh
+- [x] Enter-to-play per shelf (resume / newest episode / next-unwatched); `i` details; `a` watchlist toggle (persisted)
+- [x] Shelf enable toggles in Settings persist and affect Home layout
+- [x] Long lists window on both axes — no clipped first/last episodes
+- [x] `bun test` and `bun run typecheck` green
 
 ## Phase 3 exit checklist
 
