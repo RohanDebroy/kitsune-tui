@@ -224,9 +224,9 @@ export function HomeScreen(props: {
     for (const card of shelf.cards) rows.push({ kind: "item", shelf, card, itemIdx: itemCounter++, h: 4 });
   });
 
-  // Window rows around the focused row fitting the content height (App chrome = 5 rows:
-  // two-row header + border, footer rule + hints).
-  const innerH = Math.max(1, height - 5 - (toast ? 1 : 0));
+  // Window rows around the focused row fitting the content height (App chrome = 7 rows:
+  // two-row header with top padding + border, footer rule + hints).
+  const innerH = Math.max(1, height - 7 - (toast ? 1 : 0));
   const focusRowIdx = Math.max(
     0,
     rows.findIndex((r) => r.kind === "item" && r.itemIdx === focusIdx),
@@ -237,14 +237,16 @@ export function HomeScreen(props: {
   let grew = true;
   while (grew) {
     grew = false;
-    if (hi < rows.length && used + rows[hi]!.h <= innerH) {
-      used += rows[hi]!.h;
-      hi++;
-      grew = true;
-    }
+    // Expand upward first: context above the focus (earlier sections, esp. Continue
+    // Watching on initial hero focus) wins the budget over content below.
     if (lo > 0 && used + rows[lo - 1]!.h <= innerH) {
       used += rows[lo - 1]!.h;
       lo--;
+      grew = true;
+    }
+    if (hi < rows.length && used + rows[hi]!.h <= innerH) {
+      used += rows[hi]!.h;
+      hi++;
       grew = true;
     }
   }
@@ -264,7 +266,7 @@ export function HomeScreen(props: {
   const focusedCard = focused?.card ?? null;
   // Preview poster height budgets against terminal height so the pane bottom
   // (progress + actions) never clips at common heights (24-29 rows).
-  const previewPosterH = Math.min(18, Math.max(9, height - 14));
+  const previewPosterH = Math.min(18, Math.max(8, height - 16));
   const previewPosterW = Math.round((previewPosterH * 4) / 3);
   const previewFilled =
     focusedCard && focusedCard.progressPct !== null

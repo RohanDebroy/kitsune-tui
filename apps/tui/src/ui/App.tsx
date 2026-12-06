@@ -276,7 +276,7 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
   return (
     <box flexDirection="column" width="100%" height="100%">
       <box flexDirection="column" border={["bottom"]} borderStyle="single" borderColor="#1c2735">
-        <box flexDirection="row" paddingLeft={1} paddingRight={1}>
+        <box flexDirection="row" paddingLeft={1} paddingRight={2} paddingTop={1}>
           <text fg="#ffffff" attributes={createTextAttributes({ bold: true })}>
             TUI-STREAM
           </text>
@@ -291,7 +291,7 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
           ))}
           {healths.length > 2 ? <text fg="#8b98a9"> +{healths.length - 2}</text> : null}
         </box>
-        <box flexDirection="row" paddingLeft={1} gap={1} paddingBottom={1}>
+        <box flexDirection="row" paddingLeft={1} paddingBottom={1}>
           {TABS.map((tab) => {
             const active = screenName === tab.name;
             const label = tab.name === "queue" ? `Queue${queueCount > 0 ? ` ·${queueCount}` : ""}` : tab.label;
