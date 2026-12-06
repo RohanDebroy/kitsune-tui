@@ -793,3 +793,16 @@ test("toasts overlay content instead of reflowing layout", async () => {
     setup.renderer.destroy();
   }
 });
+
+// --- Homepage redesign Task 2: header/footer rules ---
+
+test("header and footer are framed by rule lines", async () => {
+  const setup = await testRender(<App services={makeServices()} onQuit={() => {}} />, { width: 80, height: 24 });
+  try {
+    await setup.renderOnce();
+    const ruleLines = setup.captureCharFrame().split("\n").filter((l) => /^─{10,}\s*$/.test(l));
+    expect(ruleLines.length).toBeGreaterThanOrEqual(2); // one under tabs, one above footer hints
+  } finally {
+    setup.renderer.destroy();
+  }
+});

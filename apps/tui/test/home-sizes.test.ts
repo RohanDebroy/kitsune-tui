@@ -14,7 +14,8 @@ test("short terminals shrink proportionally to the floors", () => {
   const s = homePosterSizes(24);
   expect(s.feed).toEqual({ w: 12, h: 9 });
   expect(s.continueWatching).toEqual({ w: 14, h: 11 });
-  expect(s.hero).toEqual({ w: 14, h: 11 });
+  // Hero yields to shelf content: at 24 rows only a thumb fits beside a full shelf.
+  expect(s.hero).toEqual({ w: 5, h: 4 });
 });
 
 test("sizes grow monotonically with height between floor and base", () => {

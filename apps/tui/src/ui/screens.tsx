@@ -38,6 +38,9 @@ export interface HomePosterSizes {
  * Homepage poster cell sizes (2026-12-06 redesign): fixed true-2:3 sizes on tall
  * terminals, proportionally shrunk (with floors) on short ones so hero + a shelf
  * never clip at 80×24. Bases: feed 16×12, Continue Watching 18×14, hero 20×15.
+ * The hero is decorative next to shelf content, so instead of a floor it gets a
+ * height budget: panel (= poster + 4 chrome) + shelf header/poster/title/meta
+ * must fit the content box (terminal height − 4 chrome rows) at every height.
  */
 export function homePosterSizes(height: number): HomePosterSizes {
   const scale = Math.min(1, Math.max(0.66, (height - 10) / 26));
@@ -45,10 +48,11 @@ export function homePosterSizes(height: number): HomePosterSizes {
     w: Math.max(floorW, Math.ceil(baseW * scale)),
     h: Math.max(floorH, Math.ceil(baseH * scale)),
   });
+  const heroH = Math.min(15, Math.max(4, height - 20));
   return {
     feed: sized(16, 12, 12, 9),
     continueWatching: sized(18, 14, 14, 11),
-    hero: sized(20, 15, 14, 11),
+    hero: { w: Math.round((heroH * 4) / 3), h: heroH },
   };
 }
 
@@ -204,7 +208,8 @@ export function HomeScreen(props: {
     );
   }
 
-  const heroH = hero ? 8 : 2;
+  const sizes = homePosterSizes(height);
+  const heroH = hero ? sizes.hero.h + 4 : 2;
   const posterH = props.posterSize === "small" ? 4 : props.posterSize === "large" ? 8 : 6;
   const shelfBlock = posterH + 4; // title + poster + name + meta (+ slack)
   const visibleShelves = Math.max(1, Math.floor(Math.max(8, height - heroH - 3) / shelfBlock));
@@ -214,25 +219,54 @@ export function HomeScreen(props: {
   return (
     <box flexDirection="column" padding={1}>
       {hero ? (
-        <box flexDirection="column" border borderStyle="single" paddingLeft={1} height={6}>
-          <box flexDirection="row">
-            <box flexDirection="column" flexGrow={1}>
-              <text>
-                {effShelf === -1 ? "▶ " : "  "}
-                {hero.titleName}
+        <box
+          flexDirection="row"
+          border
+          borderStyle="single"
+          borderColor={effShelf === -1 ? "#2a3648" : "#1c2735"}
+          padding={1}
+          gap={2}
+          height={sizes.hero.h + 4}
+        >
+          <box flexDirection="column" flexGrow={1}>
+            <text {...(effShelf === -1 ? {} : { fg: "#8b98a9" })}>
+              {truncate(hero.titleName, Math.max(8, width - sizes.hero.w - 8))}
+            </text>
+            <text {...(effShelf === -1 ? {} : { fg: "#8b98a9" })}>
+              {truncate(
+                `EP${hero.episodeLabel}${hero.year ? ` · ${hero.year}` : ""} · ${hero.kind}${hero.genres.length > 0 ? ` · ${hero.genres.join(", ")}` : ""}`,
+                Math.max(8, width - sizes.hero.w - 8),
+              )}
+            </text>
+            {hero.synopsis ? (
+              <text fg="#7d8ca3">
+                {truncate(
+                  hero.synopsis,
+                  Math.max(8, width - sizes.hero.w - 8) * Math.max(1, sizes.hero.h - 3),
+                )}
               </text>
-              <text>
-                EP{hero.episodeLabel} · {hero.kind}
-                {hero.genres.length > 0 ? ` · ${hero.genres.join(", ")}` : ""}
-              </text>
-              <text>
-                ▶ Play EP{hero.episodeLabel} · {hero.inWatchlist ? "✓ Watchlist (a removes)" : "+ Watchlist (a)"} · i info
+            ) : null}
+            <box flexDirection="row" gap={1}>
+              <box backgroundColor={effShelf === -1 ? "#d6deeb" : "#2a3648"}>
+                <text fg={effShelf === -1 ? "#0b0e13" : "#8b98a9"}>▶ Play EP{hero.episodeLabel}</text>
+              </box>
+              <text fg="#8b98a9">
+                {hero.inWatchlist ? "✓ Watchlist (a removes)" : "+ Watchlist (a)"} · i info
               </text>
             </box>
-            {hero.poster && props.images ? (
-              <Poster service={props.images} url={hero.poster} width={10} height={4} protocol={props.protocol ?? null} label={hero.kind} />
-            ) : null}
           </box>
+          {hero.poster && props.images ? (
+            <Poster
+              service={props.images}
+              url={hero.poster}
+              width={sizes.hero.w}
+              height={sizes.hero.h}
+              protocol={props.protocol ?? null}
+              label={hero.kind}
+            />
+          ) : (
+            <box width={sizes.hero.w} height={sizes.hero.h} />
+          )}
         </box>
       ) : null}
       {shelfStart > 0 ? <text>▲ {shelfStart} shelves above</text> : null}

@@ -17,7 +17,7 @@ import { HomeService, type ShelfCard } from "../src/services/home";
 import type { FeedService } from "../src/services/feed";
 import { HomeScreen } from "../src/ui/screens";
 
-function makeWorld() {
+function makeWorld(opts?: { heroSynopsis?: string | null }) {
   const path = join(mkdtempSync(join(tmpdir(), "tui-stream-home-ui-")), "app.db");
   const db = openDb(path);
   runMigrations(db);
@@ -50,6 +50,12 @@ function makeWorld() {
   progress.upsert(a.id, epsA[1]!.id, 600, 1200);
   watchlist.add(b.id);
   db.query("UPDATE title SET updated_at = '2999-01-01 00:00:00' WHERE id = ?").run(b.id);
+  if (opts?.heroSynopsis !== null) {
+    const synopsis =
+      opts?.heroSynopsis ??
+      "Mu Chen journeys through the Great Thousand Worlds seeking the path to the Divine Realm and beyond. ".repeat(3);
+    db.query("UPDATE title SET synopsis = ?, year = 2026 WHERE id = ?").run(synopsis, b.id);
+  }
 
   const stubFeed = {
     readCached: () => ({ items: [], stale: false }),
@@ -276,6 +282,35 @@ test("stale load resolution cannot overwrite a newer snapshot (generation guard)
     const frame = setup.captureCharFrame();
     expect(frame).toContain("Show C"); // newer snapshot kept
     expect(frame).not.toContain("Show B");
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+// --- Homepage redesign Task 2: hero panel ---
+
+test("hero panel: EP·year meta, synopsis truncated, play segment", async () => {
+  const w = makeWorld();
+  const { setup } = await renderHome(() => ({ service: w.service, played: [], opened: [] }));
+  try {
+    const frame = setup.captureCharFrame();
+    expect(frame).toContain("EP2 · 2026"); // newest unwatched of hero title + year
+    expect(frame).toContain("Mu Chen journeys"); // synopsis start
+    expect(frame).toContain("…"); // long synopsis truncated
+    expect(frame).toContain("Play EP2");
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("hero without synopsis/year renders clean meta (no placeholder gap)", async () => {
+  const w = makeWorld({ heroSynopsis: null });
+  const { setup } = await renderHome(() => ({ service: w.service, played: [], opened: [] }));
+  try {
+    const frame = setup.captureCharFrame();
+    expect(frame).toContain("Watchlist Show");
+    expect(frame).toContain("EP2 · anime"); // meta falls back to kind, no year segment
+    expect(frame).not.toContain("Mu Chen");
   } finally {
     setup.renderer.destroy();
   }
