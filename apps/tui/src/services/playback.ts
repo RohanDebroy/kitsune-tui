@@ -473,6 +473,7 @@ export class PlaybackService {
 
     this.#current = current;
     this.#setSnap({ status: this.#snap.paused ? "paused" : "playing" });
+    this.#refreshIntro();
     this.#startSaveTimer();
     void handle.waitExit().then(() => this.#onExternalExit(current));
     return true;
@@ -573,7 +574,7 @@ export class PlaybackService {
     current.ipc.close();
     void this.#terminate(current.handle);
     const detail = typeof msg.error === "string" && msg.error ? msg.error : "the stream failed";
-    this.#setSnap({ status: "error", error: `Playback error: ${detail}` });
+    this.#setSnap({ status: "error", error: `Playback error: ${detail}`, introEndAt: null });
   }
 
   #onExternalExit(current: CurrentPlayback): void {
