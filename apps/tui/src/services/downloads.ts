@@ -14,6 +14,7 @@ import type {
   SettingsRepo,
   TitleRepo,
 } from "@tui-stream/storage";
+import { expandHome } from "./downloadDir";
 
 export interface DownloadLiveProgress {
   id: number;
@@ -65,10 +66,6 @@ function sanitizeTitle(name: string): string {
 /** yt-dlp fragment files from separate-format downloads: "…​.f137.mp4", "…​.f140.m4a". */
 function isFragmentFile(filename: string): boolean {
   return /\.f\d+\./.test(filename);
-}
-
-function expandHome(p: string): string {
-  return p === "~" ? homedir() : p.startsWith("~/") ? join(homedir(), p.slice(2)) : p;
 }
 
 /** Map a spawn/run failure to a clear user-facing error (spec §7.2: yt-dlp missing → clear error). */
