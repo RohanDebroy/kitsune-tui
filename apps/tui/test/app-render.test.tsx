@@ -14,6 +14,8 @@ import { ImageService } from "../src/services/images";
 import { FeedService } from "../src/services/feed";
 import { HomeService } from "../src/services/home";
 import { FakeMpv } from "./fake-mpv";
+
+const IMG_BYTES = Uint8Array.from(atob("UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA"), (c) => c.charCodeAt(0));
 import { readFileSync } from "node:fs";
 
 function makeServices(): AppServices {
@@ -68,7 +70,7 @@ function makeServices(): AppServices {
       providerId: "lucifer-donghua",
     }),
   });
-  return { search, settings, shelves, details, playback, images: new ImageService({ cacheDir: join(tmpdir(), `tui-stream-img-${Date.now()}`) }), home, queueCount: 0 };
+  return { search, settings, shelves, details, playback, images: new ImageService({ fetchFn: async () => new Response(IMG_BYTES), cacheDir: join(tmpdir(), `tui-stream-img-${Date.now()}`) }), home, queueCount: 0 };
 }
 
 test("shell shows header tabs and home empty state at 80x24", async () => {
@@ -119,6 +121,8 @@ test("pressing '?' shows the help overlay; pressing '4' opens settings with pers
     expect(frame).toContain("Settings");
     expect(frame).toContain("85%"); // persisted watchedAtPct seeded in makeServices
     expect(frame).toContain("Latest Release"); // shelf toggle row
+    expect(frame).toContain("Image mode");
+    expect(frame).toContain("Show banner");
     expect(frame).toContain("Clear image cache"); // clear-cache action row
   } finally {
     setup.renderer.destroy();
@@ -200,7 +204,7 @@ test("search flow: typing a query then Enter opens details with episode rows", a
         providerId: "lucifer-donghua",
       }),
     }),
-    images: new ImageService({ cacheDir: join(tmpdir(), `tui-stream-img-flow-${Date.now()}`) }),
+    images: new ImageService({ fetchFn: async () => new Response(IMG_BYTES), cacheDir: join(tmpdir(), `tui-stream-img-flow-${Date.now()}`) }),
     queueCount: 0,
   };
 
@@ -332,7 +336,7 @@ test("Up Next overlay fires again when the same episode is replayed to EOF", asy
         providerId: "lucifer-donghua",
       }),
     }),
-    images: new ImageService({ cacheDir: join(tmpdir(), `tui-stream-img-flow-${Date.now()}`) }),
+    images: new ImageService({ fetchFn: async () => new Response(IMG_BYTES), cacheDir: join(tmpdir(), `tui-stream-img-flow-${Date.now()}`) }),
     queueCount: 0,
   };
 

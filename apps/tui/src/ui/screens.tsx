@@ -369,12 +369,16 @@ export function QueueScreen() {
 const WATCHED_VALUES = [80, 85, 90, 95, 100];
 const POSTER_SIZES: Settings["posterSize"][] = ["small", "medium", "large"];
 
-export type SettingsRowKey = "autoplayNext" | "watchedAtPct" | "posterSize";
+export type SettingsRowKey = "autoplayNext" | "watchedAtPct" | "posterSize" | "imageMode" | "showBanner";
 export const SETTINGS_ROWS: { key: SettingsRowKey; label: string }[] = [
   { key: "autoplayNext", label: "Autoplay next" },
   { key: "watchedAtPct", label: "Mark watched at" },
   { key: "posterSize", label: "Poster size" },
+  { key: "imageMode", label: "Image mode" },
+  { key: "showBanner", label: "Show banner" },
 ];
+
+const IMAGE_MODES: Settings["imageMode"][] = ["auto", "kitty", "sixel", "iterm2", "blocks", "off"];
 
 /** Pure cycling logic for one settings row; dir = +1 (right/enter) | -1 (left). */
 export function cycleSetting(current: Settings, key: SettingsRowKey, dir: 1 | -1): Partial<Settings> {
@@ -391,6 +395,13 @@ export function cycleSetting(current: Settings, key: SettingsRowKey, dir: 1 | -1
       const next = POSTER_SIZES[(idx + dir + POSTER_SIZES.length) % POSTER_SIZES.length]!;
       return { posterSize: next };
     }
+    case "imageMode": {
+      const idx = Math.max(0, IMAGE_MODES.indexOf(current.imageMode));
+      const next = IMAGE_MODES[(idx + dir + IMAGE_MODES.length) % IMAGE_MODES.length]!;
+      return { imageMode: next };
+    }
+    case "showBanner":
+      return { showBanner: !current.showBanner };
   }
 }
 
@@ -402,6 +413,10 @@ function formatRow(key: SettingsRowKey, settings: Settings): string {
       return `${settings.watchedAtPct}%`;
     case "posterSize":
       return settings.posterSize;
+    case "imageMode":
+      return settings.imageMode;
+    case "showBanner":
+      return settings.showBanner ? "on" : "off";
   }
 }
 
@@ -569,8 +584,9 @@ export function DetailsScreen(props: {
   const { title, playables } = view;
   const refreshError = props.service.lastError();
   const hasPoster = Boolean(props.images && title.poster);
-  const bannerShown = bannerOn && hasPoster;
-  const effectiveVisible = Math.max(3, visibleRows - (hasPoster ? 13 : 0) - (bannerShown ? 7 : 0));
+  // Banner collapses on short terminals (spec §6: under ~30 rows) so episodes never clip.
+  const bannerShown = bannerOn && hasPoster && height >= 30;
+  const effectiveVisible = Math.max(1, visibleRows - (hasPoster ? 13 : 0) - (bannerShown ? 7 : 0));
   const { slice, start } = windowedSlice(playables, cursor, effectiveVisible);
   return (
     <box flexDirection="column" padding={1}>

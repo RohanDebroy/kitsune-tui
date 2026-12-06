@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, readdirSync, statSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdtempSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ImageService, protocolForMode } from "../src/services/images";
@@ -79,6 +80,7 @@ test("eviction: writes over cap evict oldest files until under cap", async () =>
   const big = new Uint8Array(100).fill(7);
   big[0] = 0xff;
   big[1] = 0xd8;
+  big[2] = 0xff;
   const { service, dir } = setup({ maxBytes: 150, fetchImpl: async () => new Response(big) });
   await service.ensure("https://img.example/one");
   await service.ensure("https://img.example/two");
@@ -99,11 +101,32 @@ test("clearCache empties the directory; cacheSizeBytes sums files", async () => 
   expect(statSync(dir).isDirectory()).toBe(true);
 });
 
-test("protocolForMode maps settings modes (iterm2 folds to auto, off → null)", () => {
-  expect(protocolForMode("auto")).toBe("auto");
+test("protocolForMode maps settings modes (iterm2 folds to auto, off → null)", () => {  expect(protocolForMode("auto")).toBe("auto");
   expect(protocolForMode("kitty")).toBe("kitty");
   expect(protocolForMode("sixel")).toBe("sixel");
   expect(protocolForMode("iterm2")).toBe("auto");
   expect(protocolForMode("blocks")).toBe("blocks");
   expect(protocolForMode("off")).toBeNull();
+});
+
+test("non-image 200 body (HTML challenge page) is not cached and returns null", async () => {
+  const { service, dir, calls } = setup({
+    fetchImpl: async () => new Response("<html>Just a moment...</html>", { headers: { "content-type": "text/html" } }),
+  });
+  expect(await service.ensure("https://img.example/challenged")).toBeNull();
+  expect(readdirSync(dir)).toHaveLength(0);
+  expect(await service.ensure("https://img.example/challenged")).toBeNull();
+  expect(calls()).toBe(2); // retried, not poisoned forever
+});
+
+test("poisoned cache hit (HTML stored under hash name) is evicted and refetched", async () => {
+  const { service, dir } = setup();
+  const url = "https://img.example/poisoned";
+  const hash = createHash("sha256").update(url).digest("hex");
+  writeFileSync(join(dir, `${hash}.img`), "<html>error page</html>");
+  const bytes = await service.ensure(url);
+  expect(bytes).toEqual(WEBP);
+  const files = readdirSync(dir);
+  expect(files.some((f) => f.endsWith(".img"))).toBe(false);
+  expect(files.some((f) => f.endsWith(".webp"))).toBe(true);
 });

@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import { useState } from "react";
+import { useKeyboard } from "@opentui/react";
 import { testRender } from "@opentui/react/test-utils";
 import type { ImageService } from "../src/services/images";
 import { Poster } from "../src/ui/poster";
@@ -75,6 +77,41 @@ test("ready bytes replace the placeholder with the image (no crash)", async () =
     const frame = setup.captureCharFrame();
     expect(frame).not.toContain("▒");
     expect(frame).not.toContain("Nope");
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("url swap A→B never paints A's bytes under B (loading placeholder while B loads)", async () => {
+  let releaseB!: (v: Uint8Array | null) => void;
+  const gateB = new Promise<Uint8Array | null>((r) => {
+    releaseB = r;
+  });
+  const service = stub(async (url) => (url.endsWith("/A") ? WEBP : gateB));
+
+  function Harness() {
+    const [u, setU] = useState("https://img.example/A");
+    useKeyboard((key) => {
+      if (key.name === "n") setU("https://img.example/B");
+    });
+    return <Poster service={service} url={u} width={12} height={6} protocol="auto" label="No poster" />;
+  }
+
+  const setup = await testRender(<Harness />, { width: 40, height: 10 });
+  try {
+    await setup.renderOnce();
+    await new Promise((r) => setTimeout(r, 50));
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).not.toContain("▒"); // A ready
+
+    setup.mockInput.pressKey("n"); // switch to B (still loading)
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("▒"); // must NOT keep painting A
+
+    releaseB(WEBP);
+    await new Promise((r) => setTimeout(r, 50));
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).not.toContain("▒"); // B ready
   } finally {
     setup.renderer.destroy();
   }

@@ -16,43 +16,46 @@ export interface PosterProps {
 }
 
 export function Poster(props: PosterProps): ReactNode {
-  const [bytes, setBytes] = useState<Uint8Array | null>(null);
-  const [failed, setFailed] = useState(false);
+  // Bytes are tagged with the URL they belong to: after a url change the previous
+  // title's bytes must never paint under the new url (Search preview reuses one
+  // Poster instance across selections).
+  const [loaded, setLoaded] = useState<{ url: string; bytes: Uint8Array } | null>(null);
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const { url, protocol, service } = props;
 
   useEffect(() => {
-    setBytes(null);
-    setFailed(false);
     if (!url || protocol === null) return;
     let cancelled = false;
     void service
       .ensure(url)
       .then((b) => {
         if (cancelled) return;
-        if (b) setBytes(b);
-        else setFailed(true);
+        if (b) setLoaded({ url, bytes: b });
+        else setFailedUrl(url);
       })
       .catch(() => {
-        if (!cancelled) setFailed(true);
+        if (!cancelled) setFailedUrl(url);
       });
     return () => {
       cancelled = true;
     };
   }, [url, protocol, service]);
 
-  if (protocol !== null && bytes && !failed) {
+  const ready = protocol !== null && loaded !== null && loaded.url === url && failedUrl !== url;
+  if (ready) {
     return (
       <image
-        source={bytes}
+        key={url ?? ""}
+        source={loaded.bytes}
         fit={props.fit ?? "cover"}
         protocol={protocol}
         style={{ width: props.width, height: props.height }}
-        onError={() => setFailed(true)}
+        onError={() => setFailedUrl(url)}
       />
     );
   }
 
-  const showLabel = failed || !url || protocol === null;
+  const showLabel = failedUrl === url || !url || protocol === null;
   return (
     <box width={props.width} height={props.height} justifyContent="center" alignItems="center">
       <text>{showLabel ? (props.label ?? "No poster") : "▒▒▒"}</text>

@@ -28,14 +28,20 @@ export function protocolForMode(mode: Settings["imageMode"]): ImageProtocolMode 
 const DEFAULT_UA =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
 
-function sniffExt(bytes: Uint8Array, url: string): string {
+/**
+ * Identify a supported image format by magic bytes (preferred) or content-type.
+ * Unrecognized bodies (e.g. a 200 HTML challenge page) must never enter the cache.
+ */
+function sniffFormat(bytes: Uint8Array, contentType?: string | null): { ext: string; recognized: boolean } {
   const ascii = (from: number, to: number) => String.fromCharCode(...bytes.subarray(from, to));
-  if (bytes.length >= 12 && ascii(0, 4) === "RIFF" && ascii(8, 12) === "WEBP") return "webp";
-  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "jpg";
-  if (bytes.length >= 4 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return "png";
-  if (bytes.length >= 4 && ascii(0, 4) === "GIF8") return "gif";
-  const m = url.match(/\.(webp|jpg|jpeg|png|gif)(?:[?#]|$)/i);
-  return m ? m[1]!.toLowerCase().replace("jpeg", "jpg") : "img";
+  if (bytes.length >= 12 && ascii(0, 4) === "RIFF" && ascii(8, 12) === "WEBP") return { ext: "webp", recognized: true };
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return { ext: "jpg", recognized: true };
+  if (bytes.length >= 4 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return { ext: "png", recognized: true };
+  if (bytes.length >= 4 && ascii(0, 4) === "GIF8") return { ext: "gif", recognized: true };
+  const ct = (contentType ?? "").toLowerCase();
+  const m = ct.match(/^image\/(png|jpeg|webp|gif)\b/);
+  if (m) return { ext: m[1] === "jpeg" ? "jpg" : m[1]!, recognized: true };
+  return { ext: "img", recognized: false };
 }
 
 export interface ImageServiceDeps {
@@ -76,7 +82,12 @@ export class ImageService {
     const hit = this.#findCached(hash);
     if (hit) {
       try {
-        return new Uint8Array(readFileSync(hit));
+        const bytes = new Uint8Array(readFileSync(hit));
+        if (bytes.length > 0 && sniffFormat(bytes).recognized) return bytes;
+        // Poisoned/empty/corrupt cache entry: evict and refetch rather than serving it forever.
+        try {
+          unlinkSync(hit);
+        } catch {}
       } catch {
         return null;
       }
@@ -107,16 +118,18 @@ export class ImageService {
 
   async #fetchAndStore(url: string, hash: string): Promise<Uint8Array | null> {
     let bytes: Uint8Array;
+    let format: { ext: string; recognized: boolean };
     try {
       const res = await this.#fetchFn(url);
       if (!res.ok) return null;
       bytes = new Uint8Array(await res.arrayBuffer());
+      format = sniffFormat(bytes, res.headers.get("content-type"));
     } catch {
       return null;
     }
-    if (bytes.length === 0) return null;
+    if (bytes.length === 0 || !format.recognized) return null; // never cache non-images
 
-    const dest = join(this.#cacheDir, `${hash}.${sniffExt(bytes, url)}`);
+    const dest = join(this.#cacheDir, `${hash}.${format.ext}`);
     try {
       mkdirSync(this.#cacheDir, { recursive: true });
       const tmp = `${dest}.tmp-${process.pid}`;
