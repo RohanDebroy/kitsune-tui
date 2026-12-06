@@ -93,11 +93,7 @@ test("pressing 'r' force-refreshes episodes even when cache stamps are fresh", a
     details: async (ref: string) => ({ kind: "anime", name: "The Great Ruler [Da Zhuzai]", externalId: ref }),
     playables: async () => {
       playablesCalls++;
-      // 1st call = mount-time refresh-on-open (returns the already-cached episode);
-      // 2nd call = manual 'r' refresh (returns a new episode row).
-      return playablesCalls === 1
-        ? [{ externalRef: "https://x/ep-51/", label: "51", number: 51 }]
-        : [{ externalRef: "https://x/ep-99/", label: "99", number: 99 }];
+      return [{ externalRef: "https://x/ep-99/", label: "99", number: 99 }];
     },
   };
   const { service, titleId } = seededService(provider);
@@ -106,14 +102,14 @@ test("pressing 'r' force-refreshes episodes even when cache stamps are fresh", a
     await setup.renderOnce();
     await new Promise((r) => setTimeout(r, 50));
     await setup.renderOnce();
-    expect(setup.captureCharFrame()).toContain("51"); // mount refresh-on-open already replaced seeded list
-    expect(playablesCalls).toBe(1);
+    expect(setup.captureCharFrame()).toContain("52"); // seeded cache (fresh stamps), no provider call yet
+    expect(playablesCalls).toBe(0);
 
     setup.mockInput.pressKey("r");
     await new Promise((r) => setTimeout(r, 100));
     await setup.renderOnce();
     const frame = setup.captureCharFrame();
-    expect(playablesCalls).toBe(2);
+    expect(playablesCalls).toBe(1);
     expect(frame).toContain("99");
   } finally {
     setup.renderer.destroy();

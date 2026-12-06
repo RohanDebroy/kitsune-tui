@@ -1,7 +1,7 @@
 import type { Aggregator, AggregatorError, FeedSpec, TitleDTO } from "@tui-stream/core";
 import type { PlayableRepo, ProviderRefRepo, TitleRepo, TitleRow, PlayableRow } from "@tui-stream/storage";
 
-export const DETAILS_TTL_MS = 60 * 60_000; // 1h (spec §3.4)
+export const DETAILS_TTL_MS = 5 * 60_000; // 5min per title (user decision 2026-12-06)
 
 export interface DetailsView {
   title: TitleRow;
@@ -11,7 +11,7 @@ export interface DetailsView {
 
 /**
  * Details/episodes read path (spec §3.3): DB-first, instant render; stale data
- * (older than the 1h TTL, or missing) triggers a deduped background refresh.
+ * (older than the 5min TTL, or missing) triggers a deduped background refresh.
  * Refresh failures never blank the screen — cached rows stay, error is recorded.
  */
 export class DetailsService {
@@ -21,8 +21,6 @@ export class DetailsService {
   readonly #playables: PlayableRepo;
   readonly #now: () => number;
   readonly #inflight = new Map<number, Promise<void>>();
-  /** Titles already opened this session (one service instance == one app launch). */
-  readonly #openedThisSession = new Set<number>();
   #lastError: Error | null = null;
 
   constructor(deps: {
@@ -43,11 +41,7 @@ export class DetailsService {
     const title = this.#titles.get(titleId);
     if (!title) throw new Error(`unknown title ${titleId}`);
     const playables = this.#playables.listForTitle(titleId);
-    // Refresh-on-open (throttled): the first open of a title per app launch always
-    // revalidates in the background (deduped); after that the 1h TTL governs.
-    const firstOpenThisSession = !this.#openedThisSession.has(titleId);
-    this.#openedThisSession.add(titleId);
-    const stale = firstOpenThisSession || this.#isStale(title, playables);
+    const stale = this.#isStale(title, playables);
     if (stale) {
       void this.refresh(titleId).catch(() => {});
     }

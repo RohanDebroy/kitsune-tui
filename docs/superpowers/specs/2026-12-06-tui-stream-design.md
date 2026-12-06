@@ -92,7 +92,7 @@ TUI-Stream/
 - Parallel fan-out with a **5s per-adapter timeout**; partial results always returned — one slow/failing provider never blanks a screen.
 - **Circuit breaker** per provider: failure count + `cooldown_until` in `provider_state`; a small health marker in the app header shows provider status.
 - **Retry with backoff** in `net` (fetch/browser layer).
-- **Stale-while-revalidate:** feeds TTL 30m; details/playables refresh in the background on first open per launch (throttled, deduped) and whenever older than 1h — DB is always served immediately first.
+- **Stale-while-revalidate:** feeds TTL 30m; details/playables TTL 5m per title — DB served immediately, background refresh when older (amended 2026-12-06 from the original 1h, per user decision).
 - Provider enable/disable/priority are data (`provider_state`), changeable in Settings without code changes.
 
 ---

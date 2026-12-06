@@ -46,7 +46,29 @@ function setup(provider: Provider) {
   return { service, titles, refs, playables, title };
 }
 
-test("first open per session refreshes even with fresh stamps; second open does not", async () => {
+test("cache younger than 5min is served without any provider call", async () => {
+  let calls = 0;
+  const counting = fakeProvider({
+    details: async (ref: string) => {
+      calls++;
+      return { kind: "anime", name: "Great Show", externalId: ref };
+    },
+    playables: async () => {
+      calls++;
+      return [];
+    },
+  });
+  const { service, titles, playables, title } = setup(counting);
+  titles.setDetailsFetchedAt(title.id, iso(NOW - 60_000)); // 1min old
+  playables.replaceForTitle(title.id, "lucifer-donghua", [{ externalRef: "https://x/ep-1/", label: "1", number: 1 }], iso(NOW - 60_000));
+
+  const view = await service.getDetails(title.id);
+  expect(view.stale).toBe(false);
+  expect(view.playables).toHaveLength(1);
+  expect(calls).toBe(0);
+});
+
+test("cache older than 5min refreshes in the background and then serves fresh", async () => {
   let calls = 0;
   const counting = fakeProvider({
     details: async (ref: string) => {
@@ -59,18 +81,17 @@ test("first open per session refreshes even with fresh stamps; second open does 
     },
   });
   const { service, titles, playables, title } = setup(counting);
-  titles.setDetailsFetchedAt(title.id, iso(NOW - 60_000));
-  playables.replaceForTitle(title.id, "lucifer-donghua", [{ externalRef: "https://x/ep-1/", label: "1", number: 1 }], iso(NOW - 60_000));
+  titles.setDetailsFetchedAt(title.id, iso(NOW - 6 * 60_000)); // 6min old
+  playables.replaceForTitle(title.id, "lucifer-donghua", [{ externalRef: "https://x/ep-1/", label: "1", number: 1 }], iso(NOW - 6 * 60_000));
 
-  const first = await service.getDetails(title.id);
-  expect(first.stale).toBe(true); // first open this session always revalidates in background
+  const view = await service.getDetails(title.id);
+  expect(view.stale).toBe(true);
   await service.refresh(title.id); // joins the in-flight background refresh
-  expect(calls).toBe(2); // details + playables, once each
+  expect(calls).toBe(2);
 
-  const second = await service.getDetails(title.id);
-  expect(second.stale).toBe(false);
-  expect(second.playables).toHaveLength(1);
-  expect(calls).toBe(2); // throttled: no further provider calls this session
+  const after = await service.getDetails(title.id);
+  expect(after.stale).toBe(false);
+  expect(calls).toBe(2);
 });
 
 test("empty playables → stale=true and refresh populates DB (deduped in-flight)", async () => {
