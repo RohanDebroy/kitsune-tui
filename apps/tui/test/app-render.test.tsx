@@ -132,7 +132,7 @@ test("pressing '?' shows the help overlay; pressing '4' opens settings with pers
     const frame = setup.captureCharFrame();
     expect(frame).toContain("Settings");
     expect(frame).toContain("85%"); // persisted watchedAtPct seeded in makeServices
-    expect(frame).toContain("Latest Release"); // shelf toggle row
+    expect(frame).toContain("Continue Watching"); // first shelf toggle row (windowed at 80x24)
     expect(frame).toContain("Image mode");
     expect(frame).not.toContain("Show banner"); // retired (Details banner removed); field tolerated in storage
     expect(frame).toContain("Clear image cache"); // clear-cache action row
@@ -666,10 +666,11 @@ test("Settings: K/J reorder shelves (bounds no-op); Clear feed cache empties fee
     await setup.renderOnce();
     setup.mockInput.pressKey("4");
     await setup.renderOnce();
-    expect(setup.captureCharFrame()).toContain("Clear feed cache");
+    expect(setup.captureCharFrame()).toContain("Clear image cache");
 
-    // 3 setting rows precede shelf rows; first shelf = Continue Watching.
-    for (let i = 0; i < 3; i++) setup.mockInput.pressArrow("down");
+    // 6 actionable rows precede shelf rows (3 settings + clear image cache +
+    // download directory + cache limit); first shelf = Continue Watching.
+    for (let i = 0; i < 6; i++) setup.mockInput.pressArrow("down");
     await setup.renderOnce();
     setup.mockInput.pressKey("K"); // already first → no-op
     await setup.renderOnce();
@@ -685,10 +686,11 @@ test("Settings: K/J reorder shelves (bounds no-op); Clear feed cache empties fee
       "continue-watching",
     ]);
 
-    // Navigate to the last row (Clear feed cache): 13 rows total; selection followed the
-    // moved shelf to index 4, so 8 downs reach the final row.
-    for (let i = 0; i < 8; i++) setup.mockInput.pressArrow("down");
+    // Navigate to the last row (Clear feed cache): 15 rows total; selection followed the
+    // moved shelf to index 7, so 7 downs reach the final row.
+    for (let i = 0; i < 7; i++) setup.mockInput.pressArrow("down");
     await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("Clear feed cache");
     setup.mockInput.pressEnter();
     await setup.renderOnce();
     expect(setup.captureCharFrame()).toContain("Feed cache cleared (2 entries)");

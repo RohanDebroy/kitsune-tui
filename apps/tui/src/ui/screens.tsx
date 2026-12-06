@@ -828,14 +828,31 @@ export function QueueScreen(props: {
 
 const WATCHED_VALUES = [80, 85, 90, 95, 100];
 
-export type SettingsRowKey = "autoplayNext" | "watchedAtPct" | "imageMode";
+export type SettingsRowKey = "autoplayNext" | "watchedAtPct" | "imageMode" | "cacheLimitMb";
 // Note: "showBanner" retired — Details no longer has a banner strip; the
 // persisted Settings.showBanner field stays tolerated by sanitizeSettings.
 export const SETTINGS_ROWS: { key: SettingsRowKey; label: string }[] = [
   { key: "autoplayNext", label: "Autoplay next" },
   { key: "watchedAtPct", label: "Mark watched at" },
   { key: "imageMode", label: "Image mode" },
+  { key: "cacheLimitMb", label: "Cache limit" },
 ];
+
+export const CACHE_LIMIT_PRESETS_MB = [100, 250, 500, 1000, 2000];
+
+/** Nearest-preset snap (ties to the lower preset), then one step with wrap. */
+export function cycleCacheLimitMb(current: number, dir: 1 | -1): number {
+  let idx = 0;
+  let best = Infinity;
+  CACHE_LIMIT_PRESETS_MB.forEach((preset, i) => {
+    const distance = Math.abs(preset - current);
+    if (distance < best) {
+      best = distance;
+      idx = i;
+    }
+  });
+  return CACHE_LIMIT_PRESETS_MB[(idx + dir + CACHE_LIMIT_PRESETS_MB.length) % CACHE_LIMIT_PRESETS_MB.length]!;
+}
 
 const IMAGE_MODES: Settings["imageMode"][] = ["auto", "kitty", "sixel", "iterm2", "blocks", "off"];
 
@@ -854,6 +871,8 @@ export function cycleSetting(current: Settings, key: SettingsRowKey, dir: 1 | -1
       const next = IMAGE_MODES[(idx + dir + IMAGE_MODES.length) % IMAGE_MODES.length]!;
       return { imageMode: next };
     }
+    case "cacheLimitMb":
+      return { cacheLimitMb: cycleCacheLimitMb(current.cacheLimitMb, dir) };
   }
 }
 
@@ -865,6 +884,8 @@ function formatRow(key: SettingsRowKey, settings: Settings): string {
       return `${settings.watchedAtPct}%`;
     case "imageMode":
       return settings.imageMode;
+    case "cacheLimitMb":
+      return `${settings.cacheLimitMb} MB`;
   }
 }
 
@@ -882,18 +903,37 @@ export function SettingsScreen(props: {
   const [cacheSize, setCacheSize] = useState(() => props.images?.cacheSizeBytes() ?? 0);
   const [cacheStatus, setCacheStatus] = useState<string | null>(null);
   const [selected, setSelected] = useState(0);
+  const { width, height } = useTerminalDimensions();
 
   const shelfRows = layout.map((s) => ({ key: `shelf:${s.shelfId}`, label: SHELF_LABELS[s.shelfId] ?? s.shelfId }));
-  const rows: { key: string; label: string }[] = [
-    ...SETTINGS_ROWS.map((r) => ({ key: r.key as string, label: r.label })),
-    ...shelfRows,
-    ...(props.images ? [{ key: "__clearCache", label: "Clear image cache" }] : []),
-    ...(props.feedCache ? [{ key: "__clearFeedCache", label: "Clear feed cache" }] : []),
-  ];
+  const cycleRow = (key: SettingsRowKey) => ({
+    key: key as string,
+    label: SETTINGS_ROWS.find((r) => r.key === key)?.label ?? key,
+  });
+  const sections: { title: string; rows: { key: string; label: string }[] }[] = [
+    { title: "PLAYBACK", rows: [cycleRow("autoplayNext"), cycleRow("watchedAtPct")] },
+    {
+      title: "IMAGES",
+      rows: [cycleRow("imageMode"), ...(props.images ? [{ key: "__clearCache", label: "Clear image cache" }] : [])],
+    },
+    {
+      title: "DOWNLOADS",
+      rows: [{ key: "__downloadDir", label: "Download directory" }, cycleRow("cacheLimitMb")],
+    },
+    { title: "HOME SHELVES", rows: shelfRows },
+    { title: "MAINTENANCE", rows: props.feedCache ? [{ key: "__clearFeedCache", label: "Clear feed cache" }] : [] },
+  ].filter((s) => s.rows.length > 0);
+  const rows: { key: string; label: string }[] = sections.flatMap((s) => s.rows);
 
   const formatAny = (key: string): string => {
     if (key === "__clearCache") return `${(cacheSize / 1_000_000).toFixed(1)} MB`;
     if (key === "__clearFeedCache") return "";
+    if (key === "__downloadDir") {
+      // Left-truncate long paths so the row never wraps (full path in the editor).
+      const budget = Math.max(8, width - 2 - 2 - "Download directory".length - 1);
+      const text = values.downloadDir;
+      return text.length <= budget ? text : `…${text.slice(-(budget - 1))}`;
+    }
     if (key.startsWith("shelf:")) {
       const row = layout.find((s) => s.shelfId === key.slice("shelf:".length));
       return row?.enabled ? "on" : "off";
@@ -915,6 +955,7 @@ export function SettingsScreen(props: {
       setCacheStatus(`Feed cache cleared (${n} entries)`);
       return;
     }
+    if (row.key === "__downloadDir") return; // path editor arrives in Task 4
     if (row.key.startsWith("shelf:")) {
       const shelfId = row.key.slice("shelf:".length);
       const current = layout.find((s) => s.shelfId === shelfId);
@@ -954,18 +995,42 @@ export function SettingsScreen(props: {
     }
   });
 
+  // Visual lines = section headers + rows; windowed at small heights so every
+  // row stays reachable (QueueScreen windowedSlice pattern).
+  const lines: ({ kind: "header"; title: string } | { kind: "row"; key: string; label: string; value: string; index: number })[] = [];
+  let flatIndex = 0;
+  for (const section of sections) {
+    lines.push({ kind: "header", title: section.title });
+    for (const row of section.rows) {
+      lines.push({ kind: "row", key: row.key, label: row.label, value: formatAny(row.key), index: flatIndex++ });
+    }
+  }
+  const focusLine = Math.max(0, lines.findIndex((l) => l.kind === "row" && l.index === selected));
+  const contentBudget = Math.max(5, height - 11);
+  const overflow = lines.length > contentBudget;
+  const { slice: lineSlice, start: lineStart } = windowedSlice(lines, focusLine, overflow ? Math.max(5, height - 13) : lines.length);
+  const lineEnd = lineStart + lineSlice.length;
+
   return (
     <box flexDirection="column" padding={1}>
       <text>Settings — ↑↓ choose · ←→/enter change · K/J reorder shelves (saved immediately)</text>
-      {rows.map((row, i) => (
-        <text key={row.key}>
-          {i === selected ? "▶ " : "  "}
-          {row.label}
-          {"  "}
-          {formatAny(row.key)}
-        </text>
-      ))}
-      <text>Images: {values.imageMode} · Download dir: {values.downloadDir}</text>
+      {lineStart > 0 ? <text fg="#5b6a7a">▲ {lineStart} above</text> : null}
+      {lineSlice.map((line) =>
+        line.kind === "header" ? (
+          <text key={`h-${line.title}`} fg="#5b6a7a">
+            {"  "}
+            {line.title}
+          </text>
+        ) : (
+          <box key={line.key} flexDirection="row" {...(line.index === selected ? { backgroundColor: "#1d3350" } : {})}>
+            <text fg={line.index === selected ? "#ffffff" : "#4f8ff7"}>{line.index === selected ? "▶ " : "  "}</text>
+            <text fg={line.index === selected ? "#ffffff" : "#d6deeb"}>{line.label}</text>
+            <box flexGrow={1} />
+            <text fg={line.index === selected ? "#ffffff" : "#9fc2e8"}>{line.value}</text>
+          </box>
+        ),
+      )}
+      {lineEnd < lines.length ? <text fg="#5b6a7a">▼ {lines.length - lineEnd} below</text> : null}
       {cacheStatus ? <text>{cacheStatus}</text> : null}
     </box>
   );
