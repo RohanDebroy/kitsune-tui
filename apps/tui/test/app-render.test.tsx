@@ -3,8 +3,8 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { testRender } from "@opentui/react/test-utils";
-import { Aggregator, Registry } from "@tui-stream/core";
-import { luciferProvider } from "@tui-stream/provider-lucifer";
+import { Aggregator, Registry, type Provider } from "@tui-stream/core";
+import { createLuciferProvider } from "@tui-stream/provider-lucifer";
 import { openDb, runMigrations, SettingsRepo, TitleRepo } from "@tui-stream/storage";
 import { App, type AppServices } from "../src/ui/App";
 import { SearchService } from "../src/services/search";
@@ -15,8 +15,16 @@ function makeServices(): AppServices {
   runMigrations(db);
   const settings = new SettingsRepo(db);
   settings.set({ watchedAtPct: 85 });
+  const deadFetcher = {
+    async get(url: string) {
+      return { status: 404, finalUrl: url, html: "", headers: {} };
+    },
+    async post(url: string) {
+      return { status: 404, finalUrl: url, html: "", headers: {} };
+    },
+  };
   const search = new SearchService({
-    aggregator: new Aggregator(new Registry([{ provider: luciferProvider, priority: 10, enabled: true }])),
+    aggregator: new Aggregator(new Registry([{ provider: createLuciferProvider(deadFetcher), priority: 10, enabled: true }])),
     titles: new TitleRepo(db),
     providerId: "lucifer-donghua",
   });

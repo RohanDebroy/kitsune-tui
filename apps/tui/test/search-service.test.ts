@@ -2,17 +2,28 @@ import { expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Aggregator, Registry, type TitleDTO } from "@tui-stream/core";
-import { luciferProvider } from "@tui-stream/provider-lucifer";
+import { Aggregator, Registry, type Provider, type TitleDTO } from "@tui-stream/core";
 import { openDb, runMigrations, TitleRepo } from "@tui-stream/storage";
 import { SearchService } from "../src/services/search";
+
+const fakeProvider: Provider = {
+  id: "lucifer-donghua",
+  name: "Lucifer Donghua",
+  kinds: new Set(["anime"]),
+  capabilities: new Set(["SEARCH"]),
+  async search(query: string) {
+    return query.toLowerCase().includes("great ruler")
+      ? [{ kind: "anime", name: "The Great Ruler [Da Zhuzai]", externalId: "https://luciferdonghua.in/anime/the-great-ruler-2023/" }]
+      : [];
+  },
+};
 
 function makeService() {
   const path = join(mkdtempSync(join(tmpdir(), "tui-stream-search-")), "app.db");
   const db = openDb(path);
   runMigrations(db);
   const titles = new TitleRepo(db);
-  const registry = new Registry([{ provider: luciferProvider, priority: 10, enabled: true }]);
+  const registry = new Registry([{ provider: fakeProvider, priority: 10, enabled: true }]);
   const aggregator = new Aggregator(registry);
   return { service: new SearchService({ aggregator, titles, providerId: "lucifer-donghua" }), titles };
 }
@@ -33,8 +44,8 @@ test("search('   ') returns [] and never calls the aggregator", async () => {  c
   const db = openDb(path);
   runMigrations(db);
   let calls = 0;
-  const spyProvider = {
-    ...luciferProvider,
+  const spyProvider: Provider = {
+    ...fakeProvider,
     search: async () => {
       calls++;
       return [];
@@ -51,8 +62,8 @@ test("one malformed DTO does not lose the good titles (partial results at the se
   const path = join(mkdtempSync(join(tmpdir(), "tui-stream-search-baddto-")), "app.db");
   const db = openDb(path);
   runMigrations(db);
-  const mixedProvider = {
-    ...luciferProvider,
+  const mixedProvider: Provider = {
+    ...fakeProvider,
     search: async () => [
       { kind: "anime", name: "Good Show", externalId: "https://x/good" },
       // Malformed (name is null at runtime) — upsert throws in normalizeTitleKey.
