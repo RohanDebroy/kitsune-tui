@@ -39,6 +39,7 @@ type Tracked<T> = { ok: true; value: T } | { ok: false; error: Error };
 export class Aggregator {
   readonly #registry: Registry;
   readonly #timeoutMs: number;
+  readonly #callTimeoutMs: number;
   readonly #circuit: CircuitStore | undefined;
   readonly #circuitThreshold: number;
   readonly #circuitCooldownMs: number;
@@ -49,6 +50,7 @@ export class Aggregator {
     registry: Registry,
     opts?: {
       timeoutMs?: number;
+      callTimeoutMs?: number;
       circuit?: CircuitStore;
       circuitThreshold?: number;
       circuitCooldownMs?: number;
@@ -57,6 +59,9 @@ export class Aggregator {
   ) {
     this.#registry = registry;
     this.#timeoutMs = opts?.timeoutMs ?? 5_000;
+    // Passthroughs (details/playables/feed/resolve) chain multiple fetches and may
+    // involve a browser solve (10–30s), so they get a larger budget than fan-out.
+    this.#callTimeoutMs = opts?.callTimeoutMs ?? 30_000;
     this.#circuit = opts?.circuit;
     this.#circuitThreshold = opts?.circuitThreshold ?? 3;
     this.#circuitCooldownMs = opts?.circuitCooldownMs ?? 60_000;
@@ -132,17 +137,17 @@ export class Aggregator {
   }
 
   async #callOrThrow<T>(providerId: string, run: () => Promise<T>): Promise<T> {
-    const result = await this.#tracked(providerId, run);
+    const result = await this.#tracked(providerId, run, this.#callTimeoutMs);
     if (!result.ok) throw result.error;
     return result.value;
   }
 
-  async #tracked<T>(providerId: string, run: () => Promise<T>): Promise<Tracked<T>> {
+  async #tracked<T>(providerId: string, run: () => Promise<T>, timeoutMs: number = this.#timeoutMs): Promise<Tracked<T>> {
     if (this.#isOpen(providerId)) {
       return { ok: false, error: new CircuitOpenError(`${providerId} circuit is open (cooling down)`) };
     }
     try {
-      const value = await this.#withTimeout(providerId, run);
+      const value = await this.#withTimeout(providerId, run, timeoutMs);
       this.#recordSuccess(providerId);
       return { ok: true, value };
     } catch (cause) {
@@ -185,10 +190,10 @@ export class Aggregator {
     this.#circuit?.save(providerId, { ...next });
   }
 
-  async #withTimeout<T>(providerId: string, run: () => Promise<T>): Promise<T> {
+  async #withTimeout<T>(providerId: string, run: () => Promise<T>, timeoutMs: number): Promise<T> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<never>((_resolve, reject) => {
-      timer = setTimeout(() => reject(new ProviderTimeoutError(`${providerId} timed out after ${this.#timeoutMs}ms`)), this.#timeoutMs);
+      timer = setTimeout(() => reject(new ProviderTimeoutError(`${providerId} timed out after ${timeoutMs}ms`)), timeoutMs);
     });
     // Invoke via a microtask so a synchronously-throwing provider becomes a handled
     // rejection instead of escaping before the race/timer exists (orphan-timer crash).

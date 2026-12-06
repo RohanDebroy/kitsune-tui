@@ -118,7 +118,7 @@ test("detailsFor passthrough returns DTO and applies timeout", async () => {
       { provider: good, priority: 1, enabled: true },
       { provider: slow, priority: 2, enabled: true },
     ]),
-    { timeoutMs: 20 },
+    { timeoutMs: 20, callTimeoutMs: 20 },
   );
   expect((await agg.detailsFor("good", "https://x/show")).name).toBe("Show");
   await expect(agg.detailsFor("slow", "https://x/show")).rejects.toBeInstanceOf(ProviderTimeoutError);
@@ -130,6 +130,22 @@ test("playablesFor/feedFor/resolveFor passthroughs return provider data", async 
   expect((await agg.playablesFor("p", "https://x/show"))[0]?.number).toBe(1);
   expect((await agg.feedFor("p", "latest-release", 1))[0]?.name).toBe("Feed Show");
   expect((await agg.resolveFor("p", "https://x/ep-1/"))[0]?.provider).toBe("dailymotion");
+});
+
+test("passthroughs use callTimeoutMs (30s default class), not the 5s fan-out timeout", async () => {
+  const slowish = fakeProvider({
+    id: "slowish",
+    capabilities: new Set(["DETAILS"]),
+    details: async (ref: string) => {
+      await new Promise((r) => setTimeout(r, 60));
+      return { kind: "anime", name: "Slow Show", externalId: ref };
+    },
+  });
+  const agg = new Aggregator(new Registry([{ provider: slowish, priority: 1, enabled: true }]), {
+    timeoutMs: 20, // fan-out budget — would kill this call if passthroughs shared it
+    callTimeoutMs: 1_000,
+  });
+  expect((await agg.detailsFor("slowish", "https://x/show")).name).toBe("Slow Show");
 });
 
 test("open circuit makes passthroughs throw CircuitOpenError without invoking the provider", async () => {
