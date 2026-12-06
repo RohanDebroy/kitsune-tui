@@ -376,7 +376,7 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
         {state.helpOpen ? <HelpOverlay /> : null}
       </box>
       {toasts.length > 0 ? (
-        <box flexDirection="column" paddingLeft={1}>
+        <box position="absolute" bottom={1} right={1} flexDirection="column" paddingLeft={1} paddingRight={1}>
           {toasts.map((t) => (
             <text key={t.id}>
               {t.kind === "error" ? "✗ " : t.kind === "done" ? "✓ " : "• "}

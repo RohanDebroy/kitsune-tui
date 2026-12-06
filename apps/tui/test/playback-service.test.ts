@@ -475,3 +475,83 @@ test("EOF snapshot nextPlayable carries the title poster (null without one)", as
     await bare.fake.closeAll();
   }
 });
+
+// --- Deferred minors: introEndAt lifecycle ---
+
+test("chapters arriving during startup show the prompt as soon as playback starts", async () => {
+  const { service, fake, titleId, eps } = setup({ behaviorFor: () => "slow-load" });
+  try {
+    const playing = service.playPlayable(titleId, eps[0]!.id);
+    await waitFor(() => fake.servers.length === 1);
+    const server = fake.lastServer();
+    server.chapters = [
+      { title: "Intro", time: 0 },
+      { title: "Episode", time: 90 },
+    ];
+    server.emitChapters(); // arrives while status is still "starting"
+    server.emitTimePos(5);
+    expect(await playing).toBe(true);
+    // No further time-pos emissions: the starting→playing transition itself must refresh.
+    await waitFor(() => service.snapshot().introEndAt === 90);
+  } finally {
+    await fake.closeAll();
+  }
+});
+
+test("stream error clears the skip-intro hint", async () => {
+  const { service, fake, titleId, eps } = setup();
+  try {
+    expect(await service.playPlayable(titleId, eps[0]!.id)).toBe(true);
+    const server = fake.lastServer();
+    server.chapters = [
+      { title: "Intro", time: 0 },
+      { title: "Episode", time: 90 },
+    ];
+    server.emitChapters();
+    server.emitTimePos(10);
+    await waitFor(() => service.snapshot().introEndAt === 90);
+
+    server.emitError("HTTP 403 segment");
+    await waitFor(() => service.snapshot().status === "error");
+    expect(service.snapshot().error).toContain("HTTP 403");
+    expect(service.snapshot().introEndAt).toBeNull();
+  } finally {
+    await fake.closeAll();
+  }
+});
+
+// --- Deferred minors: malformed chapter payloads are inert ---
+
+test("malformed chapter-list payloads never activate Skip Intro (valid control does)", async () => {
+  const { service, fake, titleId, eps } = setup();
+  try {
+    expect(await service.playPlayable(titleId, eps[0]!.id)).toBe(true);
+    const server = fake.lastServer();
+    const malformed: unknown[] = [
+      "not-an-array",
+      [{ title: "A", time: 0 }, null],
+      [{ title: "A", time: 0 }, { title: "B", time: "90" }],
+      [{ title: "A", time: 0 }, { title: "B", time: -5 }],
+      [{ title: "A", time: 0 }, { title: "B", time: null }], // NaN wire form
+      [{}, {}],
+      [],
+    ];
+    for (const payload of malformed) {
+      server.chapters = payload as never;
+      server.emitChapters();
+      server.emitTimePos(10);
+      await sleep(60);
+      expect(service.snapshot().introEndAt).toBeNull();
+    }
+    // Control: a well-formed intro payload activates the prompt.
+    server.chapters = [
+      { title: "Intro", time: 0 },
+      { title: "Episode", time: 90 },
+    ];
+    server.emitChapters();
+    server.emitTimePos(10);
+    await waitFor(() => service.snapshot().introEndAt === 90);
+  } finally {
+    await fake.closeAll();
+  }
+});

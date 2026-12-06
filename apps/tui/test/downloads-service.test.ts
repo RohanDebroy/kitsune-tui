@@ -287,3 +287,51 @@ test("reconcile: dead pid with completed file â†’ done; dead pid without file â†
   expect(w.downloads.get(id2)?.status).toBe("downloading");
   await s2.stopAll().catch(() => {});
 });
+
+// --- Deferred minor: progress parsing reads only the log tail ---
+
+test("progress still parsed correctly when the log grows far beyond the tail window", async () => {
+  const { service, fake, downloads, titleId, eps } = setup({ behaviorFor: () => ({ totalTicks: 10_000 }) });
+  const id = await service.enqueue(titleId, eps[0]!.id);
+  await waitFor(() => fake.spawns.length === 1);
+  await service.pause(id); // freeze fake ticks; monitor keeps polling the log
+  const logPath = fake.spawns[0]!.logPath;
+  const { appendFileSync } = await import("node:fs");
+  appendFileSync(logPath, "x".repeat(64 * 1024));
+  appendFileSync(logPath, "\n[download]  77.0% of ~   10.00MiB at    5.00MiB/s ETA 00:02\r");
+  await waitFor(() => service.liveProgress(id)?.pct === 77);
+  expect(downloads.get(id)?.bytesTotal).toBeGreaterThan(0);
+  await service.stopAll().catch(() => {});
+});
+
+// --- Deferred minor: process-group signalling ---
+
+test("group signalling reaches postprocessor children (real process group)", async () => {
+  const { signalProcessGroup } = await import("../src/services/downloads");
+  // Leader shell with a background child in the same process group (like yt-dlp + ffmpeg).
+  const proc = Bun.spawn(["sh", "-c", "sleep 60 & echo $!; wait"], { detached: true, stdout: "pipe" });
+  // Read only the first chunk (the sleeper inherits stdout, so EOF would block for 60s).
+  const reader = proc.stdout!.getReader();
+  const first = await reader.read();
+  const sleeperPid = Number(new TextDecoder().decode(first.value).trim());
+  expect(sleeperPid).toBeGreaterThan(0);
+  const alive = (pid: number) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  expect(alive(sleeperPid)).toBe(true);
+  try {
+    signalProcessGroup(proc.pid, "SIGTERM");
+    await proc.exited;
+    const start = Date.now();
+    while (alive(sleeperPid) && Date.now() - start < 2_000) await sleep(25);
+    expect(alive(sleeperPid)).toBe(false); // child got the group signal too
+  } finally {
+    signalProcessGroup(proc.pid, "SIGKILL");
+    signalProcessGroup(sleeperPid, "SIGKILL");
+  }
+});

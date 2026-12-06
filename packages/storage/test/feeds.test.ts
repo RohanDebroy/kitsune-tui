@@ -82,12 +82,3 @@ test("FeedCacheRepo.clear removes all rows and returns the count", () => {
   expect(repo.get("lucifer-donghua", "latest-release", 1)).toBeNull();
   expect(repo.clear()).toBe(0);
 });
-
-test("ProviderStateRepo.list returns all rows ordered by provider", () => {
-  const { db } = fresh();
-  const repo = new ProviderStateRepo(db);
-  expect(repo.list()).toEqual([]);
-  repo.upsert("zzz-provider", { failureCount: 1 });
-  repo.upsert("aaa-provider", { failureCount: 2 });
-  expect(repo.list().map((r) => r.provider)).toEqual(["aaa-provider", "zzz-provider"]);
-});

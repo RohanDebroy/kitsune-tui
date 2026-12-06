@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { mkdirSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -8,6 +8,64 @@ export const SCHEMA_VERSION = 3;
 
 /** Default DB location (spec §4). Env `TUI_STREAM_DB` override is applied by the caller (main). */
 export const DEFAULT_DB_PATH = join(homedir(), ".local", "share", "tui-stream", "app.db");
+
+export interface DbLockHandle {
+  path: string;
+  release(): void;
+}
+
+function pidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException)?.code === "EPERM"; // exists, owned by someone else
+  }
+}
+
+/**
+ * Single-instance guard (spec §4 assumes one process): two TUIs on one DB would
+ * double-spawn downloads during reconcile. The lock file holds the owner pid;
+ * a lock whose holder is dead (or garbage) is taken over.
+ */
+export function acquireDbLock(dbPath: string): DbLockHandle {
+  mkdirSync(dirname(dbPath), { recursive: true });
+  const lockPath = `${dbPath}.lock`;
+  const mine = `${process.pid}\n${new Date().toISOString()}\n`;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const fd = openSync(lockPath, "wx");
+      try {
+        writeFileSync(fd, mine);
+      } finally {
+        closeSync(fd);
+      }
+      return {
+        path: lockPath,
+        release: () => {
+          try {
+            if (readFileSync(lockPath, "utf8").startsWith(`${process.pid}\n`)) unlinkSync(lockPath);
+          } catch {}
+        },
+      };
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException)?.code !== "EEXIST") throw e;
+      let holderPid = Number.NaN;
+      try {
+        holderPid = Number(readFileSync(lockPath, "utf8").split("\n")[0]);
+      } catch {}
+      if (Number.isInteger(holderPid) && holderPid > 0 && pidAlive(holderPid)) {
+        throw new Error(
+          `tui-stream is already running (pid ${holderPid}) — quit the other instance first (lock: ${lockPath})`,
+        );
+      }
+      try {
+        unlinkSync(lockPath);
+      } catch {}
+    }
+  }
+  throw new Error(`could not acquire instance lock ${lockPath}`);
+}
 
 /** Open (creating parent dirs) a SQLite DB in WAL mode. */
 export function openDb(path: string): Database {
