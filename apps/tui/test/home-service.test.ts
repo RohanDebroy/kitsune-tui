@@ -1,0 +1,194 @@
+import { expect, test } from "bun:test";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Database } from "bun:sqlite";
+import {
+  openDb,
+  runMigrations,
+  PlayableRepo,
+  ProgressRepo,
+  ShelfLayoutRepo,
+  TitleRepo,
+  type TitleRow,
+  WatchedRepo,
+  WatchlistRepo,
+} from "@tui-stream/storage";
+import type { FeedService } from "../src/services/feed";
+import { HomeService } from "../src/services/home";
+
+interface World {
+  db: Database;
+  titles: TitleRepo;
+  playables: PlayableRepo;
+  progress: ProgressRepo;
+  watched: WatchedRepo;
+  watchlist: WatchlistRepo;
+  shelves: ShelfLayoutRepo;
+  service: HomeService;
+  ids: { a: number; b: number; c: number; d: number; e: number };
+  eps: { a: number[]; b: number[] };
+}
+
+function seedPlayables(playables: PlayableRepo, titleId: number, count: number): number[] {
+  playables.replaceForTitle(
+    titleId,
+    "lucifer-donghua",
+    Array.from({ length: count }, (_, i) => ({
+      externalRef: `https://x/t${titleId}-ep-${i + 1}/`,
+      label: String(i + 1),
+      number: i + 1,
+    })),
+  );
+  return playables.listForTitle(titleId).map((p) => p.id);
+}
+
+function makeWorld(feedStale = true): World {
+  const path = join(mkdtempSync(join(tmpdir(), "tui-stream-home-")), "app.db");
+  const db = openDb(path);
+  runMigrations(db);
+  const titles = new TitleRepo(db);
+  const playables = new PlayableRepo(db);
+  const progress = new ProgressRepo(db);
+  const watched = new WatchedRepo(db);
+  const watchlist = new WatchlistRepo(db);
+  const shelves = new ShelfLayoutRepo(db);
+
+  const mk = (name: string) =>
+    titles.upsertByProviderRef("lucifer-donghua", { kind: "anime", name, externalId: `https://x/${name}` });
+  const a = mk("Progress Show");
+  const b = mk("Watchlist Show");
+  const c = mk("Caught Up Show");
+  const d = mk("Unfollowed Show");
+  const e = mk("Feed Show");
+
+  const epsA = seedPlayables(playables, a.id, 3);
+  const epsB = seedPlayables(playables, b.id, 2);
+  const epsC = seedPlayables(playables, c.id, 2);
+  seedPlayables(playables, d.id, 2);
+
+  watched.mark(a.id, epsA[0]!); // A: ep1 watched, ep2 in progress
+  progress.upsert(a.id, epsA[1]!, 600, 1200);
+  watchlist.add(b.id); // B: followed via watchlist, nothing watched
+  watched.mark(c.id, playables.listForTitle(c.id)[0]!.id); // C: all watched
+  watched.mark(c.id, playables.listForTitle(c.id)[1]!.id);
+
+  // Make B the most recently active followed title (deterministic hero ordering).
+  db.query("UPDATE title SET updated_at = '2999-01-01 00:00:00' WHERE id = ?").run(b.id);
+
+  const feedRow = titles.get(e.id)!;
+  const stubFeed = {
+    getItems: async (feedId: string) =>
+      feedId === "latest-release" ? { items: [feedRow], stale: feedStale } : { items: [] as TitleRow[], stale: false },
+    refresh: async () => {},
+    listFeeds: async () => ({ specs: [], errors: [] }),
+    lastError: () => null,
+  } as unknown as FeedService;
+
+  const service = new HomeService({ titles, playables, progress, watched, watchlist, shelves, feed: stubFeed });
+  return {
+    db,
+    titles,
+    playables,
+    progress,
+    watched,
+    watchlist,
+    shelves,
+    service,
+    ids: { a: a.id, b: b.id, c: c.id, d: d.id, e: e.id },
+    eps: { a: epsA, b: epsB },
+  };
+}
+
+test("continue-watching shelf from progress with pct + resume playable", async () => {
+  const w = makeWorld();
+  const load = await w.service.load();
+  const shelf = load.shelves.find((s) => s.id === "continue-watching");
+  expect(shelf?.cards).toHaveLength(1);
+  expect(shelf?.cards[0]?.titleId).toBe(w.ids.a);
+  expect(shelf?.cards[0]?.playableId).toBe(w.eps.a[1]!);
+  expect(shelf?.cards[0]?.progressPct).toBe(50);
+  expect(shelf?.cards[0]?.badge).toBe("EP 2");
+});
+
+test("new-episodes: followed titles with newer unwatched only (A and B; not caught-up C, not unfollowed D)", async () => {
+  const w = makeWorld();
+  const load = await w.service.load();
+  const shelf = load.shelves.find((s) => s.id === "new-episodes");
+  const byTitle = new Map(shelf?.cards.map((c) => [c.titleId, c]));
+  expect(byTitle.has(w.ids.a)).toBe(true);
+  expect(byTitle.get(w.ids.a)?.playableId).toBe(w.eps.a[2]!); // newest unwatched = ep3
+  expect(byTitle.has(w.ids.b)).toBe(true);
+  expect(byTitle.get(w.ids.b)?.playableId).toBe(w.eps.b[1]!); // ep2
+  expect(byTitle.has(w.ids.c)).toBe(false);
+  expect(byTitle.has(w.ids.d)).toBe(false);
+});
+
+test("watchlist shelf lists watchlist titles; hero is most-recently-active followed (B)", async () => {
+  const w = makeWorld();
+  const load = await w.service.load();
+  const shelf = load.shelves.find((s) => s.id === "watchlist");
+  expect(shelf?.cards.map((c) => c.titleId)).toEqual([w.ids.b]);
+  expect(load.hero?.titleId).toBe(w.ids.b);
+  expect(load.hero?.playableId).toBe(w.eps.b[1]!);
+  expect(load.hero?.episodeLabel).toBe("2");
+  expect(load.hero?.inWatchlist).toBe(true);
+  expect(load.watchlistIds).toContain(w.ids.b);
+});
+
+test("feed shelf cards from FeedService items; staleFeeds propagates", async () => {
+  const w = makeWorld(true);
+  const load = await w.service.load();
+  const shelf = load.shelves.find((s) => s.id === "latest-release");
+  expect(shelf?.cards.map((c) => c.titleId)).toEqual([w.ids.e]);
+  expect(shelf?.cards[0]?.playableId).toBeNull();
+  expect(load.staleFeeds).toBe(true);
+});
+
+test("hero falls back to first enabled feed shelf top item when nothing followed", async () => {
+  const path = join(mkdtempSync(join(tmpdir(), "tui-stream-home-fallback-")), "app.db");
+  const db = openDb(path);
+  runMigrations(db);
+  const titles = new TitleRepo(db);
+  const feedTitle = titles.upsertByProviderRef("lucifer-donghua", {
+    kind: "anime",
+    name: "Feed Show",
+    externalId: "https://x/feed-only",
+  });
+  const stubFeed = {
+    getItems: async () => ({ items: [titles.get(feedTitle.id)!], stale: false }),
+    refresh: async () => {},
+    listFeeds: async () => ({ specs: [], errors: [] }),
+    lastError: () => null,
+  } as unknown as FeedService;
+  const service = new HomeService({
+    titles,
+    playables: new PlayableRepo(db),
+    progress: new ProgressRepo(db),
+    watched: new WatchedRepo(db),
+    watchlist: new WatchlistRepo(db),
+    shelves: new ShelfLayoutRepo(db),
+    feed: stubFeed,
+  });
+  const load = await service.load();
+  expect(load.hero?.titleId).toBe(feedTitle.id);
+  expect(load.hero?.playableId).toBeNull();
+});
+
+test("disabled shelf is omitted from load()", async () => {
+  const w = makeWorld();
+  w.shelves.setEnabled("watchlist", false);
+  const load = await w.service.load();
+  expect(load.shelves.some((s) => s.id === "watchlist")).toBe(false);
+  // …but B is still followed via progress-less watchlist membership for hero purposes? No:
+  // follow state is independent of shelf visibility — hero may still be B.
+  expect(load.hero?.titleId).toBe(w.ids.b);
+});
+
+test("toggleWatchlist flips and persists", async () => {
+  const w = makeWorld();
+  expect(w.service.toggleWatchlist(w.ids.a)).toBe(true);
+  expect(w.watchlist.has(w.ids.a)).toBe(true);
+  expect(w.service.toggleWatchlist(w.ids.a)).toBe(false);
+  expect(w.watchlist.has(w.ids.a)).toBe(false);
+});

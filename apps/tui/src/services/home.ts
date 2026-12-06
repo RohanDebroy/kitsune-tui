@@ -1,0 +1,257 @@
+import type {
+  PlayableRepo,
+  ProgressRepo,
+  ShelfLayoutRepo,
+  TitleRepo,
+  WatchedRepo,
+  WatchlistRepo,
+} from "@tui-stream/storage";
+import { SHELF_LABELS } from "@tui-stream/storage";
+import type { FeedService } from "./feed";
+
+export interface ShelfCard {
+  titleId: number;
+  titleName: string;
+  kind: string;
+  /** e.g. "EP 52" — null when nothing useful to show. */
+  badge: string | null;
+  /** Specific episode to play (resume/newest); null → next-unwatched for the title. */
+  playableId: number | null;
+  progressPct: number | null;
+}
+
+export interface Shelf {
+  id: string;
+  title: string;
+  source: "local" | "feed";
+  cards: ShelfCard[];
+}
+
+export interface HeroPick {
+  titleId: number;
+  titleName: string;
+  kind: string;
+  genres: string[];
+  episodeLabel: string;
+  playableId: number | null;
+  inWatchlist: boolean;
+}
+
+export interface HomeLoad {
+  hero: HeroPick | null;
+  shelves: Shelf[];
+  staleFeeds: boolean;
+  watchlistIds: number[];
+}
+
+const LOCAL_IDS = new Set(["continue-watching", "new-episodes", "watchlist"]);
+
+interface Candidate {
+  titleId: number;
+  titleName: string;
+  kind: string;
+  genres: string[];
+  playableId: number;
+  episodeLabel: string;
+  activity: string;
+}
+
+/**
+ * Home composition (spec §3.1/§7.1): local shelves read straight from SQLite,
+ * feed shelves via FeedService's SWR cache, ordered by persisted shelf_layout.
+ * Hero = newest unwatched episode of a followed title (most recently active
+ * first), else the top item of the first enabled feed shelf.
+ */
+export class HomeService {
+  readonly #titles: TitleRepo;
+  readonly #playables: PlayableRepo;
+  readonly #progress: ProgressRepo;
+  readonly #watched: WatchedRepo;
+  readonly #watchlist: WatchlistRepo;
+  readonly #shelves: ShelfLayoutRepo;
+  readonly #feed: FeedService;
+
+  constructor(deps: {
+    titles: TitleRepo;
+    playables: PlayableRepo;
+    progress: ProgressRepo;
+    watched: WatchedRepo;
+    watchlist: WatchlistRepo;
+    shelves: ShelfLayoutRepo;
+    feed: FeedService;
+  }) {
+    this.#titles = deps.titles;
+    this.#playables = deps.playables;
+    this.#progress = deps.progress;
+    this.#watched = deps.watched;
+    this.#watchlist = deps.watchlist;
+    this.#shelves = deps.shelves;
+    this.#feed = deps.feed;
+  }
+
+  async load(): Promise<HomeLoad> {
+    const layout = this.#shelves.getLayout().filter((s) => s.enabled);
+    const watchlistIds = this.#watchlist.listIds();
+    const watchlistSet = new Set(watchlistIds);
+
+    const candidates = this.#newEpisodeCandidates(watchlistSet);
+    const localById = new Map<string, Shelf>([
+      ["continue-watching", { id: "continue-watching", title: SHELF_LABELS["continue-watching"]!, source: "local", cards: this.#continueCards() }],
+      [
+        "new-episodes",
+        {
+          id: "new-episodes",
+          title: SHELF_LABELS["new-episodes"]!,
+          source: "local",
+          cards: candidates.map((c) => ({
+            titleId: c.titleId,
+            titleName: c.titleName,
+            kind: c.kind,
+            badge: `EP ${c.episodeLabel}`,
+            playableId: c.playableId,
+            progressPct: null,
+          })),
+        },
+      ],
+      ["watchlist", { id: "watchlist", title: SHELF_LABELS["watchlist"]!, source: "local", cards: this.#watchlistCards() }],
+    ]);
+
+    const shelves: Shelf[] = [];
+    let staleFeeds = false;
+    for (const row of layout) {
+      if (LOCAL_IDS.has(row.shelfId)) {
+        const shelf = localById.get(row.shelfId)!;
+        if (shelf.cards.length > 0) shelves.push(shelf);
+        continue;
+      }
+      const result = await this.#feed.getItems(row.shelfId).catch(() => ({ items: [], stale: false }));
+      if (result.stale) staleFeeds = true;
+      if (result.items.length === 0) continue;
+      shelves.push({
+        id: row.shelfId,
+        title: SHELF_LABELS[row.shelfId] ?? row.shelfId,
+        source: "feed",
+        cards: result.items.map((t) => ({
+          titleId: t.id,
+          titleName: t.name,
+          kind: t.kind,
+          badge: this.#latestBadge(t.id),
+          playableId: null,
+          progressPct: null,
+        })),
+      });
+    }
+
+    const hero = this.#hero(candidates, shelves, watchlistSet);
+    return { hero, shelves, staleFeeds, watchlistIds };
+  }
+
+  /** Refresh every enabled feed shelf in the background (FeedService dedupes in-flight). */
+  async refreshFeeds(): Promise<void> {
+    const layout = this.#shelves.getLayout().filter((s) => s.enabled && !LOCAL_IDS.has(s.shelfId));
+    await Promise.all(layout.map((s) => this.#feed.refresh(s.shelfId).catch(() => {})));
+  }
+
+  toggleWatchlist(titleId: number): boolean {
+    if (this.#watchlist.has(titleId)) {
+      this.#watchlist.remove(titleId);
+      return false;
+    }
+    this.#watchlist.add(titleId);
+    return true;
+  }
+
+  #continueCards(): ShelfCard[] {
+    return this.#progress.listRecent(12).map((r) => ({
+      titleId: r.titleId,
+      titleName: r.titleName,
+      kind: this.#titles.get(r.titleId)?.kind ?? "anime",
+      badge: `EP ${r.epLabel}`,
+      playableId: r.playableId,
+      progressPct: r.duration && r.duration > 0 ? Math.round((r.positionSec / r.duration) * 100) : null,
+    }));
+  }
+
+  #watchlistCards(): ShelfCard[] {
+    return this.#watchlist.listTitles().map((t) => ({
+      titleId: t.id,
+      titleName: t.name,
+      kind: t.kind,
+      badge: this.#latestBadge(t.id),
+      playableId: null,
+      progressPct: null,
+    }));
+  }
+
+  #latestBadge(titleId: number): string | null {
+    const eps = this.#playables.listForTitle(titleId);
+    const latest = eps[eps.length - 1];
+    return latest ? `EP ${latest.label}` : null;
+  }
+
+  #newEpisodeCandidates(watchlistSet: ReadonlySet<number>): Candidate[] {
+    const candidates: Candidate[] = [];
+    for (const title of this.#titles.list()) {
+      const eps = this.#playables.listForTitle(title.id);
+      if (eps.length === 0) continue;
+      const progressRow = this.#progress.getByTitle(title.id);
+      const watchedIds = this.#watched.watchedIdsForTitle(title.id);
+      const followed = watchlistSet.has(title.id) || progressRow !== null || watchedIds.size > 0;
+      if (!followed) continue;
+
+      let watchedMax: number | null = null;
+      for (const ep of eps) {
+        if (watchedIds.has(ep.id) && ep.number !== null) {
+          watchedMax = watchedMax === null ? ep.number : Math.max(watchedMax, ep.number);
+        }
+      }
+      const unwatched = eps.filter((e) => !watchedIds.has(e.id));
+      const newest = unwatched[unwatched.length - 1];
+      if (!newest) continue;
+      const qualifies =
+        watchedMax === null
+          ? watchlistSet.has(title.id) || progressRow !== null || watchedIds.size > 0
+          : newest.number === null || newest.number > watchedMax;
+      if (!qualifies) continue;
+
+      candidates.push({
+        titleId: title.id,
+        titleName: title.name,
+        kind: title.kind,
+        genres: title.genres,
+        playableId: newest.id,
+        episodeLabel: newest.label,
+        activity: progressRow?.updatedAt ?? title.updatedAt,
+      });
+    }
+    candidates.sort((a, b) => (a.activity < b.activity ? 1 : a.activity > b.activity ? -1 : 0));
+    return candidates;
+  }
+
+  #hero(candidates: Candidate[], shelves: Shelf[], watchlistSet: ReadonlySet<number>): HeroPick | null {
+    const top = candidates[0];
+    if (top) {
+      return {
+        titleId: top.titleId,
+        titleName: top.titleName,
+        kind: top.kind,
+        genres: top.genres,
+        episodeLabel: top.episodeLabel,
+        playableId: top.playableId,
+        inWatchlist: watchlistSet.has(top.titleId),
+      };
+    }
+    const firstFeed = shelves.find((s) => s.source === "feed");
+    const card = firstFeed?.cards[0];
+    if (!card) return null;
+    return {
+      titleId: card.titleId,
+      titleName: card.titleName,
+      kind: card.kind,
+      genres: this.#titles.get(card.titleId)?.genres ?? [],
+      episodeLabel: card.badge ?? "",
+      playableId: null,
+      inWatchlist: watchlistSet.has(card.titleId),
+    };
+  }
+}
