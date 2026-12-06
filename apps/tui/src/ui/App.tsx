@@ -48,7 +48,7 @@ const TABS: { name: TabName; label: string; key: string }[] = [
 ];
 
 const FOOTER_HINTS: Record<string, string> = {
-  home: "enter play · i info · a watchlist · ↑↓ shelf · ←→ card · esc back",
+  home: "↑↓ move · ←→ section · enter play · i info · a watchlist · esc back",
   search: "type to search · ↑↓ move · enter open · ctrl+p play next · esc back · ? help",
   queue: "space pause/resume · x cancel · r retry · K/J reorder · c clear · p play · esc back",
   settings: "↑↓ choose · ←→/enter change · esc back",
