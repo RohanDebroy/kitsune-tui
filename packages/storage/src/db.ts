@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
 /** Current schema version; bump + add a migration step in runMigrations when tables change. */
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 /** Default DB location (spec §4). Env `TUI_STREAM_DB` override is applied by the caller (main). */
 export const DEFAULT_DB_PATH = join(homedir(), ".local", "share", "tui-stream", "app.db");
@@ -120,10 +120,10 @@ CREATE TABLE IF NOT EXISTS downloads (
 /** v2 (Phase 2): freshness timestamps for details/playables TTL (spec §3.4). Additive only.
  * Applied column-by-column with existence guards (see runMigrations) so a crash
  * mid-step can never brick startup with "duplicate column". */
-function addColumnIfMissing(db: Database, table: string, column: string): void {
+function addColumnIfMissing(db: Database, table: string, column: string, type = "TEXT"): void {
   const cols = db.query<{ name: string }, []>(`PRAGMA table_info(${table})`).all().map((c) => c.name);
   if (!cols.includes(column)) {
-    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} TEXT`);
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
   }
 }
 
@@ -163,6 +163,13 @@ export function runMigrations(db: Database): void {
       addColumnIfMissing(db, "title", "details_fetched_at");
       addColumnIfMissing(db, "playable", "fetched_at");
       setVersion(2);
+    })();
+  }
+  if (existing < 3) {
+    // v3 (Phase 6): detached download child pid for relaunch reconciliation.
+    db.transaction(() => {
+      addColumnIfMissing(db, "downloads", "pid", "INTEGER");
+      setVersion(3);
     })();
   }
 }
