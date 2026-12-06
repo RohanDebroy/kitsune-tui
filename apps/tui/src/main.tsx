@@ -46,6 +46,7 @@ export interface BuiltServices {
   toasts: ToastService;
   providerStates: ProviderStateRepo;
   providers: { id: string; label: string }[];
+  feedCache: FeedCacheRepo;
 }
 
 /** Wire the whole service graph over an open DB. Extracted so composition is testable (regression pin for unwired deps). */
@@ -104,17 +105,18 @@ export function buildServices(db: Database, fetcher: Fetcher = new ResilientFetc
     settings,
     localFileFor: (playableId) => downloads.localFileFor(playableId),
   });
+  const feedCache = new FeedCacheRepo(db);
   const feed = new FeedService({
     aggregator,
     titles,
-    feedCache: new FeedCacheRepo(db),
+    feedCache,
     providerId: luciferProvider.id,
   });
   const home = new HomeService({ titles, playables, progress, watched, watchlist, shelves, feed });
   const images = new ImageService({ maxBytes: () => settings.get().cacheLimitMb * 1_000_000 });
   const toasts = new ToastService();
   const providers = [{ id: luciferProvider.id, label: "lucifer" }];
-  return { fetcher, search, settings, shelves, details, playback, downloads, feed, home, images, toasts, providerStates, providers };
+  return { fetcher, search, settings, shelves, details, playback, downloads, feed, home, images, toasts, providerStates, providers, feedCache };
 }
 
 export async function runTui(): Promise<void> {
@@ -125,14 +127,14 @@ export async function runTui(): Promise<void> {
     runMigrations(db);
 
     const built = buildServices(db);
-    const { search, settings, shelves, details, playback, downloads, images, home, toasts, providerStates, providers } = built;
+    const { search, settings, shelves, details, playback, downloads, images, home, toasts, providerStates, providers, feedCache } = built;
 
     renderer = await createCliRenderer();
     await downloads.reconcileOnStartup().catch(() => {});
     const root = createRoot(renderer);
     root.render(
       <App
-        services={{ search, settings, shelves, details, playback, downloads, images, home, queueCount: 0, toasts, providerStates, providers }}
+        services={{ search, settings, shelves, details, playback, downloads, images, home, queueCount: 0, toasts, providerStates, providers, feedCache }}
         onQuit={(mode) => {
           void (async () => {
             if (mode === "stop") {

@@ -81,7 +81,7 @@ function makeServices(seedDb?: (db: import("bun:sqlite").Database) => void): App
     downloads: new DownloadRepo(db),
     settings,
   });
-  return { search, settings, shelves, details, playback, downloads, images: new ImageService({ fetchFn: async () => new Response(IMG_BYTES), cacheDir: join(tmpdir(), `tui-stream-img-${Date.now()}`) }), home, queueCount: 0, toasts: new ToastService(), providerStates: new ProviderStateRepo(db), providers: [{ id: "lucifer-donghua", label: "lucifer" }] };
+  return { search, settings, shelves, details, playback, downloads, images: new ImageService({ fetchFn: async () => new Response(IMG_BYTES), cacheDir: join(tmpdir(), `tui-stream-img-${Date.now()}`) }), home, queueCount: 0, toasts: new ToastService(), providerStates: new ProviderStateRepo(db), providers: [{ id: "lucifer-donghua", label: "lucifer" }], feedCache: new FeedCacheRepo(db) };
 }
 
 test("shell shows header tabs and home empty state at 80x24", async () => {
@@ -228,6 +228,7 @@ test("search flow: typing a query then Enter opens details with episode rows", a
     toasts: new ToastService(),
     providerStates: new ProviderStateRepo(db),
     providers: [{ id: "lucifer-donghua", label: "lucifer" }],
+    feedCache: new FeedCacheRepo(db),
   };
 
   const setup = await testRender(<App services={services} onQuit={() => {}} />, { width: 100, height: 60 });
@@ -371,6 +372,7 @@ test("Up Next overlay fires again when the same episode is replayed to EOF", asy
     toasts: new ToastService(),
     providerStates: new ProviderStateRepo(db),
     providers: [{ id: "lucifer-donghua", label: "lucifer" }],
+    feedCache: new FeedCacheRepo(db),
   };
 
   const setup = await testRender(<App services={services} onQuit={() => {}} />, { width: 100, height: 30 });
@@ -619,6 +621,51 @@ test("playback failure raises an error toast", async () => {
     const frame = await waitForFrame(setup, "mpv not found");
     expect(frame).toContain("mpv not found");
     expect(services.toasts.list().some((t) => t.kind === "error" && t.message.includes("mpv not found"))).toBe(true);
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+// --- Phase 7 Task 4: Settings shelf reorder + feed-cache clear ---
+
+test("Settings: K/J reorder shelves (bounds no-op); Clear feed cache empties feed rows", async () => {
+  const services = makeServices((db) => {
+    const feedCache = new FeedCacheRepo(db);
+    feedCache.set("lucifer-donghua", "latest-release", 1, "[]", 60);
+    feedCache.set("lucifer-donghua", "popular-today", 1, "[]", 60);
+  });
+  const setup = await testRender(<App services={services} onQuit={() => {}} />, { width: 80, height: 24 });
+  try {
+    await setup.renderOnce();
+    setup.mockInput.pressKey("4");
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("Clear feed cache");
+
+    // 5 setting rows precede shelf rows; first shelf = Continue Watching.
+    for (let i = 0; i < 5; i++) setup.mockInput.pressArrow("down");
+    await setup.renderOnce();
+    setup.mockInput.pressKey("K"); // already first → no-op
+    await setup.renderOnce();
+    expect(services.shelves.getLayout().map((s) => s.shelfId).slice(0, 2)).toEqual([
+      "continue-watching",
+      "new-episodes",
+    ]);
+
+    setup.mockInput.pressKey("J"); // move Continue Watching down one
+    await setup.renderOnce();
+    expect(services.shelves.getLayout().map((s) => s.shelfId).slice(0, 2)).toEqual([
+      "new-episodes",
+      "continue-watching",
+    ]);
+
+    // Navigate to the last row (Clear feed cache): 15 rows total; selection followed the
+    // moved shelf to index 6, so 8 downs reach the final row.
+    for (let i = 0; i < 8; i++) setup.mockInput.pressArrow("down");
+    await setup.renderOnce();
+    setup.mockInput.pressEnter();
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("Feed cache cleared (2 entries)");
+    expect(services.feedCache.get("lucifer-donghua", "latest-release", 1)).toBeNull();
   } finally {
     setup.renderer.destroy();
   }

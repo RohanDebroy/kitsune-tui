@@ -29,6 +29,12 @@ export class FeedCacheRepo {
       )
       .run(provider, feedId, page, payload, fetchedAtIso, ttlSec);
   }
+
+  /** Delete every cached feed row; returns how many were removed. */
+  clear(): number {
+    const r = this.db.query("DELETE FROM feed_cache").run();
+    return Number(r.changes);
+  }
 }
 
 export interface ProviderStateRow {

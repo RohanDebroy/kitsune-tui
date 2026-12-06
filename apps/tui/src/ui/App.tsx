@@ -1,6 +1,6 @@
 import { useKeyboard } from "@opentui/react";
 import { useEffect, useReducer, useRef, useState, type ReactNode } from "react";
-import type { ProviderStateRepo, Settings, SettingsRepo, ShelfLayoutRepo } from "@tui-stream/storage";
+import type { FeedCacheRepo, ProviderStateRepo, Settings, SettingsRepo, ShelfLayoutRepo } from "@tui-stream/storage";
 import { SearchService } from "../services/search";
 import { DetailsService } from "../services/details";
 import type { HomeService, ShelfCard } from "../services/home";
@@ -27,6 +27,7 @@ export interface AppServices {
   toasts: ToastService;
   providerStates: ProviderStateRepo;
   providers: { id: string; label: string }[];
+  feedCache: FeedCacheRepo;
 }
 
 const HEALTH_COLORS: Record<ProviderHealthStatus, string> = {
@@ -321,6 +322,7 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
             settings={props.services.settings}
             shelves={props.services.shelves}
             images={props.services.images}
+            feedCache={props.services.feedCache}
             inputLocked={quitPrompt}
             onChanged={(s) => setAppSettings(s)}
           />
