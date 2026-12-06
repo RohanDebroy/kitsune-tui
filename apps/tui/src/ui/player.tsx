@@ -33,11 +33,14 @@ export interface PlayerScreenProps {
   onCycleAudio(): void;
   images?: ImageService;
   protocol?: ImageProtocolMode;
+  /** True while a modal (quit prompt) owns the keyboard — screen keys are gated off. */
+  inputLocked?: boolean;
 }
 
 export function PlayerScreen(props: PlayerScreenProps): ReactNode {
   const { snap } = props;
   useKeyboard((key) => {
+    if (props.inputLocked) return;
     const name = key.shift && key.name === "n" ? "N" : key.name;
     if (key.name === "space") props.onPause();
     else if (name === "right" || name === "l") props.onSeek(5);
@@ -90,10 +93,13 @@ export interface UpNextScreenProps {
   onPlayNow(): void;
   onCancel(): void;
   onEpisodes(): void;
+  /** True while a modal (quit prompt) owns the keyboard — screen keys are gated off. */
+  inputLocked?: boolean;
 }
 
 export function UpNextScreen(props: UpNextScreenProps): ReactNode {
   useKeyboard((key) => {
+    if (props.inputLocked) return;
     if (key.name === "enter" || key.name === "return") props.onPlayNow();
     else if (key.name === "e") props.onEpisodes();
     // esc is handled by App (cancel semantics differ from plain back)

@@ -5,11 +5,12 @@ import { SearchService } from "../services/search";
 import { DetailsService } from "../services/details";
 import type { HomeService, ShelfCard } from "../services/home";
 import type { PlaybackService, PlaybackSnapshot } from "../services/playback";
+import type { DownloadService } from "../services/downloads";
+import type { DownloadRow } from "@tui-stream/storage";
 import { protocolForMode, type ImageService } from "../services/images";
 import { keyToAction } from "./keys";
 import { PlayerScreen, UpNextScreen } from "./player";
-import { DetailsScreen, HomeScreen, QueueScreen, SearchScreen, SettingsScreen } from "./screens";
-import { initialUiState, uiReducer, type TabName } from "./state";
+import { DetailsScreen, HomeScreen, QueueScreen, SearchScreen, SettingsScreen } from "./screens";import { initialUiState, uiReducer, type TabName } from "./state";
 
 export interface AppServices {
   search: SearchService;
@@ -17,6 +18,7 @@ export interface AppServices {
   shelves: ShelfLayoutRepo;
   details: DetailsService;
   playback: PlaybackService;
+  downloads: DownloadService;
   images: ImageService;
   home: HomeService;
   queueCount: number;
@@ -30,11 +32,11 @@ const TABS: { name: TabName; label: string; key: string }[] = [
 ];
 
 const FOOTER_HINTS: Record<string, string> = {
-  home: "enter play · i info · a watchlist · d download · ↑↓ shelf · ←→ card · esc back",
+  home: "enter play · i info · a watchlist · ↑↓ shelf · ←→ card · esc back",
   search: "type to search · ↑↓ move · enter open · ctrl+p play next · esc back · ? help",
-  queue: "space pause · x cancel · r retry · esc back",
+  queue: "space pause/resume · x cancel · r retry · K/J reorder · c clear · p play · esc back",
   settings: "↑↓ choose · ←→/enter change · esc back",
-  details: "↑↓ episode · g/G first/last · enter play · d download (Phase 6) · r refresh · esc back",
+  details: "↑↓ episode · g/G first/last · enter play · space select · d/D download · r refresh · b banner · esc back",
   player: "space pause · ←→ seek · ↑↓ volume · n/N episode · s subs · a audio · esc back",
   upnext: "enter play now · esc cancel · e episodes",
 };
@@ -52,9 +54,12 @@ function HelpOverlay() {
   );
 }
 
-export function App(props: { services: AppServices; onQuit: () => void }): ReactNode {
+export function App(props: { services: AppServices; onQuit: (mode: "detach" | "stop") => void }): ReactNode {
   const [state, dispatch] = useReducer(uiReducer, initialUiState);
   const [searchFocused, setSearchFocused] = useState(false);
+  const [dlRows, setDlRows] = useState<DownloadRow[]>([]);
+  const [queueCount, setQueueCount] = useState(props.services.queueCount);
+  const [quitPrompt, setQuitPrompt] = useState(false);
   const [snap, setSnap] = useState<PlaybackSnapshot>(() => props.services.playback.snapshot());
   const [appSettings, setAppSettings] = useState<Settings>(() => props.services.settings.get());
   const imageProtocol = protocolForMode(appSettings.imageMode);
@@ -65,6 +70,16 @@ export function App(props: { services: AppServices; onQuit: () => void }): React
   const playback = props.services.playback;
 
   useEffect(() => playback.subscribe(setSnap), [playback]);
+
+  useEffect(
+    () =>
+      props.services.downloads.subscribe((rows) => {
+        setDlRows(rows);
+        setQueueCount(rows.filter((r) => r.status === "queued" || r.status === "downloading" || r.status === "paused").length);
+      }),
+    [props.services.downloads],
+  );
+  const downloadsActive = dlRows.some((r) => r.status === "downloading" || r.status === "paused");
 
   const openPlayer = () => {
     if (screenName !== "player") dispatch({ type: "open", screen: { name: "player" } });
@@ -134,6 +149,12 @@ export function App(props: { services: AppServices; onQuit: () => void }): React
   }, [screenName, snap.status, snap.nextPlayable, playback]);
 
   useKeyboard((key) => {
+    if (quitPrompt) {
+      if (key.name === "c") props.onQuit("detach");
+      else if (key.name === "s") props.onQuit("stop");
+      else if (key.name === "escape") setQuitPrompt(false);
+      return;
+    }
     if (state.helpOpen && key.name === "escape") {
       dispatch({ type: "closeHelp" });
       return;
@@ -160,7 +181,8 @@ export function App(props: { services: AppServices; onQuit: () => void }): React
         dispatch({ type: "toggleHelp" });
         break;
       case "quit":
-        props.onQuit();
+        if (downloadsActive) setQuitPrompt(true);
+        else props.onQuit("stop");
         break;
       case "none":
         break;
@@ -179,7 +201,7 @@ export function App(props: { services: AppServices; onQuit: () => void }): React
         <text>ANIME-TUI </text>
         {TABS.map((tab) => (
           <text key={tab.name}>
-            {screenName === tab.name ? `[${tab.name === "queue" ? `Queue(${props.services.queueCount})` : tab.label}] ` : `${tab.name === "queue" ? `Queue(${props.services.queueCount})` : tab.label} `}
+            {screenName === tab.name ? `[${tab.name === "queue" ? `Queue(${queueCount})` : tab.label}] ` : `${tab.name === "queue" ? `Queue(${queueCount})` : tab.label} `}
           </text>
         ))}
         <text> ● lucifer</text>
@@ -192,6 +214,7 @@ export function App(props: { services: AppServices; onQuit: () => void }): React
             images={props.services.images}
             protocol={imageProtocol}
             posterSize={appSettings.posterSize}
+            inputLocked={quitPrompt}
             onPlayCard={(card) => void handlePlayCard(card)}
             onOpenDetails={(titleId) => {
               dispatch({ type: "open", screen: { name: "details", titleId } });
@@ -210,14 +233,22 @@ export function App(props: { services: AppServices; onQuit: () => void }): React
             onPlayNext={(titleId) => void handlePlayNext(titleId)}
             images={props.services.images}
             protocol={imageProtocol}
+            inputLocked={quitPrompt}
           />
         ) : null}
-        {screenName === "queue" ? <QueueScreen /> : null}
+        {screenName === "queue" ? (
+          <QueueScreen
+            service={props.services.downloads}
+            inputLocked={quitPrompt}
+            onPlay={(titleId, playableId) => void handlePlay(titleId, playableId)}
+          />
+        ) : null}
         {screenName === "settings" ? (
           <SettingsScreen
             settings={props.services.settings}
             shelves={props.services.shelves}
             images={props.services.images}
+            inputLocked={quitPrompt}
             onChanged={(s) => setAppSettings(s)}
           />
         ) : null}
@@ -225,9 +256,11 @@ export function App(props: { services: AppServices; onQuit: () => void }): React
           <DetailsScreen
             service={props.services.details}
             titleId={state.screen.titleId}
+            downloads={props.services.downloads}
             images={props.services.images}
             protocol={imageProtocol}
             showBanner={appSettings.showBanner}
+            inputLocked={quitPrompt}
             onPlay={(playableId) => {
               if (state.screen.name === "details") void handlePlay(state.screen.titleId, playableId);
             }}
@@ -245,10 +278,16 @@ export function App(props: { services: AppServices; onQuit: () => void }): React
             onCycleAudio={() => void playback.cycleAudio()}
             images={props.services.images}
             protocol={imageProtocol}
+            inputLocked={quitPrompt}
           />
         ) : null}
         {screenName === "upnext" ? (
-          <UpNextScreen snap={snap} secondsLeft={upNextSeconds} onPlayNow={handleUpNextPlayNow} onCancel={handleUpNextCancel} onEpisodes={handleUpNextCancel} />
+          <UpNextScreen snap={snap} secondsLeft={upNextSeconds} inputLocked={quitPrompt} onPlayNow={handleUpNextPlayNow} onCancel={handleUpNextCancel} onEpisodes={handleUpNextCancel} />
+        ) : null}
+        {quitPrompt ? (
+          <box flexDirection="column" padding={1} border borderStyle="single">
+            <text>Downloads active — [c] Continue detached · [s] Stop &amp; requeue · [esc] Back</text>
+          </box>
         ) : null}
         {state.helpOpen ? <HelpOverlay /> : null}
       </box>

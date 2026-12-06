@@ -5,11 +5,12 @@ import { join } from "node:path";
 import { testRender } from "@opentui/react/test-utils";
 import { Aggregator, Registry, type Fetcher, type PageData, type Provider } from "@tui-stream/core";
 import { createLuciferProvider } from "@tui-stream/provider-lucifer";
-import { openDb, runMigrations, FeedCacheRepo, PlayableRepo, ProgressRepo, ProviderRefRepo, SettingsRepo, ShelfLayoutRepo, TitleRepo, WatchedRepo, WatchlistRepo } from "@tui-stream/storage";
+import { openDb, runMigrations, FeedCacheRepo, DownloadRepo, PlayableRepo, ProgressRepo, ProviderRefRepo, SettingsRepo, ShelfLayoutRepo, TitleRepo, WatchedRepo, WatchlistRepo } from "@tui-stream/storage";
 import { App, type AppServices } from "../src/ui/App";
 import { SearchService } from "../src/services/search";
 import { DetailsService } from "../src/services/details";
 import { PlaybackService } from "../src/services/playback";
+import { DownloadService } from "../src/services/downloads";
 import { ImageService } from "../src/services/images";
 import { FeedService } from "../src/services/feed";
 import { HomeService } from "../src/services/home";
@@ -70,7 +71,15 @@ function makeServices(): AppServices {
       providerId: "lucifer-donghua",
     }),
   });
-  return { search, settings, shelves, details, playback, images: new ImageService({ fetchFn: async () => new Response(IMG_BYTES), cacheDir: join(tmpdir(), `tui-stream-img-${Date.now()}`) }), home, queueCount: 0 };
+  const downloads = new DownloadService({
+    aggregator,
+    titles: new TitleRepo(db),
+    refs: new ProviderRefRepo(db),
+    playables: new PlayableRepo(db),
+    downloads: new DownloadRepo(db),
+    settings,
+  });
+  return { search, settings, shelves, details, playback, downloads, images: new ImageService({ fetchFn: async () => new Response(IMG_BYTES), cacheDir: join(tmpdir(), `tui-stream-img-${Date.now()}`) }), home, queueCount: 0 };
 }
 
 test("shell shows header tabs and home empty state at 80x24", async () => {
@@ -188,6 +197,14 @@ test("search flow: typing a query then Enter opens details with episode rows", a
       mpvAvailable: true,
       socketPath: () => join(tmpdir(), `tui-stream-flow-${Date.now()}-${Math.random()}.sock`),
       saveIntervalMs: 40,
+    }),
+    downloads: new DownloadService({
+      aggregator,
+      titles: new TitleRepo(db),
+      refs: new ProviderRefRepo(db),
+      playables: new PlayableRepo(db),
+      downloads: new DownloadRepo(db),
+      settings: new SettingsRepo(db),
     }),
     shelves: new ShelfLayoutRepo(db),
     home: new HomeService({
@@ -321,6 +338,14 @@ test("Up Next overlay fires again when the same episode is replayed to EOF", asy
       playables: new PlayableRepo(db),
     }),
     playback: stubPlayback,
+    downloads: new DownloadService({
+      aggregator: new Aggregator(new Registry([{ provider: createLuciferProvider(fakeFetcher), priority: 10, enabled: true }])),
+      titles: new TitleRepo(db),
+      refs: new ProviderRefRepo(db),
+      playables: new PlayableRepo(db),
+      downloads: new DownloadRepo(db),
+      settings: new SettingsRepo(db),
+    }),
     shelves: new ShelfLayoutRepo(db),
     home: new HomeService({
       titles: new TitleRepo(db),
@@ -378,6 +403,49 @@ test("Up Next overlay fires again when the same episode is replayed to EOF", asy
     await new Promise((r) => setTimeout(r, 150));
     await setup.renderOnce();
     expect(setup.captureCharFrame()).toContain("Up Next");
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("quit with active downloads prompts detach vs stop; esc cancels, c detaches", async () => {
+  const services = makeServices();
+  const modes: string[] = [];
+  const row = {
+    id: 1, titleId: 1, playableId: 1, path: null, status: "downloading" as const,
+    bytesDone: 100, bytesTotal: 1000, pid: 4242, error: null,
+    createdAt: "2026-12-06T00:00:00.000Z", updatedAt: "2026-12-06T00:00:00.000Z",
+  };
+  services.downloads = {
+    subscribe: (cb: (rows: typeof row[], live: Map<number, unknown>) => void) => {
+      cb([row], new Map());
+      return () => {};
+    },
+    stopAll: async () => {},
+    detachAll: () => {},
+  } as unknown as DownloadService;
+
+  const setup = await testRender(<App services={services} onQuit={(m) => modes.push(m)} />, { width: 80, height: 24 });
+  try {
+    await setup.renderOnce();
+    await new Promise((r) => setTimeout(r, 100));
+    await setup.renderOnce();
+    setup.mockInput.pressKey("q");
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("Continue detached");
+    expect(modes).toEqual([]);
+
+    setup.mockInput.pressEscape(); // abort quit
+    await new Promise((r) => setTimeout(r, 80));
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).not.toContain("Continue detached");
+    expect(modes).toEqual([]);
+
+    setup.mockInput.pressKey("q");
+    await setup.renderOnce();
+    setup.mockInput.pressKey("c");
+    await setup.renderOnce();
+    expect(modes).toEqual(["detach"]);
   } finally {
     setup.renderer.destroy();
   }

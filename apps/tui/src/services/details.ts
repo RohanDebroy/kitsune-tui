@@ -1,5 +1,14 @@
 import type { Aggregator, AggregatorError, FeedSpec, TitleDTO } from "@tui-stream/core";
-import type { PlayableRepo, ProviderRefRepo, TitleRepo, TitleRow, PlayableRow } from "@tui-stream/storage";
+import type {
+  DownloadRepo,
+  DownloadStatus,
+  PlayableRepo,
+  ProviderRefRepo,
+  TitleRepo,
+  TitleRow,
+  PlayableRow,
+  WatchedRepo,
+} from "@tui-stream/storage";
 
 export const DETAILS_TTL_MS = 5 * 60_000; // 5min per title (user decision 2026-12-06)
 
@@ -7,6 +16,8 @@ export interface DetailsView {
   title: TitleRow;
   playables: PlayableRow[];
   stale: boolean;
+  watchedIds: number[];
+  downloadStatusByPlayableId: Record<number, DownloadStatus>;
 }
 
 /**
@@ -19,6 +30,8 @@ export class DetailsService {
   readonly #titles: TitleRepo;
   readonly #refs: ProviderRefRepo;
   readonly #playables: PlayableRepo;
+  readonly #watched: WatchedRepo | undefined;
+  readonly #downloads: DownloadRepo | undefined;
   readonly #now: () => number;
   readonly #inflight = new Map<number, Promise<void>>();
   #lastError: Error | null = null;
@@ -28,12 +41,16 @@ export class DetailsService {
     titles: TitleRepo;
     refs: ProviderRefRepo;
     playables: PlayableRepo;
+    watched?: WatchedRepo;
+    downloads?: DownloadRepo;
     now?: () => number;
   }) {
     this.#aggregator = deps.aggregator;
     this.#titles = deps.titles;
     this.#refs = deps.refs;
     this.#playables = deps.playables;
+    this.#watched = deps.watched;
+    this.#downloads = deps.downloads;
     this.#now = deps.now ?? Date.now;
   }
 
@@ -45,7 +62,15 @@ export class DetailsService {
     if (stale) {
       void this.refresh(titleId).catch(() => {});
     }
-    return { title, playables, stale };
+    const watchedIds = this.#watched ? [...this.#watched.watchedIdsForTitle(titleId)] : [];
+    const downloadStatusByPlayableId: Record<number, DownloadStatus> = {};
+    if (this.#downloads) {
+      for (const ep of playables) {
+        const row = this.#downloads.activeForPlayable(ep.id);
+        if (row) downloadStatusByPlayableId[ep.id] = row.status;
+      }
+    }
+    return { title, playables, stale, watchedIds, downloadStatusByPlayableId };
   }
 
   /** Deduped refresh: concurrent calls share one in-flight promise. Rejects on failure (and records lastError). */
