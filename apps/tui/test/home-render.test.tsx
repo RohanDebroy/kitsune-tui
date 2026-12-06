@@ -240,6 +240,7 @@ test("stale load resolution cannot overwrite a newer snapshot (generation guard)
   };
   const card = (name: string): ShelfCard => ({
     titleId: 1, titleName: name, kind: "anime", poster: null, badge: null, playableId: null, progressPct: null,
+    progressLabel: null, synopsis: null, year: null, genres: [],
   });
   const snap = (name: string, staleFeeds: boolean): Load => ({
     hero: null,
@@ -432,10 +433,10 @@ test("tall terminal all-fit: dividers between shelves, no scroll hints", async (
   try {
     const frame = setup.captureCharFrame();
     const dividers = frame.split("\n").filter((l) => /^─{20,}\s*$/.test(l.trim()));
-    expect(dividers.length).toBeGreaterThanOrEqual(1); // CW + New Episodes (watchlist deduped into hero)
+    expect(dividers.length).toBeGreaterThanOrEqual(2); // CW + New Episodes + My Watchlist
     expect(frame).not.toContain("more above");
     expect(frame).not.toContain("more shelves");
-    expect(frame).not.toContain("My Watchlist");
+    expect(frame).toContain("My Watchlist · 1");
   } finally {
     setup.renderer.destroy();
   }

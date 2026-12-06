@@ -177,6 +177,10 @@ export function HomeScreen(props: {
             badge: hero.episodeLabel ? `EP ${hero.episodeLabel}` : null,
             playableId: hero.playableId,
             progressPct: null,
+            progressLabel: null,
+            synopsis: hero.synopsis,
+            year: hero.year,
+            genres: hero.genres,
           }
         : null;
     }
