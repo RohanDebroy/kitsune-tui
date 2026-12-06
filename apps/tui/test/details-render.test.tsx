@@ -366,3 +366,52 @@ test("live downloading percentage is clamped to 100", async () => {
     setup.renderer.destroy();
   }
 });
+
+test("chip labels: fractional, numberless, and hyphenated episodes render cleanly", async () => {
+  const path = join(mkdtempSync(join(tmpdir(), "tui-stream-labels-")), "app.db");
+  const db = openDb(path);
+  runMigrations(db);
+  const titles = new TitleRepo(db);
+  const refs = new ProviderRefRepo(db);
+  const playables = new PlayableRepo(db);
+  const title = titles.upsertByProviderRef("lucifer-donghua", {
+    kind: "anime",
+    name: "Label Test Show",
+    externalId: "https://x/label-show/",
+  });
+  const nowIso = new Date().toISOString();
+  titles.setDetailsFetchedAt(title.id, nowIso);
+  playables.replaceForTitle(title.id, "lucifer-donghua", [
+    { externalRef: "https://x/lep-1/", label: "51.5 Battle Song", number: 51.5 },
+    { externalRef: "https://x/lep-2/", label: "Special" },
+    { externalRef: "https://x/lep-3/", label: "12 - Real Title", number: 12 },
+  ], nowIso);
+  const dead: Provider = {
+    id: "lucifer-donghua",
+    name: "Lucifer Donghua",
+    kinds: new Set(["anime"]),
+    capabilities: new Set(["DETAILS", "PLAYABLES"]),
+    details: async () => { throw new Error("unused (fresh cache)"); },
+    playables: async () => { throw new Error("unused (fresh cache)"); },
+  };
+  const service = new DetailsService({
+    aggregator: new Aggregator(new Registry([{ provider: dead, priority: 1, enabled: true }])),
+    titles,
+    refs,
+    playables,
+  });
+  const setup = await testRender(<DetailsScreen service={service} titleId={title.id} />, { width: 100, height: 40 });
+  try {
+    await setup.renderOnce();
+    await new Promise((r) => setTimeout(r, 50));
+    await setup.renderOnce();
+    const frame = setup.captureCharFrame();
+    expect(frame).toContain("51.5 Battle Song"); // not "51.5 5 Battle Song"
+    expect(frame).not.toContain("51.5 5");
+    const specialLine = frame.split("\n").find((l) => l.includes("Special")) ?? "";
+    expect(specialLine).not.toContain("…"); // not "Speci… Special"
+    expect(frame).toContain("12 Real Title");
+  } finally {
+    setup.renderer.destroy();
+  }
+});

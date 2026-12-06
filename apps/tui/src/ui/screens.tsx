@@ -1231,8 +1231,19 @@ export function DetailsScreen(props: {
                   const watched = view.watchedIds.includes(ep.id);
                   const dlStatus = view.downloadStatusByPlayableId[ep.id];
                   const pct = pctByPlayable.get(ep.id);
-                  const numText = truncate(String(ep.number ?? ep.label), 6);
-                  const titlePart = (ep.label ?? "").replace(/^\s*\d+\s*(?:[-–—:.]\s*)?/, "").trim();
+                  // Split primary number vs title. Fractional-aware ("51.5"),
+                  // tolerates an EP/Episode prefix. Numberless labels
+                  // ("Special") render whole as the primary text with no title.
+                  const epLabel = ep.label ?? "";
+                  const leadRe = /^\s*(?:(?:episode|ep)\s*[-–—:.#]?\s*)?(\d+(?:\.\d+)?)\s*(?:[-–—:.]\s*)?/i;
+                  const lead = epLabel.match(leadRe);
+                  const numText =
+                    ep.number != null
+                      ? truncate(String(ep.number), 6)
+                      : lead
+                        ? truncate(lead[1]!, 6)
+                        : truncate(epLabel, chipInnerW - 2);
+                  const titlePart = ep.number != null || lead ? epLabel.replace(leadRe, "").trim() : "";
                   const statusParts: { text: string; color: string }[] = [
                     watched
                       ? { text: "watched", color: "#3fb68b" }
