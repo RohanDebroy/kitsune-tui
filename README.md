@@ -42,7 +42,7 @@ The header dot shows provider health from the circuit breaker: green = healthy, 
 
 ## Homepage layout
 
-Redesigned 2026-12-07 (list + preview, branch experiment): grouped title list on the left (Continue Watching with inline progress, New Episodes, My Watchlist, feed shelves), big poster preview pane on the right following focus. `↑↓` moves through titles, `←→` jumps sections, `enter` plays, `i` details, `a` watchlist. Announced earlier as a bordered hero panel with shelf cards (2026-12-06) — superseded by this layout on `home-list-preview`.
+Redesigned 2026-12-07 (list + preview): grouped title list on the left (Continue Watching with inline progress, New Episodes, My Watchlist, feed shelves), big poster preview pane on the right following focus. `↑↓` moves through titles, `←→` jumps sections, `enter` plays, `i` details, `a` watchlist. (Supersedes the 2026-12-06 hero-panel/shelf-card layout.)
 
 ## Phase 7 exit checklist
 

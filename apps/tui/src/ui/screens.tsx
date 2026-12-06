@@ -68,8 +68,10 @@ function pctBar(pct: number): string {
 }
 
 /**
- * Streaming-style Home (spec §3.1): hero (auto-focused) + windowed shelves.
- * Both axes window around the cursor so long lists never clip (the Phase 2 bug).
+ * Home (spec §3.1, 2026-12-07 list+preview redesign): grouped title list on the
+ * left (3-row blocks: thumb + title/meta/progress), poster preview pane on the
+ * right following focus. Single linear focus (↑↓ move, ←→ section jumps);
+ * the list windows around the cursor so long lists never clip (Phase 2 bug).
  */
 export function HomeScreen(props: {
   service?: HomeService;
@@ -83,7 +85,9 @@ export function HomeScreen(props: {
   const [load, setLoad] = useState<HomeLoad | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [focusIdx, setFocusIdx] = useState(0);
-  const seededFor = useRef<HomeLoad | null>(null);
+  const [seeded, setSeeded] = useState(false);
+  const [prevLoad, setPrevLoad] = useState<HomeLoad | null>(null);
+  const focusedTitleRef = useRef<number | null>(null);
   const { width, height } = useTerminalDimensions();
   const loadGen = useRef(0);
 
@@ -113,22 +117,28 @@ export function HomeScreen(props: {
   const shelves = load?.shelves ?? [];
   const items = shelves.flatMap((shelf) => shelf.cards.map((card) => ({ shelf, card })));
 
-  // Initial focus = the hero pick's row (Continue Watching preferred), seeded once per load.
-  useEffect(() => {
-    if (!load || seededFor.current === load) return;
-    seededFor.current = load;
-    if (items.length === 0) return;
-    let idx = 0;
-    const hero = load.hero;
-    if (hero) {
-      const cwIdx = items.findIndex((i) => i.card.titleId === hero.titleId && i.shelf.id === "continue-watching");
-      const anyIdx = items.findIndex((i) => i.card.titleId === hero.titleId);
-      idx = cwIdx >= 0 ? cwIdx : anyIdx >= 0 ? anyIdx : 0;
+  // Focus lifecycle: seed once from the hero pick (CW → NE → any); on later loads
+  // follow the previously focused title to its new index — never teleport to hero.
+  if (load && load !== prevLoad) {
+    setPrevLoad(load);
+    if (!seeded) {
+      setSeeded(true);
+      if (items.length > 0) {
+        let idx = 0;
+        const hero = load.hero;
+        if (hero) {
+          const cwIdx = items.findIndex((i) => i.card.titleId === hero.titleId && i.shelf.id === "continue-watching");
+          const neIdx = items.findIndex((i) => i.card.titleId === hero.titleId && i.shelf.id === "new-episodes");
+          const anyIdx = items.findIndex((i) => i.card.titleId === hero.titleId);
+          idx = cwIdx >= 0 ? cwIdx : neIdx >= 0 ? neIdx : anyIdx >= 0 ? anyIdx : 0;
+        }
+        setFocusIdx(idx);
+      }
+    } else if (focusedTitleRef.current !== null) {
+      const idx = items.findIndex((i) => i.card.titleId === focusedTitleRef.current);
+      if (idx >= 0) setFocusIdx(idx);
     }
-    setFocusIdx(idx);
-    // items derives from load; re-seeding is keyed on load identity, not items.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [load]);
+  }
 
   // Keep focus valid when the list shrinks (e.g. watchlist toggle reload).
   useEffect(() => {
@@ -137,24 +147,28 @@ export function HomeScreen(props: {
 
   const focused = items[focusIdx] ?? null;
 
+  useEffect(() => {
+    focusedTitleRef.current = focused?.card.titleId ?? null;
+  }, [focused]);
+
   useKeyboard((key) => {
     if (props.inputLocked) return;
     if (!props.service || items.length === 0) return;
     const name = key.shift && key.name === "g" ? "G" : key.name;
     const clamp = (n: number) => Math.max(0, Math.min(items.length - 1, n));
-    const sectionJump = (dir: 1 | -1): number => {
-      const cur = items[focusIdx];
-      if (!cur) return focusIdx;
+    const sectionJump = (fromIdx: number, dir: 1 | -1): number => {
+      const cur = items[fromIdx];
+      if (!cur) return fromIdx;
       const shelfIdx = shelves.findIndex((s) => s.id === cur.shelf.id);
       const target = shelves[shelfIdx + dir];
-      if (!target) return focusIdx;
+      if (!target) return fromIdx;
       const t = items.findIndex((i) => i.shelf.id === target.id);
-      return t >= 0 ? t : focusIdx;
+      return t >= 0 ? t : fromIdx;
     };
     if (name === "up" || name === "k") setFocusIdx((i) => clamp(i - 1));
     else if (name === "down" || name === "j") setFocusIdx((i) => clamp(i + 1));
-    else if (name === "left" || name === "h") setFocusIdx((i) => sectionJump(-1) === i ? i : sectionJump(-1));
-    else if (name === "right" || name === "l") setFocusIdx((i) => sectionJump(1) === i ? i : sectionJump(1));
+    else if (name === "left" || name === "h") setFocusIdx((i) => sectionJump(i, -1));
+    else if (name === "right" || name === "l") setFocusIdx((i) => sectionJump(i, 1));
     else if (name === "g") setFocusIdx(0);
     else if (name === "G") setFocusIdx(items.length - 1);
     else if (name === "pageup") setFocusIdx((i) => clamp(i - 10));
@@ -206,7 +220,7 @@ export function HomeScreen(props: {
   shelves.forEach((shelf, shelfIdx) => {
     // Header block: [blank before (except first shelf)] + title + blank after.
     rows.push({ kind: "header", shelf, h: shelfIdx === 0 ? 2 : 3 });
-    for (const card of shelf.cards) rows.push({ kind: "item", shelf, card, itemIdx: itemCounter++, h: 3 });
+    for (const card of shelf.cards) rows.push({ kind: "item", shelf, card, itemIdx: itemCounter++, h: 4 });
   });
 
   // Window rows around the focused row fitting the content height (App chrome = 4 rows).
@@ -235,6 +249,41 @@ export function HomeScreen(props: {
   const visibleRows = rows.slice(lo, hi);
 
   const focusedCard = focused?.card ?? null;
+  // Preview poster height budgets against terminal height so the pane bottom
+  // (progress + actions) never clips at common heights (24-29 rows).
+  const previewPosterH = Math.min(18, Math.max(9, height - 13));
+  const previewPosterW = Math.round((previewPosterH * 4) / 3);
+  const previewFilled =
+    focusedCard && focusedCard.progressPct !== null
+      ? Math.max(0, Math.min(24, Math.round((24 * focusedCard.progressPct) / 100)))
+      : 0;
+  // Pane vertical budget: poster → title (≤2) → meta (≤4) → NEW → synopsis (remainder) → progress → actions.
+  const previewTitleLines = focusedCard ? wrapLines(focusedCard.titleName, 38, 2) : [];
+  const previewMetaLines = focusedCard
+    ? wrapLines(
+        [
+          focusedCard.badge ?? "",
+          focusedCard.year ? String(focusedCard.year) : "",
+          focusedCard.kind,
+          focusedCard.genres.join(", "),
+        ]
+          .filter(Boolean)
+          .join(" · "),
+        38,
+        4,
+      )
+    : [];
+  const previewFixedRows =
+    previewPosterH +
+    1 + // gap after poster
+    previewTitleLines.length +
+    previewMetaLines.length +
+    (focusedCard?.hasNewer ? 1 : 0) +
+    (focusedCard?.progressPct !== null && focusedCard ? 3 : 0) + // gap + bar + label
+    2; // gap + actions hint
+  const previewSynLines = focusedCard?.synopsis?.trim()
+    ? Math.max(0, Math.min(3, height - 4 - previewFixedRows - 1))
+    : 0;
 
   return (
     <box flexDirection="row" paddingLeft={2} paddingRight={2}>
@@ -254,13 +303,18 @@ export function HomeScreen(props: {
           const { card, itemIdx } = row;
           const isFocused = itemIdx === focusIdx;
           const textW = Math.max(8, listW - 6);
+          const barW = Math.min(24, textW);
           const filled =
             card.progressPct !== null
-              ? Math.max(0, Math.min(24, Math.round((24 * card.progressPct) / 100)))
+              ? Math.max(0, Math.min(barW, Math.round((barW * card.progressPct) / 100)))
               : 0;
           return (
             <box
               key={`${card.titleId}-${card.playableId ?? "next"}-${itemIdx}`}
+              flexDirection="column"
+              height={4}
+            >
+            <box
               flexDirection="row"
               height={3}
               {...(isFocused ? { backgroundColor: "#1d3350" } : {})}
@@ -272,7 +326,7 @@ export function HomeScreen(props: {
                   width={4}
                   height={3}
                   protocol={props.protocol ?? null}
-                  label={card.badge ?? card.kind}
+                  label={truncate(card.badge ?? card.kind, 4)}
                 />
               ) : (
                 <box width={4} height={3} backgroundColor="#22344d" justifyContent="center" alignItems="center">
@@ -303,10 +357,11 @@ export function HomeScreen(props: {
                 {card.progressPct !== null ? (
                   <text fg="#3fb68b">
                     {"█".repeat(filled)}
-                    {"░".repeat(Math.max(0, 24 - filled))}
+                    {"░".repeat(Math.max(0, barW - filled))}
                   </text>
                 ) : null}
               </box>
+            </box>
             </box>
           );
         })}
@@ -318,32 +373,23 @@ export function HomeScreen(props: {
             <Poster
               service={props.images}
               url={focusedCard.poster}
-              width={24}
-              height={18}
+              width={previewPosterW}
+              height={previewPosterH}
               protocol={props.protocol ?? null}
               label={focusedCard.badge ?? focusedCard.kind}
             />
           ) : (
-            <box width={24} height={18} backgroundColor="#22344d" justifyContent="center" alignItems="center">
+            <box width={previewPosterW} height={previewPosterH} backgroundColor="#22344d" justifyContent="center" alignItems="center">
               <text fg="#9fc2e8">{focusedCard.badge ?? focusedCard.kind}</text>
             </box>
           )}
           <box height={1} />
-          <text fg="#ffffff" attributes={createTextAttributes({ bold: true })}>
-            {truncate(focusedCard.titleName, 38)}
-          </text>
-          {wrapLines(
-            [
-              focusedCard.badge ?? "",
-              focusedCard.year ? String(focusedCard.year) : "",
-              focusedCard.kind,
-              focusedCard.genres.join(", "),
-            ]
-              .filter(Boolean)
-              .join(" · "),
-            38,
-            2,
-          ).map((line, i) => (
+          {previewTitleLines.map((line, i) => (
+            <text key={i} fg="#ffffff" attributes={createTextAttributes({ bold: true })}>
+              {line}
+            </text>
+          ))}
+          {previewMetaLines.map((line, i) => (
             <text key={i} fg="#9fb2c8">
               {line}
             </text>
@@ -353,9 +399,9 @@ export function HomeScreen(props: {
               ● NEW EPISODE AVAILABLE
             </text>
           ) : null}
-          {focusedCard.synopsis?.trim() && height > 31 ? <box height={1} /> : null}
-          {focusedCard.synopsis?.trim() && height > 31
-            ? wrapLines(focusedCard.synopsis.trim(), 38, Math.min(3, height - 31)).map((line, i) => (
+          {previewSynLines > 0 && focusedCard.synopsis?.trim() ? <box height={1} /> : null}
+          {previewSynLines > 0 && focusedCard.synopsis?.trim()
+            ? wrapLines(focusedCard.synopsis.trim(), 38, previewSynLines).map((line, i) => (
                 <text key={i} fg="#7d8ca3">
                   {line}
                 </text>
@@ -365,8 +411,8 @@ export function HomeScreen(props: {
             <>
               <box height={1} />
               <text fg="#3fb68b">
-                {"█".repeat(Math.max(0, Math.min(24, Math.round((24 * focusedCard.progressPct) / 100))))}
-                {"░".repeat(Math.max(0, 24 - Math.round((24 * focusedCard.progressPct) / 100)))}
+                {"█".repeat(previewFilled)}
+                {"░".repeat(Math.max(0, 24 - previewFilled))}
               </text>
               <text fg="#9fb2c8">
                 {focusedCard.progressPct}%{focusedCard.progressLabel ? ` · ${focusedCard.progressLabel}` : ""}
