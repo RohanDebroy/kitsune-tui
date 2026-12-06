@@ -8,6 +8,8 @@ import { debounce, type SearchService } from "../services/search";
 import { DownloadService, type DownloadLiveProgress } from "../services/downloads";
 import type { DownloadListRow } from "@tui-stream/storage";
 import { type DetailsService, type DetailsView } from "../services/details";
+import { expandHome, validateDownloadDir, type DownloadDirValidation } from "../services/downloadDir";
+import type { DirectoryPicker } from "../services/picker";
 import type { HomeLoad, HomeService, Shelf, ShelfCard } from "../services/home";
 import type { ImageProtocolMode, ImageService } from "../services/images";
 import { Poster } from "./poster";
@@ -895,6 +897,8 @@ export function SettingsScreen(props: {
   images?: ImageService;
   feedCache?: FeedCacheRepo;
   onChanged?: (s: Settings) => void;
+  /** Native folder picker (macOS wiring in App); absent = text editor only. */
+  pickDirectory?: DirectoryPicker;
   /** True while a modal (quit prompt) owns the keyboard — screen keys are gated off. */
   inputLocked?: boolean;
 }) {
@@ -903,6 +907,17 @@ export function SettingsScreen(props: {
   const [cacheSize, setCacheSize] = useState(() => props.images?.cacheSizeBytes() ?? 0);
   const [cacheStatus, setCacheStatus] = useState<string | null>(null);
   const [selected, setSelected] = useState(0);
+  const [editing, setEditingState] = useState<{ draft: string; cursor: number; error: string | null } | null>(null);
+  const editingRef = useRef<typeof editing>(null);
+  // Synchronous mirror so batched key events (and enter-validation) always see
+  // the latest draft, even before React re-renders.
+  const setEditing = (next: typeof editing | ((c: typeof editing) => typeof editing)) => {
+    const value =
+      typeof next === "function" ? (next as (c: typeof editing) => typeof editing)(editingRef.current) : next;
+    editingRef.current = value;
+    setEditingState(value);
+  };
+  const [pickerOpen, setPickerOpen] = useState(false);
   const { width, height } = useTerminalDimensions();
 
   const shelfRows = layout.map((s) => ({ key: `shelf:${s.shelfId}`, label: SHELF_LABELS[s.shelfId] ?? s.shelfId }));
@@ -968,8 +983,78 @@ export function SettingsScreen(props: {
     }
   };
 
+  const openEditor = () =>
+    setEditing({ draft: values.downloadDir, cursor: values.downloadDir.length, error: null });
+  const persistDir = (path: string) => {
+    const next = props.settings.set({ downloadDir: path });
+    setValues(next);
+    props.onChanged?.(next);
+    setCacheStatus(`Download directory: ${path}`);
+  };
+  const trySaveDir = (candidate: string): DownloadDirValidation => {
+    const result = validateDownloadDir(candidate);
+    if (result.ok) persistDir(result.path);
+    return result;
+  };
+  const openHybrid = async () => {
+    if (!props.pickDirectory) {
+      openEditor();
+      return;
+    }
+    setPickerOpen(true);
+    try {
+      const picked = await props.pickDirectory(expandHome(values.downloadDir));
+      if (picked === null) return; // user cancelled the panel: nothing changes
+      const result = trySaveDir(picked);
+      if (!result.ok) setCacheStatus(result.error);
+    } catch {
+      openEditor(); // picker unavailable -> text overlay fallback
+    } finally {
+      setPickerOpen(false);
+    }
+  };
+
   useKeyboard((key) => {
     if (props.inputLocked) return;
+    if (pickerOpen) return; // native dialog owns the keyboard/mouse right now
+    if (editing) {
+      const cur = editingRef.current ?? editing;
+      if (key.name === "escape") {
+        setEditing(null);
+      } else if (key.name === "enter" || key.name === "return") {
+        const result = validateDownloadDir(cur.draft);
+        if (result.ok) {
+          persistDir(result.path);
+          setEditing(null);
+        } else {
+          setEditing({ ...cur, error: result.error });
+        }
+      } else if (key.name === "backspace") {
+        setEditing((c) =>
+          c
+            ? { draft: c.draft.slice(0, Math.max(0, c.cursor - 1)) + c.draft.slice(c.cursor), cursor: Math.max(0, c.cursor - 1), error: null }
+            : c,
+        );
+      } else if (key.name === "delete") {
+        setEditing((c) =>
+          c ? { draft: c.draft.slice(0, c.cursor) + c.draft.slice(c.cursor + 1), cursor: c.cursor, error: null } : c,
+        );
+      } else if (key.name === "left") {
+        setEditing((c) => (c ? { ...c, cursor: Math.max(0, c.cursor - 1) } : c));
+      } else if (key.name === "right") {
+        setEditing((c) => (c ? { ...c, cursor: Math.min(c.draft.length, c.cursor + 1) } : c));
+      } else if (key.name === "home") {
+        setEditing((c) => (c ? { ...c, cursor: 0 } : c));
+      } else if (key.name === "end") {
+        setEditing((c) => (c ? { ...c, cursor: c.draft.length } : c));
+      } else if (key.sequence && key.sequence.length === 1 && !key.ctrl && !(key as { meta?: boolean }).meta) {
+        const ch = key.sequence;
+        setEditing((c) =>
+          c ? { draft: c.draft.slice(0, c.cursor) + ch + c.draft.slice(c.cursor), cursor: c.cursor + 1, error: null } : c,
+        );
+      }
+      return;
+    }
     const name = key.shift && (key.name === "k" || key.name === "j") ? key.name.toUpperCase() : key.name;
     if ((name === "K" || name === "J") && props.shelves) {
       const row = rows[selected];
@@ -988,8 +1073,15 @@ export function SettingsScreen(props: {
       setSelected((s) => (s + 1) % rows.length);
     } else if (name === "up" || name === "k") {
       setSelected((s) => (s + rows.length - 1) % rows.length);
+    } else if (key.name === "e" && rows[selected]?.key === "__downloadDir") {
+      openEditor();
     } else if (key.name === "right" || key.name === "l" || key.name === "enter" || key.name === "return" || key.name === "space") {
-      apply(1);
+      if (rows[selected]?.key === "__downloadDir") {
+        // Spec §3: ←→ are no-ops on this row; enter/space open the hybrid editor.
+        if (key.name === "enter" || key.name === "return" || key.name === "space") void openHybrid();
+      } else {
+        apply(1);
+      }
     } else if (key.name === "left" || key.name === "h") {
       apply(-1);
     }
@@ -1010,6 +1102,7 @@ export function SettingsScreen(props: {
   const overflow = lines.length > contentBudget;
   const { slice: lineSlice, start: lineStart } = windowedSlice(lines, focusLine, overflow ? Math.max(5, height - 13) : lines.length);
   const lineEnd = lineStart + lineSlice.length;
+  const overlayW = Math.min(76, Math.max(20, width - 6));
 
   return (
     <box flexDirection="column" padding={1}>
@@ -1031,6 +1124,34 @@ export function SettingsScreen(props: {
         ),
       )}
       {lineEnd < lines.length ? <text fg="#5b6a7a">▼ {lines.length - lineEnd} below</text> : null}
+      {pickerOpen ? <text fg="#9fc2e8">Choose a folder in the dialog…</text> : null}
+      {editing ? (
+        <box
+          position="absolute"
+          top={4}
+          left={Math.max(1, Math.floor((width - overlayW) / 2))}
+          width={overlayW}
+          flexDirection="column"
+          padding={1}
+          border
+          borderStyle="single"
+          borderColor="#4f8ff7"
+          backgroundColor="#0d1420"
+        >
+          <text fg="#ffffff">Download directory</text>
+          <box flexDirection="row">
+            <text fg="#9fc2e8">› </text>
+            <text>{editing.draft.slice(0, editing.cursor)}</text>
+            <text backgroundColor="#9fc2e8" fg="#0b0e13">
+              {editing.draft[editing.cursor] ?? "▌"}
+            </text>
+            <text>{editing.draft.slice(editing.cursor + 1)}</text>
+          </box>
+          <text fg="#5b6a7a">~ expands to your home directory · folder is created if missing</text>
+          {editing.error ? <text fg="#d9534f">{editing.error}</text> : null}
+          <text fg="#5b6a7a">enter save · esc cancel</text>
+        </box>
+      ) : null}
       {cacheStatus ? <text>{cacheStatus}</text> : null}
     </box>
   );

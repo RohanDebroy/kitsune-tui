@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { testRender } from "@opentui/react/test-utils";
@@ -110,6 +110,234 @@ test("settings window at 80x24: navigating to the last row scrolls MAINTENANCE i
     const frame = setup.captureCharFrame();
     expect(frame).toContain("MAINTENANCE");
     expect(frame).toContain("Clear feed cache");
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+type RenderSetup = Awaited<ReturnType<typeof testRender>>;
+
+async function focusDownloadDir(setup: RenderSetup) {
+  // Actionable order: autoplay, watched, image mode, clear cache, download dir.
+  for (let i = 0; i < 4; i++) setup.mockInput.pressArrow("down");
+  await setup.renderOnce();
+}
+
+test("e opens the overlay prefilled; typing and enter saves the new directory", async () => {
+  const s = seeded();
+  const start = join(s.base, "anime");
+  s.settings.set({ downloadDir: start });
+  const setup = await testRender(screen(s), { width: 100, height: 40 });
+  try {
+    await setup.renderOnce();
+    await focusDownloadDir(setup);
+    setup.mockInput.pressKey("e");
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("folder is created if missing");
+    setup.mockInput.typeText("/picked");
+    setup.mockInput.pressEnter();
+    await setup.renderOnce();
+    expect(s.settings.get().downloadDir).toBe(`${start}/picked`);
+    expect(existsSync(`${start}/picked`)).toBe(true);
+    const frame = setup.captureCharFrame();
+    expect(frame).not.toContain("folder is created if missing");
+    expect(frame).toContain("Download directory:");
+    expect(frame).toContain("/anime/picked"); // status line wraps at 100 cols
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("esc cancels overlay editing without saving", async () => {
+  const s = seeded();
+  const start = join(s.base, "anime");
+  s.settings.set({ downloadDir: start });
+  const setup = await testRender(screen(s), { width: 100, height: 40 });
+  try {
+    await setup.renderOnce();
+    await focusDownloadDir(setup);
+    setup.mockInput.pressKey("e");
+    await setup.renderOnce();
+    setup.mockInput.typeText("junk");
+    setup.mockInput.pressEscape();
+    await new Promise((r) => setTimeout(r, 80)); // lone ESC parses after a short delay
+    await setup.renderOnce();
+    expect(s.settings.get().downloadDir).toBe(start);
+    expect(setup.captureCharFrame()).not.toContain("folder is created if missing");
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("empty path shows an error and saves nothing", async () => {
+  const s = seeded();
+  const start = join(s.base, "anime");
+  s.settings.set({ downloadDir: start });
+  const setup = await testRender(screen(s), { width: 100, height: 40 });
+  try {
+    await setup.renderOnce();
+    await focusDownloadDir(setup);
+    setup.mockInput.pressKey("e");
+    await setup.renderOnce();
+    for (let i = 0; i < start.length; i++) setup.mockInput.pressBackspace();
+    await new Promise((r) => setTimeout(r, 80));
+    await setup.renderOnce();
+    setup.mockInput.pressEnter();
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("Path is empty.");
+    expect(s.settings.get().downloadDir).toBe(start);
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("relative path is rejected with an absolute-path error", async () => {
+  const s = seeded();
+  const start = join(s.base, "anime");
+  s.settings.set({ downloadDir: start });
+  const setup = await testRender(screen(s), { width: 100, height: 40 });
+  try {
+    await setup.renderOnce();
+    await focusDownloadDir(setup);
+    setup.mockInput.pressKey("e");
+    await setup.renderOnce();
+    for (let i = 0; i < start.length; i++) setup.mockInput.pressBackspace();
+    await new Promise((r) => setTimeout(r, 80));
+    await setup.renderOnce();
+    setup.mockInput.typeText("relative/path");
+    setup.mockInput.pressEnter();
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("absolute");
+    expect(s.settings.get().downloadDir).toBe(start);
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("picker success saves without opening the overlay", async () => {
+  const s = seeded();
+  const start = join(s.base, "anime");
+  s.settings.set({ downloadDir: start });
+  const picked = join(s.base, "from-picker");
+  const setup = await testRender(
+    <SettingsScreen
+      settings={s.settings}
+      shelves={s.shelves}
+      images={s.images}
+      feedCache={s.feedCache}
+      pickDirectory={async () => picked}
+    />,
+    { width: 100, height: 40 },
+  );
+  try {
+    await setup.renderOnce();
+    await focusDownloadDir(setup);
+    setup.mockInput.pressEnter();
+    await new Promise((r) => setTimeout(r, 50));
+    await setup.renderOnce();
+    expect(s.settings.get().downloadDir).toBe(picked);
+    expect(setup.captureCharFrame()).not.toContain("folder is created if missing");
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("picker cancel (null) saves nothing and opens no overlay", async () => {
+  const s = seeded();
+  const start = join(s.base, "anime");
+  s.settings.set({ downloadDir: start });
+  const setup = await testRender(
+    <SettingsScreen
+      settings={s.settings}
+      shelves={s.shelves}
+      images={s.images}
+      feedCache={s.feedCache}
+      pickDirectory={async () => null}
+    />,
+    { width: 100, height: 40 },
+  );
+  try {
+    await setup.renderOnce();
+    await focusDownloadDir(setup);
+    setup.mockInput.pressEnter();
+    await new Promise((r) => setTimeout(r, 50));
+    await setup.renderOnce();
+    expect(s.settings.get().downloadDir).toBe(start);
+    expect(setup.captureCharFrame()).not.toContain("folder is created if missing");
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("picker failure falls back to the text overlay", async () => {
+  const s = seeded();
+  const start = join(s.base, "anime");
+  s.settings.set({ downloadDir: start });
+  const setup = await testRender(
+    <SettingsScreen
+      settings={s.settings}
+      shelves={s.shelves}
+      images={s.images}
+      feedCache={s.feedCache}
+      pickDirectory={async () => {
+        throw new Error("spawn osascript ENOENT");
+      }}
+    />,
+    { width: 100, height: 40 },
+  );
+  try {
+    await setup.renderOnce();
+    await focusDownloadDir(setup);
+    setup.mockInput.pressEnter();
+    await new Promise((r) => setTimeout(r, 50));
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("folder is created if missing");
+    expect(s.settings.get().downloadDir).toBe(start);
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("left/right on the download directory row do nothing", async () => {
+  const s = seeded();
+  const start = join(s.base, "anime");
+  s.settings.set({ downloadDir: start });
+  const setup = await testRender(screen(s), { width: 100, height: 40 });
+  try {
+    await setup.renderOnce();
+    await focusDownloadDir(setup);
+    setup.mockInput.pressArrow("right");
+    setup.mockInput.pressArrow("left");
+    await setup.renderOnce();
+    expect(s.settings.get().downloadDir).toBe(start);
+    expect(setup.captureCharFrame()).not.toContain("folder is created if missing");
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("keys are ignored while the native picker is open", async () => {
+  const s = seeded();
+  const start = join(s.base, "anime");
+  s.settings.set({ downloadDir: start });
+  const setup = await testRender(
+    <SettingsScreen
+      settings={s.settings}
+      shelves={s.shelves}
+      images={s.images}
+      feedCache={s.feedCache}
+      pickDirectory={() => new Promise<null>(() => {})}
+    />,
+    { width: 100, height: 40 },
+  );
+  try {
+    await setup.renderOnce();
+    await focusDownloadDir(setup);
+    setup.mockInput.pressEnter();
+    await new Promise((r) => setTimeout(r, 30));
+    setup.mockInput.pressArrow("down"); // must not move focus behind the dialog
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("▶ Download directory");
   } finally {
     setup.renderer.destroy();
   }
