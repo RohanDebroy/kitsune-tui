@@ -512,3 +512,20 @@ test("mouse: wheel scroll moves focus; preview poster click plays focused item",
     setup.renderer.destroy();
   }
 });
+
+test("home loading state shows animated spinner while first load is pending", async () => {
+  const stubService = {
+    load: () => new Promise(() => {}), // never resolves
+    refreshFeeds: async () => {},
+    toggleWatchlist: () => false,
+  } as unknown as HomeService;
+  const setup = await testRender(<HomeScreen service={stubService} />, { width: 80, height: 24 });
+  try {
+    await setup.renderOnce();
+    const frame = setup.captureCharFrame();
+    expect(frame).toContain("Loading home");
+    expect(frame).toMatch(/[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/);
+  } finally {
+    setup.renderer.destroy();
+  }
+});

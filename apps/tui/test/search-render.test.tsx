@@ -143,3 +143,34 @@ test("Enter opens the selected row", async () => {
     setup.renderer.destroy();
   }
 });
+
+test("searching state: spinner appears while fetch is in flight, clears after", async () => {
+  const slowService = {
+    search: async () => {
+      await new Promise((r) => setTimeout(r, 700));
+      return ROWS;
+    },
+    lastErrors: () => [],
+  } as unknown as SearchService;
+  const setup = await testRender(
+    <SearchScreen service={slowService} focused inputLocked={false} onOpen={() => {}} />,
+    { width: 100, height: 40 },
+  );
+  try {
+    await setup.renderOnce();
+    await setup.mockInput.typeText("show");
+    await new Promise((r) => setTimeout(r, 150)); // debounce+fetch still pending
+    await setup.renderOnce();
+    const during = setup.captureCharFrame();
+    expect(during).toMatch(/[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/); // braille spinner glyph
+    expect(during).toContain("searching");
+
+    await new Promise((r) => setTimeout(r, 900)); // fetch resolves
+    await setup.renderOnce();
+    const after = setup.captureCharFrame();
+    expect(after).toContain("Alpha Show");
+    expect(after).not.toContain("searching");
+  } finally {
+    setup.renderer.destroy();
+  }
+});

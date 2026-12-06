@@ -28,6 +28,18 @@ function truncate(s: string, n: number): string {
   return s.length > n ? `${s.slice(0, n - 1)}…` : s;
 }
 
+const SPINNER_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+
+/** Animated braille spinner (80ms/frame) for in-flight loads. */
+function Spinner() {
+  const [i, setI] = useState(0);
+  useEffect(() => {
+    const iv = setInterval(() => setI((v) => (v + 1) % SPINNER_FRAMES.length), 80);
+    return () => clearInterval(iv);
+  }, []);
+  return <text fg="#8b98a9">{SPINNER_FRAMES[i]}</text>;
+}
+
 /** Word-wrap to at most `maxLines` lines of ≤width chars; ellipsize the last line when cut. */
 export function wrapLines(s: string, width: number, maxLines: number): string[] {
   const words = s.split(/\s+/).filter(Boolean);
@@ -197,7 +209,10 @@ export function HomeScreen(props: {
   if (!load) {
     return (
       <box flexDirection="column" padding={1}>
-        <text>Loading home…</text>
+        <box flexDirection="row" gap={1}>
+          <Spinner />
+          <text>Loading home…</text>
+        </box>
       </box>
     );
   }
@@ -477,6 +492,7 @@ export function SearchScreen(props: {
   const [results, setResults] = useState<TitleRow[]>([]);
   const [selected, setSelected] = useState(0);
   const [warning, setWarning] = useState<string | null>(null);
+  const [searching, setSearching] = useState(false);
   const generation = useRef(0);
   const { width, height } = useTerminalDimensions();
 
@@ -498,10 +514,12 @@ export function SearchScreen(props: {
     () =>
       debounce((value: string) => {
         const gen = ++generation.current;
+        setSearching(true);
         void props.service
           .search(value)
           .then((rows) => {
             if (generation.current !== gen) return; // stale response
+            setSearching(false);
             setResults(rows);
             setSelected(0);
             const errors = props.service.lastErrors();
@@ -509,6 +527,7 @@ export function SearchScreen(props: {
           })
           .catch((cause: unknown) => {
             if (generation.current !== gen) return;
+            setSearching(false);
             setWarning(`Search failed: ${cause instanceof Error ? cause.message : String(cause)}`);
           });
       }, 300),
@@ -556,6 +575,7 @@ export function SearchScreen(props: {
           style={{ flexGrow: 1 }}
           onInput={(value: string) => {
             setQuery(value);
+            setSearching(true);
             runSearch(value);
           }}
           onSubmit={() => {
@@ -563,13 +583,19 @@ export function SearchScreen(props: {
             if (row) props.onOpen(row.id);
           }}
         />
+        {searching ? (
+          <>
+            <Spinner />
+            <text fg="#8b98a9"> searching…</text>
+          </>
+        ) : null}
       </box>
       {warning ? <text>{warning}</text> : null}
       <box height={1} />
       {query.trim() === "" ? (
         <text>Start typing — results appear as you type. Enter opens a detail page.</text>
       ) : results.length === 0 ? (
-        <text>No results.</text>
+        searching ? null : <text>No results.</text>
       ) : (
         <box flexDirection="row">
           <box
