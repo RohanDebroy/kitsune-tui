@@ -1099,15 +1099,14 @@ export function SettingsScreen(props: {
     }
   }
   const focusLine = Math.max(0, lines.findIndex((l) => l.kind === "row" && l.index === selected));
-  const contentBudget = Math.max(5, height - 11);
+  const contentBudget = Math.max(5, height - 10);
   const overflow = lines.length > contentBudget;
-  const { slice: lineSlice, start: lineStart } = windowedSlice(lines, focusLine, overflow ? Math.max(5, height - 13) : lines.length);
+  const { slice: lineSlice, start: lineStart } = windowedSlice(lines, focusLine, overflow ? Math.max(5, height - 12) : lines.length);
   const lineEnd = lineStart + lineSlice.length;
   const overlayW = Math.min(76, Math.max(20, width - 6));
 
   return (
     <box flexDirection="column" padding={1}>
-      <text>Settings — ↑↓ choose · ←→/enter change · K/J reorder shelves (saved immediately)</text>
       {lineStart > 0 ? <text fg="#5b6a7a">▲ {lineStart} above</text> : null}
       {lineSlice.map((line) =>
         line.kind === "header" ? (
