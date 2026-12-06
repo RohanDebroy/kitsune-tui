@@ -113,12 +113,12 @@ test("mouse: click focuses row, click again opens; wheel steps one item", async 
   const setup = await renderSearch({ width: 100, height: 40 }, opened);
   try {
     expect(markerLine(setup)).toContain("Alpha Show");
-    await setup.mockMouse.click(10, 6); // second row block (Beta)
+    await setup.mockMouse.click(10, 9); // second row block (Beta; below bordered input + spacer)
     await setup.renderOnce();
     expect(markerLine(setup)).toContain("Beta Show");
     expect(opened).toEqual([]);
 
-    await setup.mockMouse.click(10, 6); // already focused -> open
+    await setup.mockMouse.click(10, 9); // already focused -> open
     await setup.renderOnce();
     expect(opened).toEqual([2]);
 

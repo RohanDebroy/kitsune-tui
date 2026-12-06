@@ -519,32 +519,35 @@ export function SearchScreen(props: {
   const showPreview = width >= 90 && preview !== null;
   const listW = width - 4 - (showPreview ? 42 : 0);
   const textW = Math.max(8, listW - 6);
-  // Content height: App chrome (7) + input row (1) + warning row when shown.
-  const listH = Math.max(4, height - 8 - (warning ? 1 : 0));
+  // Content height: App chrome (7) + bordered input block (3) + spacer (1) + warning row when shown.
+  const listH = Math.max(4, height - 11 - (warning ? 1 : 0));
   const visibleCount = Math.max(1, Math.floor(listH / 4));
   const { slice: resultSlice, start: resultStart } = windowedSlice(results, selected, visibleCount);
 
-  const previewPosterH = Math.min(18, Math.max(8, height - 16));
+  const previewPosterH = Math.min(18, Math.max(8, listH - 12));
   const previewPosterW = Math.round((previewPosterH * 4) / 3);
   const previewTitleLines = preview ? wrapLines(preview.name, 38, 2) : [];
-  const previewMetaLines = preview
-    ? wrapLines(
-        [preview.year ? String(preview.year) : "", preview.kind, preview.genres.join(", ")]
-          .filter(Boolean)
-          .join(" · "),
-        38,
-        3,
-      )
-    : [];
-  const previewFixedRows =
-    previewPosterH + 1 + previewTitleLines.length + previewMetaLines.length + (preview?.synopsis?.trim() ? 1 : 0) + 2;
+  const previewMetaText = preview
+    ? [preview.year ? String(preview.year) : "", preview.kind, preview.genres.join(", ")]
+        .filter(Boolean)
+        .join(" · ")
+    : "";
+  const previewMetaMax = Math.max(1, Math.min(3, listH - (previewPosterH + 1 + previewTitleLines.length + 2)));
+  const previewMetaLines = wrapLines(previewMetaText, 38, previewMetaMax);
   const previewSynLines = preview?.synopsis?.trim()
-    ? Math.max(0, Math.min(3, height - 8 - previewFixedRows))
+    ? Math.max(0, Math.min(3, listH - (previewPosterH + 1 + previewTitleLines.length + previewMetaLines.length + 2) - 1))
     : 0;
 
   return (
     <box flexDirection="column" paddingLeft={2} paddingRight={2}>
-      <box flexDirection="row">
+      <box
+        flexDirection="row"
+        border
+        borderStyle="single"
+        borderColor={props.focused ? "#4f8ff7" : "#2a3648"}
+        paddingLeft={1}
+        paddingRight={1}
+      >
         <text>Search: </text>
         <input
           focused={props.focused}
@@ -562,6 +565,7 @@ export function SearchScreen(props: {
         />
       </box>
       {warning ? <text>{warning}</text> : null}
+      <box height={1} />
       {query.trim() === "" ? (
         <text>Start typing — results appear as you type. Enter opens a detail page.</text>
       ) : results.length === 0 ? (
