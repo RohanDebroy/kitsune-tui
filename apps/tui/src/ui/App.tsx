@@ -274,7 +274,7 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
 
   return (
     <box flexDirection="column" width="100%" height="100%">
-      <box flexDirection="row" paddingLeft={1} height={1}>
+      <box flexDirection="row" paddingLeft={1} border={["bottom"]} borderStyle="single" borderColor="#1c2735">
         <text>ANIME-TUI </text>
         {TABS.map((tab) => (
           <text key={tab.name}>
@@ -295,7 +295,6 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
             service={props.services.home}
             images={props.services.images}
             protocol={imageProtocol}
-            posterSize={appSettings.posterSize}
             inputLocked={quitPrompt}
             onPlayCard={(card) => void handlePlayCard(card)}
             onOpenDetails={(titleId) => {
@@ -376,7 +375,19 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
         {state.helpOpen ? <HelpOverlay /> : null}
       </box>
       {toasts.length > 0 ? (
-        <box position="absolute" bottom={1} right={1} flexDirection="column" paddingLeft={1} paddingRight={1}>
+        <box
+          position="absolute"
+          bottom={2}
+          right={1}
+          width={Math.max(...toasts.map((t) => t.message.length + 6), 12)}
+          flexDirection="column"
+          paddingLeft={1}
+          paddingRight={1}
+          border
+          borderStyle="single"
+          borderColor="#2a3648"
+          backgroundColor="#0d1420"
+        >
           {toasts.map((t) => (
             <text key={t.id}>
               {t.kind === "error" ? "✗ " : t.kind === "done" ? "✓ " : "• "}
@@ -385,7 +396,7 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
           ))}
         </box>
       ) : null}
-      <box paddingLeft={1} height={1}>
+      <box paddingLeft={1} border={["top"]} borderStyle="single" borderColor="#1c2735">
         <text>{FOOTER_HINTS[screenName] ?? ""}</text>
       </box>
     </box>

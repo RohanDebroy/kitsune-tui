@@ -7,7 +7,7 @@ import { debounce, type SearchService } from "../services/search";
 import { DownloadService, type DownloadLiveProgress } from "../services/downloads";
 import type { DownloadListRow } from "@tui-stream/storage";
 import { type DetailsService, type DetailsView } from "../services/details";
-import type { HomeLoad, HomeService, ShelfCard } from "../services/home";
+import type { HomeLoad, HomeService, Shelf, ShelfCard } from "../services/home";
 import type { ImageProtocolMode, ImageService } from "../services/images";
 import { Poster } from "./poster";
 
@@ -23,13 +23,82 @@ export function windowedSlice<T>(items: T[], cursor: number, visible: number): {
   return { slice: items.slice(start, start + v), start };
 }
 
+export interface PosterSizeCells {
+  w: number;
+  h: number;
+}
+
+export interface HomePosterSizes {
+  feed: PosterSizeCells;
+  continueWatching: PosterSizeCells;
+  hero: PosterSizeCells;
+}
+
+/**
+ * Homepage poster cell sizes (2026-12-06 redesign): fixed true-2:3 sizes on tall
+ * terminals, proportionally shrunk (with floors) on short ones so hero + a shelf
+ * never clip at 80×24. Bases: feed 16×12, Continue Watching 18×14.
+ */
+export function homePosterSizes(height: number): Omit<HomePosterSizes, "hero"> {
+  const scale = Math.min(1, Math.max(0.6, (height - 10) / 26));
+  const sized = (baseW: number, baseH: number, floorW: number, floorH: number): PosterSizeCells => ({
+    w: Math.max(floorW, Math.ceil(baseW * scale)),
+    h: Math.max(floorH, Math.ceil(baseH * scale)),
+  });
+  return {
+    feed: sized(16, 12, 12, 9),
+    continueWatching: sized(18, 14, 12, 9),
+  };
+}
+
+/**
+ * Hero poster size derived AFTER the worst shelf block is known, so the invariant
+ * `heroPanel + worstShelfBlock + heroGap ≤ height − 4 (App chrome)` holds at every
+ * height — the hero yields before shelf content ever clips (review Critical fix).
+ * Panel chrome (border + padding) costs 4 rows; poster height clamps to [3, 15].
+ */
+export function heroPosterSize(height: number, worstBlockH: number, gapsOn: boolean): PosterSizeCells {
+  const panelBudget = height - 4 - worstBlockH - (gapsOn ? 1 : 0);
+  const h = Math.min(15, Math.max(3, panelBudget - 4));
+  return { w: Math.max(4, Math.round((h * 4) / 3)), h };
+}
+
 function truncate(s: string, n: number): string {
   return s.length > n ? `${s.slice(0, n - 1)}…` : s;
 }
 
-function progressBar(pct: number): string {
-  const f = Math.max(0, Math.min(10, Math.round(pct / 10)));
-  return `${"█".repeat(f)}${"░".repeat(10 - f)} ${pct}%`;
+/** Word-wrap to at most `maxLines` lines of ≤width chars; ellipsize the last line when cut. */
+export function wrapLines(s: string, width: number, maxLines: number): string[] {
+  const words = s.split(/\s+/).filter(Boolean);
+  const lines: string[] = [];
+  let cur = "";
+  let truncated = false;
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i]!;
+    if (cur.length === 0) {
+      if (w.length > width) lines.push(truncate(w, width));
+      else cur = w;
+    } else if (cur.length + 1 + w.length <= width) {
+      cur += ` ${w}`;
+    } else {
+      lines.push(cur);
+      if (lines.length === maxLines) {
+        truncated = true;
+        cur = "";
+        break;
+      }
+      cur = w;
+    }
+    if (i === words.length - 1 && cur.length > 0) {
+      lines.push(cur);
+      cur = "";
+    }
+  }
+  if (truncated && lines.length > 0) {
+    const last = lines[lines.length - 1]!;
+    lines[lines.length - 1] = last.length >= width ? `${last.slice(0, width - 1)}…` : `${last}…`;
+  }
+  return lines;
 }
 
 function pctBar(pct: number): string {
@@ -47,7 +116,6 @@ export function HomeScreen(props: {
   onOpenDetails?: (titleId: number) => void;
   images?: ImageService;
   protocol?: ImageProtocolMode;
-  posterSize?: Settings["posterSize"];
   /** True while a modal (quit prompt) owns the keyboard — screen keys are gated off. */
   inputLocked?: boolean;
 }) {
@@ -175,86 +243,176 @@ export function HomeScreen(props: {
     );
   }
 
-  const heroH = hero ? 8 : 2;
-  const posterH = props.posterSize === "small" ? 4 : props.posterSize === "large" ? 8 : 6;
-  const shelfBlock = posterH + 4; // title + poster + name + meta (+ slack)
-  const visibleShelves = Math.max(1, Math.floor(Math.max(8, height - heroH - 3) / shelfBlock));
-  const { slice: shelfSlice, start: shelfStart } = windowedSlice(shelves, Math.max(0, effShelf), visibleShelves);
-  const visibleCards = Math.max(1, Math.floor(width / 16));
+  const sizes = homePosterSizes(height);
+  const gapsOn = height >= 34; // decorative spacing rows only when the budget allows
+  // Shelf block heights: header + gap + poster + title + meta (+ progress bar row when any card has progress).
+  const posterFor = (shelfId: string): PosterSizeCells =>
+    shelfId === "continue-watching" ? sizes.continueWatching : sizes.feed;
+  const blockH = (shelf: Shelf): number =>
+    1 + (gapsOn ? 1 : 0) + posterFor(shelf.id).h + 1 + 1 + (shelf.cards.some((c) => c.progressPct !== null) ? 1 : 0);
+  const worstBlockH = shelves.reduce((m, s) => Math.max(m, blockH(s)), 0);
+  const heroDims = heroPosterSize(height, worstBlockH, gapsOn);
+  const heroH = hero ? heroDims.h + 4 : 0;
+  // Fit a window of shelves containing the focused one into the content box
+  // (terminal height minus App chrome: header+rule and footer+rule = 4 rows,
+  // minus hero panel/gap and the in-flow toast row when shown),
+  // expanding downward first, then upward, then downward again.
+  const innerH = Math.max(1, height - 4 - heroH - (hero && gapsOn ? 1 : 0) - (toast ? 1 : 0));
+  let shelfStart = 0;
+  let shelfEnd = Math.min(1, shelves.length);
+  if (shelves.length > 0) {
+    const eff = Math.max(0, Math.min(effShelf, shelves.length - 1));
+    let lo = eff;
+    let hi = eff + 1;
+    let used = blockH(shelves[eff]!);
+    const grow = (idx: number, dir: 1 | -1): boolean => {
+      const cost = 1 + blockH(shelves[idx]!); // +1 divider between shelves
+      if (used + cost > innerH) return false;
+      used += cost;
+      if (dir === 1) hi++;
+      else lo--;
+      return true;
+    };
+    let grew = true;
+    while (grew) {
+      grew = false;
+      if (hi < shelves.length && grow(hi, 1)) grew = true;
+      if (lo > 0 && grow(lo - 1, -1)) grew = true;
+    }
+    shelfStart = lo;
+    shelfEnd = hi;
+  }
+  const shelfSlice = shelves.slice(shelfStart, shelfEnd);
 
   return (
-    <box flexDirection="column" padding={1}>
+    <box flexDirection="column" paddingLeft={2} paddingRight={2}>
       {hero ? (
-        <box flexDirection="column" border borderStyle="single" paddingLeft={1} height={6}>
-          <box flexDirection="row">
-            <box flexDirection="column" flexGrow={1}>
-              <text>
-                {effShelf === -1 ? "▶ " : "  "}
-                {hero.titleName}
-              </text>
-              <text>
-                EP{hero.episodeLabel} · {hero.kind}
-                {hero.genres.length > 0 ? ` · ${hero.genres.join(", ")}` : ""}
-              </text>
-              <text>
-                ▶ Play EP{hero.episodeLabel} · {hero.inWatchlist ? "✓ Watchlist (a removes)" : "+ Watchlist (a)"} · i info
+        <box
+          flexDirection="row"
+          border
+          borderStyle="single"
+          borderColor={effShelf === -1 ? "#2a3648" : "#1c2735"}
+          padding={1}
+          gap={2}
+          height={heroDims.h + 4}
+        >
+          <box flexDirection="column" flexGrow={1} justifyContent="center">
+            <text {...(effShelf === -1 ? {} : { fg: "#8b98a9" })}>
+              {truncate(hero.titleName, Math.max(8, width - heroDims.w - 10))}
+            </text>
+            <text {...(effShelf === -1 ? {} : { fg: "#8b98a9" })}>
+              {truncate(
+                `EP${hero.episodeLabel}${hero.year ? ` · ${hero.year}` : ""} · ${hero.kind}${hero.genres.length > 0 ? ` · ${hero.genres.join(", ")}` : ""}`,
+                Math.max(8, width - heroDims.w - 10),
+              )}
+            </text>
+            {hero.synopsis?.trim() && heroDims.h > 3 ? (
+              <>
+                {wrapLines(
+                  hero.synopsis.trim(),
+                  Math.max(8, width - heroDims.w - 10),
+                  Math.min(2, Math.max(1, heroDims.h - 3)),
+                ).map((line, i) => (
+                  <text key={i} fg="#7d8ca3">
+                    {line}
+                  </text>
+                ))}
+              </>
+            ) : null}
+            <box flexDirection="row" gap={1}>
+              <box backgroundColor={effShelf === -1 ? "#d6deeb" : "#2a3648"}>
+                <text fg={effShelf === -1 ? "#0b0e13" : "#8b98a9"}>▶ Play EP{hero.episodeLabel}</text>
+              </box>
+              <text fg="#8b98a9">
+                {hero.inWatchlist ? "✓ Watchlist (a removes)" : "+ Watchlist (a)"} · i info
               </text>
             </box>
-            {hero.poster && props.images ? (
-              <Poster service={props.images} url={hero.poster} width={10} height={4} protocol={props.protocol ?? null} label={hero.kind} />
-            ) : null}
           </box>
+          {hero.poster && props.images ? (
+            <Poster
+              service={props.images}
+              url={hero.poster}
+              width={heroDims.w}
+              height={heroDims.h}
+              protocol={props.protocol ?? null}
+              label={hero.kind}
+            />
+          ) : (
+            <box width={heroDims.w} height={heroDims.h} />
+          )}
         </box>
       ) : null}
-      {shelfStart > 0 ? <text>▲ {shelfStart} shelves above</text> : null}
+      {hero && gapsOn ? <box height={1} /> : null}
       {shelfSlice.map((shelf, idx) => {
         const shelfIdx = shelfStart + idx;
+        const dims = posterFor(shelf.id);
         const cursor = cardCursorFor(shelf.id, shelf.cards.length);
+        const fitCards = Math.max(1, Math.floor((width - 4) / (dims.w + 1)));
+        // Reserve one cell for the › overflow marker when cards remain right.
+        const visibleCards = shelf.cards.length > fitCards ? Math.max(1, fitCards - 1) : fitCards;
         const { slice: cards, start: cardStart } = windowedSlice(shelf.cards, cursor, visibleCards);
+        const shelfFocused = shelfIdx === effShelf;
+        const headerHints =
+          `${idx === 0 && shelfStart > 0 ? " · ↑ more above" : ""}` +
+          `${idx === shelfSlice.length - 1 && shelfEnd < shelves.length ? " · ↓ more shelves" : ""}`;
         return (
           <box key={shelf.id} flexDirection="column">
-            <text>
-              {shelfIdx === effShelf ? "▸ " : "  "}
-              {shelf.title}
+            {idx > 0 ? <text fg="#1c2735">{"─".repeat(Math.max(1, width - 4))}</text> : null}
+            <text fg={shelfFocused ? "#ffffff" : "#8b98a9"}>
+              {shelfFocused ? "▸ " : "  "}
+              {shelf.title} · {shelf.cards.length}
+              {headerHints}
             </text>
+            {gapsOn ? <box height={1} /> : null}
             <box flexDirection="row">
               {cards.map((card, cIdx) => {
                 const i = cardStart + cIdx;
-                const focused = shelfIdx === effShelf && i === cursor;
+                const focused = shelfFocused && i === cursor;
+                const textFg = focused ? "#ffffff" : "#8b98a9";
+                const filled =
+                  card.progressPct !== null
+                    ? Math.max(0, Math.min(dims.w, Math.round((dims.w * card.progressPct) / 100)))
+                    : 0;
                 return (
-                  <box
-                    key={`${card.titleId}-${card.playableId ?? "next"}`}
-                    width={14}
-                    paddingRight={1}
-                    {...(focused ? { backgroundColor: "#264f78" } : {})}
-                  >
+                  <box key={`${card.titleId}-${card.playableId ?? "next"}`} width={dims.w + 1} paddingRight={1}>
                     {props.images ? (
                       <Poster
                         service={props.images}
                         url={card.poster}
-                        width={12}
-                        height={posterH}
+                        width={dims.w}
+                        height={dims.h}
                         protocol={props.protocol ?? null}
                         label={card.badge ?? card.kind}
                       />
                     ) : (
-                      <box width={12} height={3} justifyContent="center">
+                      <box width={dims.w} height={dims.h} justifyContent="center" alignItems="center">
                         <text>{card.badge ?? card.kind}</text>
                       </box>
                     )}
-                    <text>{truncate(card.titleName, 14)}</text>
-                    <text>{card.progressPct !== null ? progressBar(card.progressPct) : (card.badge ?? card.kind)}</text>
+                    <text fg={textFg}>
+                      {focused ? "▶ " : ""}
+                      {truncate(card.titleName, dims.w - (focused ? 2 : 0))}
+                    </text>
+                    <text fg={textFg}>
+                      {truncate(
+                        `${card.badge ? `[${card.badge}] ` : ""}${card.progressPct !== null ? `${card.progressPct}%` : card.kind}`,
+                        dims.w,
+                      )}
+                    </text>
+                    {card.progressPct !== null ? (
+                      <text fg="#3fb68b">
+                        {"█".repeat(filled)}
+                        {"░".repeat(Math.max(0, dims.w - filled))}
+                      </text>
+                    ) : null}
                   </box>
                 );
               })}
-              {cardStart + cards.length < shelf.cards.length ? <text>▶</text> : null}
+              {cardStart + cards.length < shelf.cards.length ? <text fg="#8b98a9">›</text> : null}
             </box>
           </box>
         );
       })}
-      {shelfStart + shelfSlice.length < shelves.length ? (
-        <text>▼ {shelves.length - (shelfStart + shelfSlice.length)} shelves below</text>
-      ) : null}
       {toast ? <text>{toast}</text> : null}
     </box>
   );
@@ -484,13 +642,11 @@ export function QueueScreen(props: {
 }
 
 const WATCHED_VALUES = [80, 85, 90, 95, 100];
-const POSTER_SIZES: Settings["posterSize"][] = ["small", "medium", "large"];
 
-export type SettingsRowKey = "autoplayNext" | "watchedAtPct" | "posterSize" | "imageMode" | "showBanner";
+export type SettingsRowKey = "autoplayNext" | "watchedAtPct" | "imageMode" | "showBanner";
 export const SETTINGS_ROWS: { key: SettingsRowKey; label: string }[] = [
   { key: "autoplayNext", label: "Autoplay next" },
   { key: "watchedAtPct", label: "Mark watched at" },
-  { key: "posterSize", label: "Poster size" },
   { key: "imageMode", label: "Image mode" },
   { key: "showBanner", label: "Show banner" },
 ];
@@ -506,11 +662,6 @@ export function cycleSetting(current: Settings, key: SettingsRowKey, dir: 1 | -1
       const idx = Math.max(0, WATCHED_VALUES.indexOf(current.watchedAtPct));
       const next = WATCHED_VALUES[(idx + dir + WATCHED_VALUES.length) % WATCHED_VALUES.length]!;
       return { watchedAtPct: next };
-    }
-    case "posterSize": {
-      const idx = Math.max(0, POSTER_SIZES.indexOf(current.posterSize));
-      const next = POSTER_SIZES[(idx + dir + POSTER_SIZES.length) % POSTER_SIZES.length]!;
-      return { posterSize: next };
     }
     case "imageMode": {
       const idx = Math.max(0, IMAGE_MODES.indexOf(current.imageMode));
@@ -528,8 +679,6 @@ function formatRow(key: SettingsRowKey, settings: Settings): string {
       return settings.autoplayNext ? "on" : "off";
     case "watchedAtPct":
       return `${settings.watchedAtPct}%`;
-    case "posterSize":
-      return settings.posterSize;
     case "imageMode":
       return settings.imageMode;
     case "showBanner":

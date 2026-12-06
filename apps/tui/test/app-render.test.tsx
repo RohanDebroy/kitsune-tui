@@ -135,6 +135,7 @@ test("pressing '?' shows the help overlay; pressing '4' opens settings with pers
     expect(frame).toContain("Image mode");
     expect(frame).toContain("Show banner");
     expect(frame).toContain("Clear image cache"); // clear-cache action row
+    expect(frame).not.toContain("Poster size"); // retired setting (homepage redesign)
   } finally {
     setup.renderer.destroy();
   }
@@ -666,8 +667,8 @@ test("Settings: K/J reorder shelves (bounds no-op); Clear feed cache empties fee
     await setup.renderOnce();
     expect(setup.captureCharFrame()).toContain("Clear feed cache");
 
-    // 5 setting rows precede shelf rows; first shelf = Continue Watching.
-    for (let i = 0; i < 5; i++) setup.mockInput.pressArrow("down");
+    // 4 setting rows precede shelf rows; first shelf = Continue Watching.
+    for (let i = 0; i < 4; i++) setup.mockInput.pressArrow("down");
     await setup.renderOnce();
     setup.mockInput.pressKey("K"); // already first → no-op
     await setup.renderOnce();
@@ -683,8 +684,8 @@ test("Settings: K/J reorder shelves (bounds no-op); Clear feed cache empties fee
       "continue-watching",
     ]);
 
-    // Navigate to the last row (Clear feed cache): 15 rows total; selection followed the
-    // moved shelf to index 6, so 8 downs reach the final row.
+    // Navigate to the last row (Clear feed cache): 14 rows total; selection followed the
+    // moved shelf to index 5, so 8 downs reach the final row.
     for (let i = 0; i < 8; i++) setup.mockInput.pressArrow("down");
     await setup.renderOnce();
     setup.mockInput.pressEnter();
@@ -771,7 +772,6 @@ test("toasts overlay content instead of reflowing layout", async () => {
     const LABELS = [
       "Autoplay next",
       "Mark watched at",
-      "Poster size",
       "Image mode",
       "Show banner",
       "Continue Watching",
@@ -780,7 +780,7 @@ test("toasts overlay content instead of reflowing layout", async () => {
       "Latest Release",
     ];
     const visibleBefore = LABELS.filter((l) => before.includes(l));
-    expect(visibleBefore.length).toBeGreaterThan(3);
+    expect(visibleBefore.length).toBeGreaterThanOrEqual(3);
 
     services.toasts.push("info", "overlay sentinel toast");
     await setup.renderOnce();
@@ -791,5 +791,64 @@ test("toasts overlay content instead of reflowing layout", async () => {
     expect(visibleAfter.length).toBeGreaterThanOrEqual(visibleBefore.length);
   } finally {
     setup.renderer.destroy();
+  }
+});
+
+// --- Homepage redesign Task 2: header/footer rules ---
+
+test("header and footer are framed by rule lines", async () => {
+  const setup = await testRender(<App services={makeServices()} onQuit={() => {}} />, { width: 80, height: 24 });
+  try {
+    await setup.renderOnce();
+    const ruleLines = setup.captureCharFrame().split("\n").filter((l) => /^─{10,}\s*$/.test(l));
+    expect(ruleLines.length).toBeGreaterThanOrEqual(2); // one under tabs, one above footer hints
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+// --- Homepage fix pass: App-composed cockpit (chrome-aware fit at short heights) ---
+
+test("App at 80x24/30/36: hero + first shelf card + meta fit inside the real chrome", async () => {
+  for (const height of [24, 30, 36]) {
+    const services = makeServices((db) => {
+      const titles = new TitleRepo(db);
+      const playables = new PlayableRepo(db);
+      const progress = new ProgressRepo(db);
+      const watchlist = new WatchlistRepo(db);
+      const a = titles.upsertByProviderRef("lucifer-donghua", { kind: "anime", name: "Progress Show", externalId: "https://x/progress-show" });
+      const b = titles.upsertByProviderRef("lucifer-donghua", { kind: "anime", name: "Watchlist Show", externalId: "https://x/watchlist-show" });
+      const seed = (titleId: number, n: number) => {
+        playables.replaceForTitle(
+          titleId,
+          "lucifer-donghua",
+          Array.from({ length: n }, (_, i) => ({ externalRef: `https://x/t${titleId}-ep-${i + 1}/`, label: String(i + 1), number: i + 1 })),
+        );
+        return playables.listForTitle(titleId);
+      };
+      const epsA = seed(a.id, 3);
+      seed(b.id, 2);
+      progress.upsert(a.id, epsA[1]!.id, 600, 1200);
+      watchlist.add(b.id);
+      db.query("UPDATE title SET updated_at = '2999-01-01 00:00:00' WHERE id = ?").run(b.id);
+    });
+    const setup = await testRender(<App services={services} onQuit={() => {}} />, { width: 80, height });
+    try {
+      await setup.renderOnce();
+      await new Promise((r) => setTimeout(r, 120));
+      await setup.renderOnce();
+      const frame = setup.captureCharFrame();
+      expect(frame, `height ${height}`).toContain("Continue Watching · 1");
+      expect(frame, `height ${height}`).toContain("Progress Sh"); // CW card title (ellipsized at floor)
+      expect(frame, `height ${height}`).toContain("50%"); // CW meta visible (not clipped)
+
+      setup.mockInput.pressArrow("down"); // focus CW shelf + first card
+      await setup.renderOnce();
+      const focused = setup.captureCharFrame();
+      const markerLine = focused.split("\n").find((l) => l.includes("▶") && l.includes("Progress"));
+      expect(markerLine, `height ${height}`).toBeTruthy();
+    } finally {
+      setup.renderer.destroy();
+    }
   }
 });

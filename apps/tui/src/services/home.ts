@@ -38,6 +38,8 @@ export interface HeroPick {
   episodeLabel: string;
   playableId: number | null;
   inWatchlist: boolean;
+  synopsis: string | null;
+  year: number | null;
 }
 
 export interface HomeLoad {
@@ -58,6 +60,8 @@ interface Candidate {
   playableId: number;
   episodeLabel: string;
   activity: string;
+  synopsis: string | null;
+  year: number | null;
 }
 
 /**
@@ -237,6 +241,8 @@ export class HomeService {
         playableId: newest.id,
         episodeLabel: newest.label,
         activity: progressRow?.updatedAt ?? title.updatedAt,
+        synopsis: title.synopsis,
+        year: title.year,
       });
     }
     candidates.sort((a, b) => (a.activity < b.activity ? 1 : a.activity > b.activity ? -1 : 0));
@@ -262,20 +268,25 @@ export class HomeService {
         episodeLabel: top.episodeLabel,
         playableId: top.playableId,
         inWatchlist: watchlistSet.has(top.titleId),
+        synopsis: top.synopsis,
+        year: top.year,
       };
     }
     const firstFeed = shelves.find((s) => s.source === "feed");
     const card = firstFeed?.cards[0];
     if (!card) return null;
+    const feedTitle = this.#titles.get(card.titleId);
     return {
       titleId: card.titleId,
       titleName: card.titleName,
       kind: card.kind,
       poster: card.poster,
-      genres: this.#titles.get(card.titleId)?.genres ?? [],
+      genres: feedTitle?.genres ?? [],
       episodeLabel: card.badge ?? "",
       playableId: null,
       inWatchlist: watchlistSet.has(card.titleId),
+      synopsis: feedTitle?.synopsis ?? null,
+      year: feedTitle?.year ?? null,
     };
   }
 }

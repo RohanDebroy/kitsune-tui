@@ -17,7 +17,7 @@ test("get() returns defaults on empty DB", () => {
   const s = repo.get();
   expect(s.autoplayNext).toBe(true);
   expect(s.watchedAtPct).toBe(90);
-  expect(s.posterSize).toBe("medium");
+  expect("posterSize" in s).toBe(false); // retired field (homepage redesign)
   expect(s.imageMode).toBe("auto");
   expect(s.cacheLimitMb).toBe(500);
   expect(s.showBanner).toBe(true);
@@ -33,7 +33,7 @@ test("set() persists across a reopened DB", () => {
   const s = new SettingsRepo(db2).get();
   expect(s.watchedAtPct).toBe(85);
   expect(s.autoplayNext).toBe(false);
-  expect(s.posterSize).toBe("medium"); // untouched fields keep defaults
+  expect(s.imageMode).toBe("auto"); // untouched fields keep defaults
   db2.close();
 });
 
@@ -60,7 +60,7 @@ test("invalid enum values fall back to defaults", () => {
     "app",
     JSON.stringify({ posterSize: "huge", imageMode: "telepathy" }),
   );
-  expect(repo.get().posterSize).toBe("medium");
+  expect("posterSize" in repo.get()).toBe(false); // legacy key ignored, not carried
   expect(repo.get().imageMode).toBe("auto");
 });
 
@@ -70,7 +70,7 @@ test("a null or unparseable settings blob falls back to defaults (app must still
   for (const blob of ["null", "not json at all", "[1,2]", "42"]) {
     db.query("INSERT OR REPLACE INTO settings(key, value) VALUES(?, ?)").run("app", blob);
     expect(repo.get().watchedAtPct).toBe(90);
-    expect(repo.get().posterSize).toBe("medium");
+    expect("posterSize" in repo.get()).toBe(false);
   }
 });
 
@@ -81,4 +81,20 @@ test("set() persists the sanitized merge, not the raw patch", () => {
   const raw = db.query<{ value: string }, [string]>("SELECT value FROM settings WHERE key = ?").get("app")?.value ?? "";
   expect((JSON.parse(raw) as { watchedAtPct: number }).watchedAtPct).toBe(100);
   expect(repo.get().watchedAtPct).toBe(100);
+});
+
+test("legacy stored posterSize key is tolerated on read and dropped on write", () => {
+  const { repo } = freshRepo();
+  const db = (repo as unknown as { db: import("bun:sqlite").Database }).db;
+  db.query("INSERT OR REPLACE INTO settings(key, value) VALUES(?, ?)").run(
+    "app",
+    JSON.stringify({ posterSize: "large", watchedAtPct: 85 }),
+  );
+  const s = repo.get();
+  expect(s.watchedAtPct).toBe(85);
+  expect("posterSize" in s).toBe(false);
+
+  repo.set({ autoplayNext: false });
+  const raw = db.query<{ value: string }, [string]>("SELECT value FROM settings WHERE key = ?").get("app")?.value ?? "";
+  expect(raw).not.toContain("posterSize");
 });
