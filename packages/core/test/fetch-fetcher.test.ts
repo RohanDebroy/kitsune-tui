@@ -69,3 +69,8 @@ test("timeout aborts a hanging server -> NetworkError", async () => {
     server.stop(true);
   }
 });
+
+test("invalid URL surfaces as NetworkError, not a raw TypeError", async () => {
+  const fetcher = new FetchFetcher();
+  await expect(fetcher.get("not a url")).rejects.toBeInstanceOf(NetworkError);
+});

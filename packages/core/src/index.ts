@@ -3,6 +3,8 @@ export * from "./challenge";
 export * from "./domain";
 export * from "./errors";
 export * from "./net";
+export * from "./net-browser";
+export * from "./net-resilient";
 export * from "./provider";
 export * from "./providers/episodes";
 export * from "./providers/home";
