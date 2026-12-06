@@ -7,7 +7,9 @@ import { createRoot } from "@opentui/react";
 import { Aggregator, BrowserFetcher, FetchFetcher, Registry, ResilientFetcher, type Fetcher } from "@tui-stream/core";
 import { createLuciferProvider } from "@tui-stream/provider-lucifer";
 import {
+  acquireDbLock,
   DEFAULT_DB_PATH,
+  type DbLockHandle,
   DownloadRepo,
   FeedCacheRepo,
   openDb,
@@ -123,8 +125,11 @@ export async function runTui(): Promise<void> {
   let db: Database | undefined;
   let renderer: CliRenderer | undefined;
   let toastsToDispose: ToastService | undefined;
+  let instanceLock: DbLockHandle | undefined;
   try {
-    db = openDb(process.env.TUI_STREAM_DB ?? DEFAULT_DB_PATH);
+    const dbPath = process.env.TUI_STREAM_DB ?? DEFAULT_DB_PATH;
+    instanceLock = acquireDbLock(dbPath);
+    db = openDb(dbPath);
     runMigrations(db);
 
     const built = buildServices(db);
@@ -160,6 +165,7 @@ export async function runTui(): Promise<void> {
   } finally {
     toastsToDispose?.dispose();
     db?.close();
+    instanceLock?.release();
   }
 }
 
