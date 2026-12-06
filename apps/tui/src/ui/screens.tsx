@@ -828,12 +828,13 @@ export function QueueScreen(props: {
 
 const WATCHED_VALUES = [80, 85, 90, 95, 100];
 
-export type SettingsRowKey = "autoplayNext" | "watchedAtPct" | "imageMode" | "showBanner";
+export type SettingsRowKey = "autoplayNext" | "watchedAtPct" | "imageMode";
+// Note: "showBanner" retired — Details no longer has a banner strip; the
+// persisted Settings.showBanner field stays tolerated by sanitizeSettings.
 export const SETTINGS_ROWS: { key: SettingsRowKey; label: string }[] = [
   { key: "autoplayNext", label: "Autoplay next" },
   { key: "watchedAtPct", label: "Mark watched at" },
   { key: "imageMode", label: "Image mode" },
-  { key: "showBanner", label: "Show banner" },
 ];
 
 const IMAGE_MODES: Settings["imageMode"][] = ["auto", "kitty", "sixel", "iterm2", "blocks", "off"];
@@ -853,8 +854,6 @@ export function cycleSetting(current: Settings, key: SettingsRowKey, dir: 1 | -1
       const next = IMAGE_MODES[(idx + dir + IMAGE_MODES.length) % IMAGE_MODES.length]!;
       return { imageMode: next };
     }
-    case "showBanner":
-      return { showBanner: !current.showBanner };
   }
 }
 
@@ -866,8 +865,6 @@ function formatRow(key: SettingsRowKey, settings: Settings): string {
       return `${settings.watchedAtPct}%`;
     case "imageMode":
       return settings.imageMode;
-    case "showBanner":
-      return settings.showBanner ? "on" : "off";
   }
 }
 
@@ -974,7 +971,7 @@ export function SettingsScreen(props: {
   );
 }
 
-/** Details + episode list: DB-first render, background refresh when stale. Poster + banner (b toggles). */
+/** Details + episode chip grid: DB-first render, background refresh when stale. Poster-left panel, no banner. */
 export function DetailsScreen(props: {
   service: DetailsService;
   titleId: number;

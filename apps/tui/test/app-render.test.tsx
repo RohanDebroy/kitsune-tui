@@ -134,7 +134,7 @@ test("pressing '?' shows the help overlay; pressing '4' opens settings with pers
     expect(frame).toContain("85%"); // persisted watchedAtPct seeded in makeServices
     expect(frame).toContain("Latest Release"); // shelf toggle row
     expect(frame).toContain("Image mode");
-    expect(frame).toContain("Show banner");
+    expect(frame).not.toContain("Show banner"); // retired (Details banner removed); field tolerated in storage
     expect(frame).toContain("Clear image cache"); // clear-cache action row
     expect(frame).not.toContain("Poster size"); // retired setting (homepage redesign)
   } finally {
@@ -668,8 +668,8 @@ test("Settings: K/J reorder shelves (bounds no-op); Clear feed cache empties fee
     await setup.renderOnce();
     expect(setup.captureCharFrame()).toContain("Clear feed cache");
 
-    // 4 setting rows precede shelf rows; first shelf = Continue Watching.
-    for (let i = 0; i < 4; i++) setup.mockInput.pressArrow("down");
+    // 3 setting rows precede shelf rows; first shelf = Continue Watching.
+    for (let i = 0; i < 3; i++) setup.mockInput.pressArrow("down");
     await setup.renderOnce();
     setup.mockInput.pressKey("K"); // already first → no-op
     await setup.renderOnce();
@@ -685,8 +685,8 @@ test("Settings: K/J reorder shelves (bounds no-op); Clear feed cache empties fee
       "continue-watching",
     ]);
 
-    // Navigate to the last row (Clear feed cache): 14 rows total; selection followed the
-    // moved shelf to index 5, so 8 downs reach the final row.
+    // Navigate to the last row (Clear feed cache): 13 rows total; selection followed the
+    // moved shelf to index 4, so 8 downs reach the final row.
     for (let i = 0; i < 8; i++) setup.mockInput.pressArrow("down");
     await setup.renderOnce();
     setup.mockInput.pressEnter();
@@ -774,7 +774,6 @@ test("toasts overlay content instead of reflowing layout", async () => {
       "Autoplay next",
       "Mark watched at",
       "Image mode",
-      "Show banner",
       "Continue Watching",
       "New Episodes",
       "My Watchlist",
