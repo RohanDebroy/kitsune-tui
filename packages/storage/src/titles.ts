@@ -14,6 +14,7 @@ export interface TitleRow {
   banner: string | null;
   genres: string[];
   status: string | null;
+  detailsFetchedAt: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -30,6 +31,7 @@ interface TitleDbRow {
   banner: string | null;
   genres: string;
   status: string | null;
+  details_fetched_at: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -56,12 +58,13 @@ function toTitleRow(r: TitleDbRow): TitleRow {
     banner: r.banner,
     genres: parseStringArray(r.genres),
     status: r.status,
+    detailsFetchedAt: r.details_fetched_at,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   };
 }
 
-const TITLE_COLUMNS = "id, kind, name, match_key, aliases, year, synopsis, poster, banner, genres, status, created_at, updated_at";
+const TITLE_COLUMNS = "id, kind, name, match_key, aliases, year, synopsis, poster, banner, genres, status, details_fetched_at, created_at, updated_at";
 
 export class TitleRepo {
   constructor(readonly db: Database) {}
@@ -126,6 +129,24 @@ export class TitleRepo {
       .get(key);
     return row ? toTitleRow(row) : null;
   }
+
+  findByProviderRef(provider: string, externalId: string): TitleRow | null {
+    const row = this.db
+      .query<TitleDbRow, [string, string]>(
+        `SELECT t.id, t.kind, t.name, t.match_key, t.aliases, t.year, t.synopsis, t.poster, t.banner,
+                t.genres, t.status, t.details_fetched_at, t.created_at, t.updated_at
+         FROM title t JOIN provider_ref r ON r.title_id = t.id
+         WHERE r.provider = ? AND r.external_id = ? LIMIT 1`,
+      )
+      .get(provider, externalId);
+    return row ? toTitleRow(row) : null;
+  }
+
+  setDetailsFetchedAt(id: number, iso: string): void {
+    this.db
+      .query("UPDATE title SET details_fetched_at = ?, updated_at = datetime('now') WHERE id = ?")
+      .run(iso, id);
+  }
 }
 
 export interface ProviderRefRow {
@@ -164,35 +185,44 @@ export interface PlayableRow {
   label: string;
   number: number | null;
   name: string | null;
+  fetchedAt: string | null;
 }
 
 export class PlayableRepo {
   constructor(readonly db: Database) {}
 
-  /** Replace the cached episode list for (title, provider) atomically. */
-  replaceForTitle(titleId: number, provider: string, items: PlayableDTO[]): void {
-    const tx = this.db.transaction((tid: number, prov: string, list: PlayableDTO[]) => {
+  /** Replace the cached episode list for (title, provider) atomically, stamping fetched_at on every row. */
+  replaceForTitle(titleId: number, provider: string, items: PlayableDTO[], fetchedAtIso: string = new Date().toISOString()): void {
+    const tx = this.db.transaction((tid: number, prov: string, list: PlayableDTO[], stamp: string) => {
       this.db.query("DELETE FROM playable WHERE title_id = ? AND provider = ?").run(tid, prov);
       const insert = this.db.query(
-        "INSERT INTO playable(title_id, provider, external_ref, label, number, name) VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO playable(title_id, provider, external_ref, label, number, name, fetched_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
       );
       for (const item of list) {
-        insert.run(tid, prov, item.externalRef, item.label, item.number ?? null, item.name ?? null);
+        insert.run(tid, prov, item.externalRef, item.label, item.number ?? null, item.name ?? null, stamp);
       }
     });
-    tx(titleId, provider, items);
+    tx(titleId, provider, items, fetchedAtIso);
+  }
+
+  /** Newest fetched_at among the title's playables, or null when none are cached. */
+  latestFetchedAt(titleId: number): string | null {
+    const row = this.db
+      .query<{ v: string | null }, [number]>("SELECT MAX(fetched_at) AS v FROM playable WHERE title_id = ?")
+      .get(titleId);
+    return row?.v ?? null;
   }
 
   listForTitle(titleId: number): PlayableRow[] {
     return this.db
       .query<
-        { id: number; external_ref: string; label: string; number: number | null; name: string | null },
+        { id: number; external_ref: string; label: string; number: number | null; name: string | null; fetched_at: string | null },
         [number]
       >(
-        `SELECT id, external_ref, label, number, name FROM playable
+        `SELECT id, external_ref, label, number, name, fetched_at FROM playable
          WHERE title_id = ? ORDER BY number IS NULL, number, id`,
       )
       .all(titleId)
-      .map((r) => ({ id: r.id, externalRef: r.external_ref, label: r.label, number: r.number, name: r.name }));
+      .map((r) => ({ id: r.id, externalRef: r.external_ref, label: r.label, number: r.number, name: r.name, fetchedAt: r.fetched_at }));
   }
 }

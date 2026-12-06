@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
 /** Current schema version; bump + add a migration step in runMigrations when tables change. */
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 /** Default DB location (spec §4). Env `TUI_STREAM_DB` override is applied by the caller (main). */
 export const DEFAULT_DB_PATH = join(homedir(), ".local", "share", "tui-stream", "app.db");
@@ -19,7 +19,7 @@ export function openDb(path: string): Database {
   return db;
 }
 
-const MIGRATION_V1 = `
+export const MIGRATION_V1_SQL = `
 CREATE TABLE IF NOT EXISTS settings (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -117,6 +117,12 @@ CREATE TABLE IF NOT EXISTS downloads (
 );
 `;
 
+/** v2 (Phase 2): freshness timestamps for details/playables TTL (spec §3.4). Additive only. */
+export const MIGRATION_V2_SQL = `
+ALTER TABLE title ADD COLUMN details_fetched_at TEXT;
+ALTER TABLE playable ADD COLUMN fetched_at TEXT;
+`;
+
 /**
  * Idempotent migrations. Re-running on an existing DB preserves data (`CREATE TABLE IF NOT EXISTS`).
  * Throws if the DB was written by a newer schema version than this build understands.
@@ -138,7 +144,10 @@ export function runMigrations(db: Database): void {
     existing = parsed;
   }
   if (existing < 1) {
-    db.exec(MIGRATION_V1);
+    db.exec(MIGRATION_V1_SQL);
+  }
+  if (existing < 2) {
+    db.exec(MIGRATION_V2_SQL);
   }
   db.query("INSERT OR REPLACE INTO settings(key, value) VALUES('schema_version', ?)").run(String(SCHEMA_VERSION));
 }
