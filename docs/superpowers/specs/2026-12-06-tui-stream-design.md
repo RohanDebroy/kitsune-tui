@@ -23,8 +23,21 @@ A Netflix-style terminal streaming app: Home is for watching (Enter plays), Sear
 
 ### Non-goals (v1)
 
-- AniList/Jikan metadata (synopsis, scores, banner art, trailers, characters, gallery) — deferred until a metadata provider is added.
+- AniList/Jikan metadata (synopsis, scores, banner art, trailers, characters, gallery) — deferred until a metadata provider is added. **Planned (deferred 2026-12-07, see "Deferred: AniList enrichment" below).**
 - MAL/AniList list sync (plan §8 already defers this).
+- In-terminal video (`--vo=kitty/sixel`) — opt-in experiment at most, never default.
+- Search facet filters (status/year/genre) — Lucifer data has no such facets; pagination instead.
+- Any source-specific code in the app shell — the app ships knowing only the `Provider` contract.
+
+### Deferred: AniList metadata enrichment (planned 2026-12-07, not yet implemented)
+
+Verified live 2026-12-07: AniList GraphQL (`https://graphql.anilist.co`) needs no API key for public queries. `Media(search: "The Great Ruler", type: ANIME)` returns id 134088 with English `description`, `seasonYear`, `genres`, `averageScore`, `episodes`, `bannerImage` — clean superset of what Lucifer pages carry (Lucifer does have a per-anime Synopsis block, but we don't parse it; AniList English text is better).
+
+Planned approach when picked up:
+- Small metadata client (separate from the stream `Provider` registry): search by derived title query, verify match by normalized English/romaji title + seasonYear (±1) — season mismatches are the main risk (S1/S2 are separate AniList entries).
+- Persist match in `provider_ref` (`provider="anilist"`, `external_id` = AniList id) so each title is matched once; store `synopsis` (HTML-stripped), `year`, `genres`, `banner`; `averageScore` needs a schema v4 column (`title.score`).
+- Trigger: fire-and-forget on DetailsService refresh (same pattern as stale refresh); failures silent, never block streaming. Display: synopsis in Details/Home preview (already rendered when present), score near title when available.
+- Out of scope even then: MAL/AniList list sync (separate feature), characters/gallery/trailers (later still).
 - In-terminal video (`--vo=kitty/sixel`) — opt-in experiment at most, never default.
 - Search facet filters (status/year/genre) — Lucifer data has no such facets; pagination instead.
 - Any source-specific code in the app shell — the app ships knowing only the `Provider` contract.

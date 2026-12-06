@@ -57,6 +57,7 @@ Redesigned 2026-12-07 (list + preview): grouped title list on the left (Continue
 ## Deferred beyond v1
 
 - Gallery / Characters / Trailer tabs — pending a metadata provider (spec §1)
+- AniList metadata enrichment (synopsis/year/genres/banner/score) — planned & verified feasible 2026-12-07, deferred; design sketch in spec §1 "Deferred: AniList enrichment"
 - MAL / AniList list sync — spec §1
 - Download-log retention/cleanup and process-group signalling for yt-dlp children — internal minors, see `.superpowers/sdd/` ledgers
 
