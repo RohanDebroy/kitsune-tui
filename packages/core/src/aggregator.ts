@@ -1,5 +1,5 @@
-import type { FeedSpec, TitleDTO } from "./domain";
-import { ProviderTimeoutError } from "./errors";
+import type { FeedSpec, PlayableDTO, StreamDTO, TitleDTO } from "./domain";
+import { CircuitOpenError, ProviderTimeoutError } from "./errors";
 import type { Registry } from "./registry";
 
 export interface AggregatorError {
@@ -17,36 +17,68 @@ export interface FeedsOutcome {
   errors: AggregatorError[];
 }
 
+export interface CircuitState {
+  failures: number;
+  cooldownUntil: number | null;
+}
+
+/** Persistence hook for circuit state (wired to `provider_state` in the composition root; core stays storage-free). */
+export interface CircuitStore {
+  load(id: string): CircuitState | undefined;
+  save(id: string, state: CircuitState): void;
+}
+
+type Tracked<T> = { ok: true; value: T } | { ok: false; error: Error };
+
 /**
  * Fan-out over registered providers (spec §3.4): parallel calls with a per-provider
- * timeout; partial results always — one slow/failing provider never blanks a screen.
- * Circuit breaker / TTL stale-while-revalidate arrive in Phase 2.
+ * timeout; partial results always. Circuit breaker: after `circuitThreshold`
+ * consecutive failures a provider is skipped (CircuitOpenError) until the cooldown
+ * expires. Single-provider passthroughs (detailsFor, …) share the same machinery.
  */
 export class Aggregator {
   readonly #registry: Registry;
   readonly #timeoutMs: number;
+  readonly #circuit: CircuitStore | undefined;
+  readonly #circuitThreshold: number;
+  readonly #circuitCooldownMs: number;
+  readonly #now: () => number;
+  readonly #states = new Map<string, CircuitState>();
 
-  constructor(registry: Registry, opts?: { timeoutMs?: number }) {
+  constructor(
+    registry: Registry,
+    opts?: {
+      timeoutMs?: number;
+      circuit?: CircuitStore;
+      circuitThreshold?: number;
+      circuitCooldownMs?: number;
+      now?: () => number;
+    },
+  ) {
     this.#registry = registry;
     this.#timeoutMs = opts?.timeoutMs ?? 5_000;
+    this.#circuit = opts?.circuit;
+    this.#circuitThreshold = opts?.circuitThreshold ?? 3;
+    this.#circuitCooldownMs = opts?.circuitCooldownMs ?? 60_000;
+    this.#now = opts?.now ?? Date.now;
   }
 
   async search(query: string, page: number): Promise<SearchOutcome> {
     const titles: SearchOutcome["titles"] = [];
     const errors: AggregatorError[] = [];
     const providers = this.#registry.list("SEARCH").filter((p) => p.search);
-    const results = await Promise.allSettled(providers.map((p) => this.#withTimeout(p.id, () => p.search!(query, page))));
+    const results = await Promise.all(providers.map((p) => this.#tracked(p.id, () => p.search!(query, page))));
     results.forEach((result, i) => {
       const provider = providers[i]!;
-      if (result.status === "fulfilled") {
-        if (!Array.isArray(result.value)) {
-          errors.push({ providerId: provider.id, error: new Error(`${provider.id} returned a non-array result`) });
-          return;
-        }
-        for (const dto of result.value) titles.push({ providerId: provider.id, dto });
-      } else {
-        errors.push({ providerId: provider.id, error: toError(result.reason) });
+      if (!result.ok) {
+        errors.push({ providerId: provider.id, error: result.error });
+        return;
       }
+      if (!Array.isArray(result.value)) {
+        errors.push({ providerId: provider.id, error: new Error(`${provider.id} returned a non-array result`) });
+        return;
+      }
+      for (const dto of result.value) titles.push({ providerId: provider.id, dto });
     });
     return { titles, errors };
   }
@@ -55,20 +87,102 @@ export class Aggregator {
     const specs: FeedsOutcome["specs"] = [];
     const errors: AggregatorError[] = [];
     const providers = this.#registry.list("FEEDS").filter((p) => p.feeds);
-    const results = await Promise.allSettled(providers.map((p) => this.#withTimeout(p.id, () => p.feeds!())));
+    const results = await Promise.all(providers.map((p) => this.#tracked(p.id, () => p.feeds!())));
     results.forEach((result, i) => {
       const provider = providers[i]!;
-      if (result.status === "fulfilled") {
-        if (!Array.isArray(result.value)) {
-          errors.push({ providerId: provider.id, error: new Error(`${provider.id} returned a non-array result`) });
-          return;
-        }
-        for (const spec of result.value) specs.push({ providerId: provider.id, spec });
-      } else {
-        errors.push({ providerId: provider.id, error: toError(result.reason) });
+      if (!result.ok) {
+        errors.push({ providerId: provider.id, error: result.error });
+        return;
       }
+      if (!Array.isArray(result.value)) {
+        errors.push({ providerId: provider.id, error: new Error(`${provider.id} returned a non-array result`) });
+        return;
+      }
+      for (const spec of result.value) specs.push({ providerId: provider.id, spec });
     });
     return { specs, errors };
+  }
+
+  async detailsFor(providerId: string, ref: string): Promise<TitleDTO> {
+    const provider = this.#providerFor(providerId, "details");
+    return this.#callOrThrow(providerId, () => provider.details!(ref));
+  }
+
+  async playablesFor(providerId: string, ref: string): Promise<PlayableDTO[]> {
+    const provider = this.#providerFor(providerId, "playables");
+    return this.#callOrThrow(providerId, () => provider.playables!(ref));
+  }
+
+  async feedFor(providerId: string, feedId: string, page: number): Promise<TitleDTO[]> {
+    const provider = this.#providerFor(providerId, "feed");
+    return this.#callOrThrow(providerId, () => provider.feed!(feedId, page));
+  }
+
+  async resolveFor(providerId: string, playableRef: string): Promise<StreamDTO[]> {
+    const provider = this.#providerFor(providerId, "resolve");
+    return this.#callOrThrow(providerId, () => provider.resolve!(playableRef));
+  }
+
+  #providerFor(providerId: string, method: "details" | "playables" | "feed" | "resolve") {
+    const registration = this.#registry.get(providerId);
+    if (!registration || !registration.enabled) throw new Error(`unknown provider: ${providerId}`);
+    const provider = registration.provider;
+    if (!provider[method]) throw new Error(`provider ${providerId} does not support ${method}`);
+    return provider;
+  }
+
+  async #callOrThrow<T>(providerId: string, run: () => Promise<T>): Promise<T> {
+    const result = await this.#tracked(providerId, run);
+    if (!result.ok) throw result.error;
+    return result.value;
+  }
+
+  async #tracked<T>(providerId: string, run: () => Promise<T>): Promise<Tracked<T>> {
+    if (this.#isOpen(providerId)) {
+      return { ok: false, error: new CircuitOpenError(`${providerId} circuit is open (cooling down)`) };
+    }
+    try {
+      const value = await this.#withTimeout(providerId, run);
+      this.#recordSuccess(providerId);
+      return { ok: true, value };
+    } catch (cause) {
+      const error = toError(cause);
+      this.#recordFailure(providerId);
+      return { ok: false, error };
+    }
+  }
+
+  #state(providerId: string): CircuitState {
+    let state = this.#states.get(providerId);
+    if (!state) {
+      state = this.#circuit?.load(providerId) ?? { failures: 0, cooldownUntil: null };
+      this.#states.set(providerId, { ...state });
+    }
+    return state;
+  }
+
+  #isOpen(providerId: string): boolean {
+    const state = this.#state(providerId);
+    return state.cooldownUntil !== null && state.cooldownUntil > this.#now();
+  }
+
+  #recordSuccess(providerId: string): void {
+    const state = this.#state(providerId);
+    if (state.failures === 0 && state.cooldownUntil === null) return;
+    const next: CircuitState = { failures: 0, cooldownUntil: null };
+    this.#states.set(providerId, next);
+    this.#circuit?.save(providerId, { ...next });
+  }
+
+  #recordFailure(providerId: string): void {
+    const state = this.#state(providerId);
+    const failures = state.failures + 1;
+    const next: CircuitState = {
+      failures,
+      cooldownUntil: failures >= this.#circuitThreshold ? this.#now() + this.#circuitCooldownMs : state.cooldownUntil,
+    };
+    this.#states.set(providerId, next);
+    this.#circuit?.save(providerId, { ...next });
   }
 
   async #withTimeout<T>(providerId: string, run: () => Promise<T>): Promise<T> {
@@ -79,7 +193,6 @@ export class Aggregator {
     // Invoke via a microtask so a synchronously-throwing provider becomes a handled
     // rejection instead of escaping before the race/timer exists (orphan-timer crash).
     const work = Promise.resolve().then(run);
-    // If the timeout wins, the provider promise may reject later — keep it handled.
     work.catch(() => {});
     try {
       return await Promise.race([work, timeout]);
