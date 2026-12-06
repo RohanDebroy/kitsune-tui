@@ -1047,6 +1047,10 @@ export function DetailsScreen(props: {
   const chipAreaH = Math.max(2, height - 7 - panelH - 1 - (refreshError ? 1 : 0) - (toast ? 1 : 0));
   const visibleChipRows = Math.max(1, Math.floor(chipAreaH / 5));
   const clampCursor = (n: number) => Math.max(0, Math.min(Math.max(0, count - 1), n));
+  // Effective cursor (QueueScreen effCursor pattern): clamped per render so a
+  // refresh that shrinks the episode list never leaves focus dangling.
+  const effCursor = count === 0 ? 0 : Math.min(cursor, count - 1);
+  const activeSelectedIds = [...selectedIds].filter((id) => playables.some((ep) => ep.id === id));
 
   useKeyboard((key) => {
     if (props.inputLocked) return;
@@ -1060,7 +1064,7 @@ export function DetailsScreen(props: {
     else if (name === "pagedown") setCursor((c) => clampCursor(c + perRow * visibleChipRows));
     else if (name === "pageup") setCursor((c) => clampCursor(c - perRow * visibleChipRows));
     else if (key.name === "space") {
-      const ep = playables[cursor];
+      const ep = playables[effCursor];
       if (ep) {
         setSelectedIds((prev) => {
           const next = new Set(prev);
@@ -1071,11 +1075,11 @@ export function DetailsScreen(props: {
       }
     }
     else if (key.name === "enter" || key.name === "return") {
-      const ep = playables[cursor];
+      const ep = playables[effCursor];
       if (ep) props.onPlay?.(ep.id);
     }
     else if (name === "d") {
-      const ep = playables[cursor];
+      const ep = playables[effCursor];
       if (ep && props.downloads) {
         void props.downloads
           .enqueue(props.titleId, ep.id)
@@ -1086,7 +1090,7 @@ export function DetailsScreen(props: {
       }
     }
     else if (name === "D") {
-      const ids = selectedIds.size > 0 ? [...selectedIds] : playables[cursor] ? [playables[cursor]!.id] : [];
+      const ids = activeSelectedIds.length > 0 ? activeSelectedIds : playables[effCursor] ? [playables[effCursor]!.id] : [];
       if (ids.length > 0 && props.downloads) {
         void props.downloads
           .enqueueMany(props.titleId, ids)
@@ -1154,7 +1158,7 @@ export function DetailsScreen(props: {
     : 0;
 
   const chipTotalRows = Math.max(1, Math.ceil(count / perRow));
-  const focusRow = count === 0 ? 0 : Math.floor(cursor / perRow);
+  const focusRow = count === 0 ? 0 : Math.floor(effCursor / perRow);
   const rowIndexes = Array.from({ length: chipTotalRows }, (_, i) => i);
   const { slice: rowSlice } = windowedSlice(rowIndexes, focusRow, visibleChipRows);
 
@@ -1203,7 +1207,7 @@ export function DetailsScreen(props: {
             : null}
           <text fg="#5b6a7a">
             {count} episodes · {watchedCount} watched · {downloadedCount} downloaded
-            {selectedIds.size > 0 ? ` · ${selectedIds.size} selected` : ""}
+            {activeSelectedIds.length > 0 ? ` · ${activeSelectedIds.length} selected` : ""}
           </text>
         </box>
       </box>
@@ -1226,7 +1230,7 @@ export function DetailsScreen(props: {
               <box key={rowIdx} flexDirection="row" height={5} gap={1}>
                 {rowEps.map((ep, localIdx) => {
                   const idx = rowIdx * perRow + localIdx;
-                  const isFocused = idx === cursor;
+                  const isFocused = idx === effCursor;
                   const isSelected = selectedIds.has(ep.id);
                   const watched = view.watchedIds.includes(ep.id);
                   const dlStatus = view.downloadStatusByPlayableId[ep.id];

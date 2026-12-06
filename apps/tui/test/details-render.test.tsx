@@ -415,3 +415,77 @@ test("chip labels: fractional, numberless, and hyphenated episodes render cleanl
     setup.renderer.destroy();
   }
 });
+
+test("focus and selection survive the episode list shrinking (refresh)", async () => {
+  const path = join(mkdtempSync(join(tmpdir(), "tui-stream-shrink-")), "app.db");
+  const db = openDb(path);
+  runMigrations(db);
+  const titles = new TitleRepo(db);
+  const refs = new ProviderRefRepo(db);
+  const playables = new PlayableRepo(db);
+  const title = titles.upsertByProviderRef("lucifer-donghua", {
+    kind: "anime",
+    name: "Shrink Test Show",
+    externalId: "https://x/shrink-show/",
+  });
+  const nowIso = new Date().toISOString();
+  titles.setDetailsFetchedAt(title.id, nowIso);
+  playables.replaceForTitle(
+    title.id,
+    "lucifer-donghua",
+    Array.from({ length: 5 }, (_, i) => ({ externalRef: `https://x/sep-${i + 1}/`, label: String(i + 1), number: i + 1 })),
+    nowIso,
+  );
+  const dead: Provider = {
+    id: "lucifer-donghua",
+    name: "Lucifer Donghua",
+    kinds: new Set(["anime"]),
+    capabilities: new Set(["DETAILS", "PLAYABLES"]),
+    details: async () => { throw new Error("unused (fresh cache)"); },
+    playables: async () => { throw new Error("unused (fresh cache)"); },
+  };
+  const realService = new DetailsService({
+    aggregator: new Aggregator(new Registry([{ provider: dead, priority: 1, enabled: true }])),
+    titles,
+    refs,
+    playables,
+  });
+  let view = await realService.getDetails(title.id);
+  const stub = {
+    getDetails: async () => view,
+    refresh: async () => {},
+    lastError: () => null,
+  } as unknown as DetailsService;
+  let emitDl: ((rows: never[], live: Map<number, never>) => void) | undefined;
+  const downloads = {
+    subscribe: (cb: (rows: never[], live: Map<number, never>) => void) => { emitDl = cb; return () => {}; },
+    enqueue: async () => 1,
+    enqueueMany: async (_t: number, ids: number[]) => ids,
+  } as unknown as import("../src/services/downloads").DownloadService;
+  const setup = await testRender(
+    <DetailsScreen service={stub} titleId={title.id} downloads={downloads} />,
+    { width: 100, height: 40 },
+  );
+  try {
+    await setup.renderOnce();
+    await new Promise((r) => setTimeout(r, 50));
+    await setup.renderOnce();
+    setup.mockInput.pressKey("G"); // focus ep5
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("▶ 5");
+    setup.mockInput.pressKey(" "); // select ep5
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("1 selected");
+    // List shrinks to 2 episodes (e.g. after refresh): focus must clamp to ep2,
+    // and the stale selection must not linger in the stats line.
+    view = { ...view, playables: view.playables.slice(0, 2) };
+    emitDl!([], new Map());
+    await new Promise((r) => setTimeout(r, 50));
+    await setup.renderOnce();
+    const frame = setup.captureCharFrame();
+    expect(frame).toContain("▶ 2");
+    expect(frame).not.toContain("1 selected");
+  } finally {
+    setup.renderer.destroy();
+  }
+});
