@@ -186,6 +186,7 @@ export class DownloadService {
     if (job?.pid) {
       this.#signalProcess(job.pid, "SIGCONT");
       this.#downloads.update(id, { status: "downloading" });
+      if (!job.promise) this.#trackMonitor(job, true); // paused-external shell: start monitoring now
     } else {
       this.#downloads.update(id, { status: "queued" });
       this.#stopped = false;
@@ -261,16 +262,90 @@ export class DownloadService {
     this.#live.clear();
   }
 
-  /** Task 3 implements full reconciliation; base behaviour: dead-pid rows requeue. */
+  /**
+   * Relaunch reconciliation: reattach to still-running detached jobs (they hold
+   * pool slots), finalize dead ones from log/file state, requeue the rest.
+   * Any failure falls back to stop+requeue for that row.
+   */
   async reconcileOnStartup(): Promise<void> {
+    this.#stopped = false;
     for (const row of this.#downloads.list()) {
-      if (row.status === "downloading" && (row.pid === null || !this.#pidAlive(row.pid))) {
+      try {
+        if (row.status === "downloading") {
+          const logPath = this.#logPathFor(row.id);
+          if (row.pid && this.#pidAlive(row.pid)) {
+            this.#attachExternal(row, logPath);
+          } else {
+            const probe: Job = {
+              id: row.id, pid: row.pid, logPath, templateBase: this.#templateBaseFor(row),
+              cancelled: false, detached: false, lastDbWrite: 0, promise: null,
+            };
+            if (!this.#finalize(probe)) {
+              this.#downloads.update(row.id, { status: "queued", pid: null });
+            }
+          }
+        } else if (row.status === "paused") {
+          if (row.pid && this.#pidAlive(row.pid)) {
+            this.#jobs.set(row.id, {
+              id: row.id, pid: row.pid, logPath: this.#logPathFor(row.id), templateBase: this.#templateBaseFor(row),
+              cancelled: false, detached: false, lastDbWrite: 0, promise: null,
+            });
+          } else {
+            this.#downloads.update(row.id, { status: "queued", pid: null });
+          }
+        }
+      } catch {
+        try {
+          if (row.pid) this.#signalProcess(row.pid, "SIGTERM");
+        } catch {}
         this.#downloads.update(row.id, { status: "queued", pid: null });
       }
     }
-    this.#stopped = false;
     this.#emit();
     void this.#pump();
+  }
+
+  #logPathFor(id: number): string {
+    return join(this.#logDir, `${id}.log`);
+  }
+
+  #templateBaseFor(row: DownloadRow): string {
+    const downloadDir = expandHome(this.#settings.get().downloadDir);
+    const title = this.#titles.get(row.titleId);
+    const playable = this.#playables.listForTitle(row.titleId).find((p) => p.id === row.playableId);
+    const name = sanitizeTitle(title?.name ?? "title");
+    return join(downloadDir, `${name} EP${playable?.label ?? "?"}`);
+  }
+
+  #attachExternal(row: DownloadRow, logPath: string): void {
+    if (this.#jobs.has(row.id)) return;
+    const job: Job = {
+      id: row.id,
+      pid: row.pid,
+      logPath,
+      templateBase: this.#templateBaseFor(row),
+      cancelled: false,
+      detached: false,
+      lastDbWrite: 0,
+      promise: null,
+    };
+    this.#jobs.set(row.id, job);
+    this.#trackMonitor(job, true);
+  }
+
+  /** Run the monitor for an externally-spawned job; on failure requeue (pump respawns with -c). */
+  #trackMonitor(job: Job, requeueOnFail: boolean): void {
+    job.promise = (async () => {
+      const outcome = await this.#monitor(job);
+      if (outcome === "failed" && requeueOnFail) {
+        this.#downloads.update(job.id, { status: "queued", pid: null });
+      }
+    })().finally(() => {
+      this.#jobs.delete(job.id);
+      this.#live.delete(job.id);
+      this.#emit();
+      void this.#pump();
+    });
   }
 
   // ---- internals ----

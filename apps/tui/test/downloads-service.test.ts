@@ -74,7 +74,7 @@ function setup(opts?: { behaviorFor?: (i: number) => FakeBehavior; candidates?: 
     logDir: join(dir, "logs"),
     pollMs: 15,
   });
-  return { service, fake, downloads, titleId: title.id, eps, dir };
+  return { service, fake, downloads, titles, refs, playables, settings, logDir: join(dir, "logs"), titleId: title.id, eps, dir };
 }
 
 test("enqueue spawns yt-dlp (template+log), progress flows to live map + DB, completes done with path", async () => {
@@ -157,8 +157,7 @@ test("all candidates fail → failed with log tail error", async () => {
   expect(fake.liveHandles()).toBe(0);
 });
 
-test("move swaps queue order; clearDone removes finished only; localFileFor only for done", async () => {
-  const { service, fake, downloads, titleId, eps } = setup({ behaviorFor: () => ({ totalTicks: 10_000 }) });
+test("move swaps queue order; clearDone removes finished only; localFileFor only for done", async () => {  const { service, fake, downloads, titleId, eps } = setup({ behaviorFor: () => ({ totalTicks: 10_000 }) });
   const ids = await service.enqueueMany(titleId, eps.map((e) => e.id));
   await waitFor(() => fake.spawns.length === 2); // pool full, third still queued
   service.move(ids[2]!, -1);
@@ -167,4 +166,61 @@ test("move swaps queue order; clearDone removes finished only; localFileFor only
   await service.stopAll().catch(() => {});
   expect(downloads.get(ids[0]!)?.status).toBe("queued"); // stopAll requeues actives
   expect(service.localFileFor(eps[0]!.id)).toBeNull();
+});
+
+function secondService(w: ReturnType<typeof setup>) {
+  // New service instance over the same DB + fake registry (simulates relaunch).
+  return new DownloadService({
+    aggregator: new Aggregator(new Registry([{ provider: {
+      id: "lucifer-donghua", name: "Lucifer Donghua", kinds: new Set(["anime"]), capabilities: new Set(["RESOLVE"]),
+      resolve: async () => [{ provider: "dailymotion", url: "https://dm/embed/1" }],
+    } as Provider, priority: 1, enabled: true }])),
+    titles: w.titles,
+    refs: w.refs,
+    playables: w.playables,
+    downloads: w.downloads,
+    settings: w.settings,
+    spawner: { spawn: (a) => w.fake.spawn(a) },
+    signalProcess: w.fake.signalProcess,
+    pidAlive: w.fake.pidAlive,
+    logDir: w.logDir,
+    pollMs: 15,
+  });
+}
+
+test("reconcile: alive detached pid reattaches without respawn and finalizes on completion", async () => {
+  const w = setup({ behaviorFor: () => ({ totalTicks: 10_000 }) });
+  const id = await w.service.enqueue(w.titleId, w.eps[0]!.id);
+  await waitFor(() => w.fake.spawns.length === 1);
+  const pid = w.downloads.get(id)!.pid!;
+  w.service.detachAll(); // quit-detach: fake proc keeps running
+  expect(w.fake.pidAlive(pid)).toBe(true);
+
+  const s2 = secondService(w);
+  await s2.reconcileOnStartup();
+  expect(w.fake.spawns).toHaveLength(1); // no duplicate spawn
+  expect(w.downloads.get(id)?.status).toBe("downloading");
+
+  w.fake.finishNow(pid);
+  await waitFor(() => w.downloads.get(id)?.status === "done");
+  expect(w.downloads.get(id)?.path).toBeTruthy();
+});
+
+test("reconcile: dead pid with completed file → done; dead pid without file → requeued and respawned", async () => {
+  const w = setup({ behaviorFor: () => ({ totalTicks: 10_000 }) });
+  const id1 = await w.service.enqueue(w.titleId, w.eps[0]!.id);
+  const id2 = await w.service.enqueue(w.titleId, w.eps[1]!.id);
+  await waitFor(() => w.fake.spawns.length === 2);
+  const pid1 = w.downloads.get(id1)!.pid!;
+  const pid2 = w.downloads.get(id2)!.pid!;
+  w.fake.finishNow(pid1); // file exists, proc dead
+  w.fake.signalProcess(pid2, "SIGTERM"); // dead, no file
+  w.service.detachAll();
+
+  const s2 = secondService(w);
+  await s2.reconcileOnStartup();
+  expect(w.downloads.get(id1)?.status).toBe("done");
+  await waitFor(() => w.fake.spawns.length === 3); // respawned for id2
+  expect(w.downloads.get(id2)?.status).toBe("downloading");
+  await s2.stopAll().catch(() => {});
 });

@@ -5,6 +5,8 @@ import { SearchService } from "../services/search";
 import { DetailsService } from "../services/details";
 import type { HomeService, ShelfCard } from "../services/home";
 import type { PlaybackService, PlaybackSnapshot } from "../services/playback";
+import type { DownloadService } from "../services/downloads";
+import type { DownloadRow } from "@tui-stream/storage";
 import { protocolForMode, type ImageService } from "../services/images";
 import { keyToAction } from "./keys";
 import { PlayerScreen, UpNextScreen } from "./player";
@@ -17,6 +19,7 @@ export interface AppServices {
   shelves: ShelfLayoutRepo;
   details: DetailsService;
   playback: PlaybackService;
+  downloads: DownloadService;
   images: ImageService;
   home: HomeService;
   queueCount: number;
@@ -52,9 +55,12 @@ function HelpOverlay() {
   );
 }
 
-export function App(props: { services: AppServices; onQuit: () => void }): ReactNode {
+export function App(props: { services: AppServices; onQuit: (mode: "detach" | "stop") => void }): ReactNode {
   const [state, dispatch] = useReducer(uiReducer, initialUiState);
   const [searchFocused, setSearchFocused] = useState(false);
+  const [dlRows, setDlRows] = useState<DownloadRow[]>([]);
+  const [queueCount, setQueueCount] = useState(props.services.queueCount);
+  const [quitPrompt, setQuitPrompt] = useState(false);
   const [snap, setSnap] = useState<PlaybackSnapshot>(() => props.services.playback.snapshot());
   const [appSettings, setAppSettings] = useState<Settings>(() => props.services.settings.get());
   const imageProtocol = protocolForMode(appSettings.imageMode);
@@ -65,6 +71,16 @@ export function App(props: { services: AppServices; onQuit: () => void }): React
   const playback = props.services.playback;
 
   useEffect(() => playback.subscribe(setSnap), [playback]);
+
+  useEffect(
+    () =>
+      props.services.downloads.subscribe((rows) => {
+        setDlRows(rows);
+        setQueueCount(rows.filter((r) => r.status === "queued" || r.status === "downloading" || r.status === "paused").length);
+      }),
+    [props.services.downloads],
+  );
+  const downloadsActive = dlRows.some((r) => r.status === "downloading" || r.status === "paused");
 
   const openPlayer = () => {
     if (screenName !== "player") dispatch({ type: "open", screen: { name: "player" } });
@@ -134,6 +150,12 @@ export function App(props: { services: AppServices; onQuit: () => void }): React
   }, [screenName, snap.status, snap.nextPlayable, playback]);
 
   useKeyboard((key) => {
+    if (quitPrompt) {
+      if (key.name === "c") props.onQuit("detach");
+      else if (key.name === "s") props.onQuit("stop");
+      else if (key.name === "escape") setQuitPrompt(false);
+      return;
+    }
     if (state.helpOpen && key.name === "escape") {
       dispatch({ type: "closeHelp" });
       return;
@@ -160,7 +182,8 @@ export function App(props: { services: AppServices; onQuit: () => void }): React
         dispatch({ type: "toggleHelp" });
         break;
       case "quit":
-        props.onQuit();
+        if (downloadsActive) setQuitPrompt(true);
+        else props.onQuit("stop");
         break;
       case "none":
         break;
@@ -179,7 +202,7 @@ export function App(props: { services: AppServices; onQuit: () => void }): React
         <text>ANIME-TUI </text>
         {TABS.map((tab) => (
           <text key={tab.name}>
-            {screenName === tab.name ? `[${tab.name === "queue" ? `Queue(${props.services.queueCount})` : tab.label}] ` : `${tab.name === "queue" ? `Queue(${props.services.queueCount})` : tab.label} `}
+            {screenName === tab.name ? `[${tab.name === "queue" ? `Queue(${queueCount})` : tab.label}] ` : `${tab.name === "queue" ? `Queue(${queueCount})` : tab.label} `}
           </text>
         ))}
         <text> ● lucifer</text>
@@ -249,6 +272,11 @@ export function App(props: { services: AppServices; onQuit: () => void }): React
         ) : null}
         {screenName === "upnext" ? (
           <UpNextScreen snap={snap} secondsLeft={upNextSeconds} onPlayNow={handleUpNextPlayNow} onCancel={handleUpNextCancel} onEpisodes={handleUpNextCancel} />
+        ) : null}
+        {quitPrompt ? (
+          <box flexDirection="column" padding={1} border borderStyle="single">
+            <text>Downloads active — [c] Continue detached · [s] Stop &amp; requeue · [esc] Back</text>
+          </box>
         ) : null}
         {state.helpOpen ? <HelpOverlay /> : null}
       </box>

@@ -8,6 +8,7 @@ import { Aggregator, BrowserFetcher, FetchFetcher, Registry, ResilientFetcher } 
 import { createLuciferProvider } from "@tui-stream/provider-lucifer";
 import {
   DEFAULT_DB_PATH,
+  DownloadRepo,
   FeedCacheRepo,
   openDb,
   PlayableRepo,
@@ -26,6 +27,7 @@ import { DetailsService } from "./services/details";
 import { FeedService } from "./services/feed";
 import { HomeService } from "./services/home";
 import { PlaybackService } from "./services/playback";
+import { DownloadService } from "./services/downloads";
 import { ImageService } from "./services/images";
 import { App } from "./ui/App";
 
@@ -72,7 +74,24 @@ export async function runTui(): Promise<void> {
     const shelves = new ShelfLayoutRepo(db);
     const search = new SearchService({ aggregator, titles, providerId: luciferProvider.id });
     const details = new DetailsService({ aggregator, titles, refs, playables });
-    const playback = new PlaybackService({ aggregator, titles, refs, playables, progress, watched, settings });
+    const downloads = new DownloadService({
+      aggregator,
+      titles,
+      refs,
+      playables,
+      downloads: new DownloadRepo(db),
+      settings,
+    });
+    const playback = new PlaybackService({
+      aggregator,
+      titles,
+      refs,
+      playables,
+      progress,
+      watched,
+      settings,
+      localFileFor: (playableId) => downloads.localFileFor(playableId),
+    });
     const feed = new FeedService({
       aggregator,
       titles,
@@ -84,15 +103,21 @@ export async function runTui(): Promise<void> {
     const images = new ImageService({ maxBytes: () => new SettingsRepo(database).get().cacheLimitMb * 1_000_000 });
 
     renderer = await createCliRenderer();
+    await downloads.reconcileOnStartup().catch(() => {});
     const root = createRoot(renderer);
     root.render(
       <App
-        services={{ search, settings, shelves, details, playback, images, home, queueCount: 0 }}
-        onQuit={() => {
-          void playback
-            .stop()
-            .catch(() => {})
-            .finally(() => renderer?.destroy());
+        services={{ search, settings, shelves, details, playback, downloads, images, home, queueCount: 0 }}
+        onQuit={(mode) => {
+          void (async () => {
+            if (mode === "stop") {
+              await downloads.stopAll().catch(() => {});
+            } else {
+              downloads.detachAll();
+            }
+            await playback.stop().catch(() => {});
+            renderer?.destroy();
+          })();
         }}
       />,
     );
