@@ -146,6 +146,7 @@ export function HomeScreen(props: {
   }, [items.length]);
 
   const focused = items[focusIdx] ?? null;
+  const clampIdx = (n: number) => Math.max(0, Math.min(items.length - 1, n));
 
   useEffect(() => {
     focusedTitleRef.current = focused?.card.titleId ?? null;
@@ -287,7 +288,15 @@ export function HomeScreen(props: {
 
   return (
     <box flexDirection="row" paddingLeft={2} paddingRight={2}>
-      <box flexDirection="column" flexGrow={1}>
+      <box
+        flexDirection="column"
+        flexGrow={1}
+        onMouseScroll={(e) => {
+          if (props.inputLocked || !e.scroll) return;
+          const dir = e.scroll.direction === "down" ? 1 : e.scroll.direction === "up" ? -1 : 0;
+          if (dir !== 0) setFocusIdx((i) => clampIdx(i + dir * Math.max(1, e.scroll!.delta)));
+        }}
+      >
         {visibleRows.map((row, i) => {
           if (row.kind === "header") {
             return (
@@ -313,6 +322,11 @@ export function HomeScreen(props: {
               key={`${card.titleId}-${card.playableId ?? "next"}-${itemIdx}`}
               flexDirection="column"
               height={4}
+              onMouseDown={(e) => {
+                if (props.inputLocked || e.button !== 0) return;
+                if (isFocused) props.onPlayCard?.(card);
+                else setFocusIdx(itemIdx);
+              }}
             >
             <box
               flexDirection="row"
@@ -368,7 +382,14 @@ export function HomeScreen(props: {
         {toast ? <text>{toast}</text> : null}
       </box>
       {showPreview && focusedCard ? (
-        <box flexDirection="column" width={40} paddingLeft={2}>
+        <box
+          flexDirection="column"
+          width={40}
+          paddingLeft={2}
+          onMouseDown={(e) => {
+            if (!props.inputLocked && e.button === 0) props.onPlayCard?.(focusedCard);
+          }}
+        >
           {props.images ? (
             <Poster
               service={props.images}

@@ -461,3 +461,54 @@ test("feed preview with absent title row degrades cleanly and fetches preview po
     setup.renderer.destroy();
   }
 });
+
+// --- Mouse support: click focus/play, wheel, preview click ---
+
+test("mouse: click row focuses it; clicking the focused row plays it", async () => {
+  const w = makeWorld();
+  const played: ShelfCard[] = [];
+  const { setup } = await renderHome(() => ({ service: w.service, played, opened: [] }), { width: 100, height: 40 });
+  try {
+    const markerLine = () =>
+      setup.captureCharFrame().split("\n").find((l) => l.includes("▶")) ?? "";
+    expect(markerLine()).toContain("Watchlist Show"); // initial focus = hero B (NE)
+
+    await setup.mockMouse.click(10, 3); // CW A row (first item block)
+    await setup.renderOnce();
+    expect(markerLine()).toContain("Progress Show");
+
+    await setup.mockMouse.click(10, 10); // B (NE) row -> focus only, no play yet
+    await setup.renderOnce();
+    expect(played).toHaveLength(0);
+    expect(markerLine()).toContain("Watchlist Show");
+
+    await setup.mockMouse.click(10, 10); // already focused -> play
+    await setup.renderOnce();
+    expect(played).toHaveLength(1);
+    expect(played[0]?.titleId).toBe(w.ids.b);
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("mouse: wheel scroll moves focus; preview poster click plays focused item", async () => {
+  const w = makeWorld();
+  const played: ShelfCard[] = [];
+  const { setup } = await renderHome(() => ({ service: w.service, played, opened: [] }), { width: 100, height: 40 });
+  try {
+    const markerLine = () =>
+      setup.captureCharFrame().split("\n").find((l) => l.includes("▶")) ?? "";
+    expect(markerLine()).toContain("Watchlist Show"); // initial B (NE)
+
+    await setup.mockMouse.scroll(10, 10, "up"); // wheel up -> CW A
+    await setup.renderOnce();
+    expect(markerLine()).toContain("Progress Show");
+
+    await setup.mockMouse.click(65, 5); // preview poster area
+    await setup.renderOnce();
+    expect(played).toHaveLength(1);
+    expect(played[0]?.titleId).toBe(w.ids.a);
+  } finally {
+    setup.renderer.destroy();
+  }
+});
