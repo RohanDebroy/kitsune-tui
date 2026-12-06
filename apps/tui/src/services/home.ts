@@ -20,6 +20,19 @@ export interface ShelfCard {
   /** Specific episode to play (resume/newest); null → next-unwatched for the title. */
   playableId: number | null;
   progressPct: number | null;
+  /** "12:34 / 24:10" resume position for Continue Watching cards; null elsewhere. */
+  progressLabel: string | null;
+  /** CW only: a newer unwatched episode exists (tagged NEW; title skipped in New Episodes). */
+  hasNewer: boolean;
+  /** Preview-pane fields (list model), from the title row when available. */
+  synopsis: string | null;
+  year: number | null;
+  genres: string[];
+}
+
+function fmtClock(sec: number): string {
+  const s = Math.max(0, Math.round(sec));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
 export interface Shelf {
@@ -119,6 +132,11 @@ export class HomeService {
             badge: `EP ${c.episodeLabel}`,
             playableId: c.playableId,
             progressPct: null,
+            progressLabel: null,
+            hasNewer: false,
+            synopsis: c.synopsis,
+            year: c.year,
+            genres: c.genres,
           })),
         },
       ],
@@ -142,26 +160,40 @@ export class HomeService {
         id: row.shelfId,
         title: SHELF_LABELS[row.shelfId] ?? row.shelfId,
         source: "feed",
-        cards: result.items.map((t) => ({
-          titleId: t.id,
-          titleName: t.name,
-          kind: t.kind,
-          poster: t.poster,
-          badge: this.#latestBadge(t.id),
-          playableId: null,
-          progressPct: null,
-        })),
+        cards: result.items.map((t) => {
+          const row = this.#titles.get(t.id);
+          return {
+            titleId: t.id,
+            titleName: t.name,
+            kind: t.kind,
+            poster: t.poster,
+            badge: this.#latestBadge(t.id),
+            playableId: null,
+            progressPct: null,
+            progressLabel: null,
+            hasNewer: false,
+            synopsis: row?.synopsis ?? null,
+            year: row?.year ?? null,
+            genres: row?.genres ?? [],
+          };
+        }),
       });
     }
 
     const enabledIds = new Set(layout.map((s) => s.shelfId));
     const hero = this.#hero(candidates, shelves, watchlistSet, enabledIds.has("new-episodes"));
-    if (hero) {
-      // The hero IS the featured title — don't repeat it in every shelf below
-      // (user feedback: hero + Continue Watching + New Episodes showed the same show 3×).
-      for (const shelf of shelves) {
-        shelf.cards = shelf.cards.filter((c) => c.titleId !== hero.titleId);
+    // CW/NE dedupe: a title being resumed shouldn't reappear in New Episodes —
+    // tag its CW card NEW instead (newer unwatched episode exists).
+    const cwShelf = shelves.find((s) => s.id === "continue-watching");
+    const neShelf = shelves.find((s) => s.id === "new-episodes");
+    if (cwShelf && neShelf) {
+      const neByTitle = new Map(neShelf.cards.map((c) => [c.titleId, c]));
+      for (const card of cwShelf.cards) {
+        const ne = neByTitle.get(card.titleId);
+        card.hasNewer = !!ne && ne.playableId !== null && ne.playableId !== card.playableId;
       }
+      const cwTitles = new Set(cwShelf.cards.map((c) => c.titleId));
+      neShelf.cards = neShelf.cards.filter((c) => !cwTitles.has(c.titleId));
     }
     return { hero, shelves: shelves.filter((s) => s.cards.length > 0), staleFeeds, watchlistIds };
   }
@@ -192,6 +224,12 @@ export class HomeService {
         badge: `EP ${r.epLabel}`,
         playableId: r.playableId,
         progressPct: r.duration && r.duration > 0 ? Math.round((r.positionSec / r.duration) * 100) : null,
+        progressLabel:
+          r.duration && r.duration > 0 ? `${fmtClock(r.positionSec)} / ${fmtClock(r.duration)}` : null,
+        hasNewer: false,
+        synopsis: title?.synopsis ?? null,
+        year: title?.year ?? null,
+        genres: title?.genres ?? [],
       };
     });
   }
@@ -205,6 +243,11 @@ export class HomeService {
       badge: this.#latestBadge(t.id),
       playableId: null,
       progressPct: null,
+      progressLabel: null,
+      hasNewer: false,
+      synopsis: t.synopsis,
+      year: t.year,
+      genres: t.genres,
     }));
   }
 

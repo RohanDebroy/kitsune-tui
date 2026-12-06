@@ -809,7 +809,7 @@ test("header and footer are framed by rule lines", async () => {
 
 // --- Homepage fix pass: App-composed cockpit (chrome-aware fit at short heights) ---
 
-test("App at 80x24/30/36: hero + first shelf card + meta fit inside the real chrome", async () => {
+test("App at 80x24/30/36/44: list + focus fit inside the real chrome", async () => {
   for (const height of [24, 30, 36, 44]) {
     const services = makeServices((db) => {
       const titles = new TitleRepo(db);
@@ -838,18 +838,48 @@ test("App at 80x24/30/36: hero + first shelf card + meta fit inside the real chr
       await new Promise((r) => setTimeout(r, 120));
       await setup.renderOnce();
       const frame = setup.captureCharFrame();
-      expect(frame, `height ${height}`).toContain("Continue Watching · 1");
-      expect(frame, `height ${height}`).toContain("Progress Sh"); // CW card title (ellipsized at floor)
+      expect(frame, `height ${height}`).toContain("Continue Watching");
+      expect(frame, `height ${height}`).toContain("Progress Show"); // CW row visible
       expect(frame, `height ${height}`).toContain("50%"); // CW meta visible (not clipped)
-      expect(frame, `height ${height}`).toContain("esc back"); // footer intact even when peek shelf overflows
+      expect(frame, `height ${height}`).toContain("esc back"); // footer intact
 
-      setup.mockInput.pressArrow("down"); // focus CW shelf + first card
+      setup.mockInput.pressArrow("left"); // NE hero B -> Continue Watching A
       await setup.renderOnce();
-      const focused = setup.captureCharFrame();
-      const markerLine = focused.split("\n").find((l) => l.includes("▶") && l.includes("Progress"));
-      expect(markerLine, `height ${height}`).toBeTruthy();
+      const marker = setup.captureCharFrame().split("\n").find((l) => l.includes("▶") && l.includes("Progress"));
+      expect(marker, `height ${height}`).toBeTruthy();
     } finally {
       setup.renderer.destroy();
     }
+  }
+});
+
+// --- Review fix: preview bottom must fit App chrome at 100x24 ---
+
+test("App at 100x24: CW preview progress label visible inside chrome", async () => {
+  const services = makeServices((db) => {
+    const titles = new TitleRepo(db);
+    const playables = new PlayableRepo(db);
+    const progress = new ProgressRepo(db);
+    const a = titles.upsertByProviderRef("lucifer-donghua", { kind: "anime", name: "Progress Show", externalId: "https://x/progress-show" });
+    const eps = playables.replaceForTitle(a.id, "lucifer-donghua", [
+      { externalRef: "https://x/progress-show/ep-1/", label: "1", number: 1 },
+      { externalRef: "https://x/progress-show/ep-2/", label: "2", number: 2 },
+    ]);
+    const list = playables.listForTitle(a.id);
+    progress.upsert(a.id, list[1]!.id, 600, 1200);
+    void eps;
+  });
+  const setup = await testRender(<App services={services} onQuit={() => {}} />, { width: 100, height: 24 });
+  try {
+    await setup.renderOnce();
+    await new Promise((r) => setTimeout(r, 150));
+    await setup.renderOnce();
+    setup.mockInput.pressArrow("left"); // section jump to Continue Watching (only item)
+    await setup.renderOnce();
+    const frame = setup.captureCharFrame();
+    expect(frame).toContain("10:00 / 20:00"); // preview resume label not clipped by chrome
+    expect(frame).toContain("esc back");
+  } finally {
+    setup.renderer.destroy();
   }
 });

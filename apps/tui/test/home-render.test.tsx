@@ -15,7 +15,7 @@ import {
 } from "@tui-stream/storage";
 import { HomeService, type ShelfCard } from "../src/services/home";
 import type { FeedService } from "../src/services/feed";
-import { HomeScreen } from "../src/ui/screens";
+import { HomeScreen, wrapLines } from "../src/ui/screens";
 
 function makeWorld(opts?: { heroSynopsis?: string | null }) {
   const path = join(mkdtempSync(join(tmpdir(), "tui-stream-home-ui-")), "app.db");
@@ -83,79 +83,93 @@ async function renderHome(
   return { setup, played, opened };
 }
 
-test("renders hero (most-recent followed) + shelf titles and cards without clipping the first card", async () => {
+test("initial focus is the hero row; Enter plays the hero episode", async () => {
+  const w = makeWorld();
+  const played: ShelfCard[] = [];
+  const { setup } = await renderHome(() => ({ service: w.service, played, opened: [] }));
+  try {
+    const frame = setup.captureCharFrame();
+    const heroLine = frame.split("\n").find((l) => l.includes("▶") && l.includes("Watchlist Show"));
+    expect(heroLine).toBeTruthy();
+    expect(frame).toContain("Continue Watching");
+    expect(frame).toContain("New Episodes");
+    setup.mockInput.pressEnter();
+    await setup.renderOnce();
+    expect(played).toHaveLength(1);
+    expect(played[0]?.titleId).toBe(w.ids.b);
+    expect(played[0]?.playableId).toBe(w.epsB[1]!.id);
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("↑↓ moves focus across items and section boundaries; ←/→ jump sections", async () => {
+  const w = makeWorld();
+  const played: ShelfCard[] = [];
+  const { setup } = await renderHome(() => ({ service: w.service, played, opened: [] }));
+  try {
+    const markerLine = () => setup.captureCharFrame().split("\n").find((l) => l.includes("▶")) ?? "";
+    // initial: hero B in New Episodes (A skipped there — it's in CW with NEW tag)
+    expect(markerLine()).toContain("Watchlist Show");
+    setup.mockInput.pressArrow("down"); // -> B (My Watchlist)
+    await setup.renderOnce();
+    expect(markerLine()).toContain("Watchlist Show");
+    setup.mockInput.pressArrow("left"); // previous section's first item (New Episodes B)
+    await setup.renderOnce();
+    expect(markerLine()).toContain("Watchlist Show");
+    setup.mockInput.pressArrow("left"); // -> Continue Watching A
+    await setup.renderOnce();
+    expect(markerLine()).toContain("Progress Show");
+    setup.mockInput.pressEnter();
+    await setup.renderOnce();
+    expect(played[0]?.playableId).toBe(w.epsA[1]!.id); // CW resume episode
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("g/G and PgUp/PgDn jump through the list", async () => {
   const w = makeWorld();
   const { setup } = await renderHome(() => ({ service: w.service, played: [], opened: [] }));
   try {
-    const frame = setup.captureCharFrame();
-    expect(frame).toContain("Watchlist Show"); // hero (B, most recently active)
-    expect(frame).toContain("Continue Watching");
-    expect(frame).toContain("Progress Sh"); // first CW card title (ellipsized at 12-cell floor width)
-    expect(frame).toContain("50%"); // progress pct on the resume card
+    const markerLine = () => setup.captureCharFrame().split("\n").find((l) => l.includes("▶")) ?? "";
+    setup.mockInput.pressKey("g"); // first item = CW A
+    await setup.renderOnce();
+    expect(markerLine()).toContain("Progress Show");
+    setup.mockInput.pressKey("G"); // last item = B (My Watchlist)
+    await setup.renderOnce();
+    expect(markerLine()).toContain("Watchlist Show");
+    setup.mockInput.pressKey("\x1b[5~"); // PageUp raw sequence
+    await setup.renderOnce();
+    expect(markerLine()).toContain("Progress Show");
   } finally {
     setup.renderer.destroy();
   }
 });
 
-test("Down + Enter plays the Continue Watching resume card", async () => {
-  const w = makeWorld();
-  const played: ShelfCard[] = [];
-  const { setup } = await renderHome(() => ({ service: w.service, played, opened: [] }));
-  try {
-    setup.mockInput.pressArrow("down"); // hero -> Continue Watching
-    await setup.renderOnce();
-    setup.mockInput.pressEnter();
-    await setup.renderOnce();
-    expect(played).toHaveLength(1);
-    expect(played[0]?.titleId).toBe(w.ids.a);
-    expect(played[0]?.playableId).toBe(w.epsA[1]!.id);
-  } finally {
-    setup.renderer.destroy();
-  }
-});
-
-test("G jumps to last card in shelf; Enter plays it", async () => {
-  const w = makeWorld();
-  const played: ShelfCard[] = [];
-  const { setup } = await renderHome(() => ({ service: w.service, played, opened: [] }));
-  try {
-    setup.mockInput.pressArrow("down"); // Continue Watching
-    await setup.renderOnce();
-    setup.mockInput.pressArrow("down"); // New Episodes (A ep3, B ep2)
-    await setup.renderOnce();
-    setup.mockInput.pressKey("G"); // last card = B (activity order: B first actually — assert by titleId set below)
-    await setup.renderOnce();
-    setup.mockInput.pressEnter();
-    await setup.renderOnce();
-    expect(played).toHaveLength(1);
-    // New Episodes order is activity-desc (B first, A second) → last card is A.
-    expect(played[0]?.titleId).toBe(w.ids.a);
-    expect(played[0]?.playableId).toBe(w.epsA[2]!.id);
-  } finally {
-    setup.renderer.destroy();
-  }
-});
-
-test("'i' opens details for the hero; 'a' toggles hero watchlist off and persists", async () => {
+test("'i' opens details for the focused item; 'a' toggles its watchlist and persists", async () => {
   const w = makeWorld();
   const opened: number[] = [];
   const { setup } = await renderHome(() => ({ service: w.service, played: [], opened }));
   try {
     setup.mockInput.pressKey("i");
     await setup.renderOnce();
-    expect(opened).toEqual([w.ids.b]);
+    expect(opened).toEqual([w.ids.b]); // hero B initially focused
 
-    setup.mockInput.pressKey("a");
-    await new Promise((r) => setTimeout(r, 80));
+    setup.mockInput.pressKey("a"); // toggle B off the watchlist
+    await new Promise((r) => setTimeout(r, 150));
     await setup.renderOnce();
     expect(w.watchlist.has(w.ids.b)).toBe(false);
-    expect(setup.captureCharFrame()).toContain("Removed from watchlist");
+    // B no longer followed: its rows vanish after reload; focus stays valid on A.
+    expect(setup.captureCharFrame()).toContain("Progress Show");
+    setup.mockInput.pressEnter();
+    await setup.renderOnce();
   } finally {
     setup.renderer.destroy();
   }
 });
 
-test("no-hero home still focuses the first shelf (Enter plays its card)", async () => {
+test("no-hero home focuses the first item (Enter plays it)", async () => {
   const path = join(mkdtempSync(join(tmpdir(), "tui-stream-home-nohero-")), "app.db");
   const db = openDb(path);
   runMigrations(db);
@@ -192,38 +206,13 @@ test("no-hero home still focuses the first shelf (Enter plays its card)", async 
     await new Promise((r) => setTimeout(r, 80));
     await setup.renderOnce();
     const frame = setup.captureCharFrame();
-    expect(frame).toContain("Lonely Sh"); // focused card title (marker + ellipsis at floor width)
-    expect(frame).toContain("My Watchlist · 1"); // shelf header (count format); focus shown by card ▶ marker
+    expect(frame).toContain("My Watchlist");
+    expect(frame.split("\n").some((l) => l.includes("▶") && l.includes("Lonely Show"))).toBe(true);
     setup.mockInput.pressEnter();
     await setup.renderOnce();
     expect(played).toHaveLength(1);
     expect(played[0]?.titleId).toBe(w.id);
     expect(played[0]?.playableId).toBeNull();
-  } finally {
-    setup.renderer.destroy();
-  }
-});
-
-test("toggling the focused watchlist card off keeps focus valid (Enter plays Continue Watching resume)", async () => {
-  const w = makeWorld();
-  const played: ShelfCard[] = [];
-  const { setup } = await renderHome(() => ({ service: w.service, played, opened: [] }));
-  try {
-    // hero -> Continue Watching -> New Episodes -> My Watchlist (B)
-    setup.mockInput.pressArrow("down");
-    await setup.renderOnce();
-    setup.mockInput.pressArrow("down");
-    await setup.renderOnce();
-    setup.mockInput.pressArrow("down");
-    await setup.renderOnce();
-    setup.mockInput.pressKey("a"); // remove B from watchlist → shelf disappears
-    await new Promise((r) => setTimeout(r, 120));
-    await setup.renderOnce();
-    setup.mockInput.pressEnter();
-    await setup.renderOnce();
-    expect(played).toHaveLength(1);
-    expect(played[0]?.titleId).toBe(w.ids.a);
-    expect(played[0]?.playableId).toBe(w.epsA[2]!.id); // focus fell back to hero (A's newest unwatched ep3)
   } finally {
     setup.renderer.destroy();
   }
@@ -240,6 +229,7 @@ test("stale load resolution cannot overwrite a newer snapshot (generation guard)
   };
   const card = (name: string): ShelfCard => ({
     titleId: 1, titleName: name, kind: "anime", poster: null, badge: null, playableId: null, progressPct: null,
+    progressLabel: null, hasNewer: false, synopsis: null, year: null, genres: [],
   });
   const snap = (name: string, staleFeeds: boolean): Load => ({
     hero: null,
@@ -290,183 +280,183 @@ test("stale load resolution cannot overwrite a newer snapshot (generation guard)
   }
 });
 
-// --- Homepage redesign Task 2: hero panel ---
+// --- List + preview (2026-12-07): preview pane follows focus ---
 
-test("hero panel: EP·year meta + synopsis + play segment at 80x24 (budget now affords 2 synopsis lines)", async () => {
+test("preview pane follows focus: CW progressLabel, NE synopsis, hidden at narrow widths", async () => {
   const w = makeWorld();
-  const { setup } = await renderHome(() => ({ service: w.service, played: [], opened: [] }));
+  const { setup } = await renderHome(() => ({ service: w.service, played: [], opened: [] }), { width: 120, height: 40 });
   try {
     const frame = setup.captureCharFrame();
-    expect(frame).toContain("EP2 · 2026"); // newest unwatched of hero title + year
-    expect(frame).toContain("Mu Chen"); // synopsis fits at 24 rows with bleed chrome (h=5)
-    expect(frame).toContain("Play EP2");
+    // Initial focus = hero B (New Episodes): preview shows its synopsis (only in preview).
+    expect(frame).toContain("Mu Chen");
+    setup.mockInput.pressArrow("left"); // jump to Continue Watching (A)
+    await setup.renderOnce();
+    const cwFrame = setup.captureCharFrame();
+    expect(cwFrame).toContain("10:00 / 20:00"); // resume label in preview
+    expect(cwFrame).not.toContain("Mu Chen"); // A has no synopsis; preview switched
   } finally {
     setup.renderer.destroy();
   }
-});
 
-test("hero without synopsis/year renders clean meta (no placeholder gap)", async () => {
-  const w = makeWorld({ heroSynopsis: null });
-  const { setup } = await renderHome(() => ({ service: w.service, played: [], opened: [] }));
+  const narrow = await renderHome(() => ({ service: w.service, played: [], opened: [] }), { width: 80, height: 24 });
   try {
-    const frame = setup.captureCharFrame();
-    expect(frame).toContain("Watchlist Show");
-    expect(frame).toContain("EP2 · anime"); // meta falls back to kind, no year segment
-    expect(frame).not.toContain("Mu Chen");
+    // Below 90 cols the preview pane is hidden — synopsis (preview-only content) absent.
+    expect(narrow.setup.captureCharFrame()).not.toContain("Mu Chen");
   } finally {
-    setup.renderer.destroy();
+    narrow.setup.renderer.destroy();
   }
 });
 
-// --- Homepage redesign Task 3: shelf chrome + card anatomy ---
-
-test("shelf headers carry count + inline hints; no standalone scaffolding lines", async () => {
-  const w = makeWorld();
-  const { setup } = await renderHome(() => ({ service: w.service, played: [], opened: [] }));
-  try {
-    const frame = setup.captureCharFrame();
-    expect(frame).toContain("Continue Watching · 1");
-    expect(frame).not.toContain("shelves above");
-    expect(frame).not.toContain("shelves below");
-
-    setup.mockInput.pressArrow("down"); // hero -> Continue Watching
-    await setup.renderOnce();
-    setup.mockInput.pressArrow("down"); // -> New Episodes (window shifts up)
-    await setup.renderOnce();
-    const shifted = setup.captureCharFrame();
-    expect(shifted).toContain("New Episodes");
-    expect(shifted).toContain("↑ more above");
-    expect(shifted).not.toContain("shelves above");
-  } finally {
-    setup.renderer.destroy();
-  }
-});
-
-test("tall terminal: CW progress bar row present; feed meta shows EP badge", async () => {
-  const w = makeWorld();
-  const { setup } = await renderHome(() => ({ service: w.service, played: [], opened: [] }), { width: 100, height: 50 });
-  try {
-    const frame = setup.captureCharFrame();
-    // Hero panel is compact now: border-to-border span ≤ 16 rows at tall heights.
-    const linesAll = frame.split("\n");
-    const topBorder = linesAll.findIndex((l) => l.includes("┌"));
-    const bottomBorder = linesAll.findIndex((l) => l.includes("└"));
-    expect(topBorder).toBeGreaterThanOrEqual(0);
-    expect(bottomBorder - topBorder).toBeLessThanOrEqual(15);
-    // Continue Watching bar spans the full 18-cell card width at tall heights.
-    expect(/[█░]{18}/.test(frame)).toBe(true);
-    expect(frame).toContain("50%"); // CW meta pct
-
-    // New Episodes sits below the fold at this height until focused (window follows focus).
-    setup.mockInput.pressArrow("down"); // hero -> Continue Watching
-    await setup.renderOnce();
-    setup.mockInput.pressArrow("down"); // -> New Episodes
-    await setup.renderOnce();
-    expect(setup.captureCharFrame()).toContain("EP 3"); // New Episodes badge (A ep3 newest unwatched)
-  } finally {
-    setup.renderer.destroy();
-  }
-});
-
-test("long titles ellipsize to one line; focus marker follows G jump", async () => {
+test("long titles ellipsize to one list line; marker follows G to the last item", async () => {
   const w = makeWorld();
   const titles = new TitleRepo(w.db);
   const playables = new PlayableRepo(w.db);
   const long = titles.upsertByProviderRef("lucifer-donghua", {
     kind: "anime",
-    name: "The Extremely Long Donghua Title That Goes On",
+    name: "The Extremely Long Donghua Title That Goes On And On Forever And Ever",
     externalId: "https://x/long-title",
   });
   playables.replaceForTitle(long.id, "lucifer-donghua", [
     { externalRef: "https://x/long-title/ep-1/", label: "1", number: 1 },
   ]);
   w.watchlist.add(long.id);
-  const { setup } = await renderHome(() => ({ service: w.service, played: [], opened: [] }), { width: 100, height: 60 });
-  try {
-    const frame = setup.captureCharFrame();
-    const titleLine = frame.split("\n").find((l) => l.includes("Extremely")) ?? "";
-    expect(titleLine).toContain("…");
-    expect(titleLine).not.toContain("Goes On");
-
-    setup.mockInput.pressArrow("down"); // Continue Watching
-    await setup.renderOnce();
-    setup.mockInput.pressArrow("down"); // New Episodes
-    await setup.renderOnce();
-    setup.mockInput.pressKey("G"); // last card in New Episodes
-    await setup.renderOnce();
-    expect(setup.captureCharFrame()).toContain("▶");
-  } finally {
-    setup.renderer.destroy();
-  }
-});
-
-// --- Homepage fix pass: hero long-text lines, hints matrix, all-fit tall ---
-
-test("hero long title/genres/synopsis stay within their line budgets at 80x30", async () => {
-  const w = makeWorld();
-  w.db.query("UPDATE title SET name = ?, genres = ? WHERE id = ?").run(
-    "The Extremely Long Donghua Title That Goes On And On",
-    JSON.stringify(["Action", "Adventure", "Comedy", "Demons", "Fantasy", "Martial Art", "Re-Birth", "Romance", "Supernatural"]),
-    w.ids.b,
-  );
-  const { setup } = await renderHome(() => ({ service: w.service, played: [], opened: [] }), { width: 80, height: 30 });
+  const { setup } = await renderHome(() => ({ service: w.service, played: [], opened: [] }), { width: 100, height: 40 });
   try {
     const lines = setup.captureCharFrame().split("\n");
-    const titleIdx = lines.findIndex((l) => l.includes("Extremely"));
-    expect(titleIdx).toBeGreaterThanOrEqual(0);
-    const metaLine = lines[titleIdx + 1] ?? "";
-    expect(metaLine).toContain("EP2"); // title fits one line (no wrap into meta)
-    expect(metaLine).toContain("…"); // long genre list truncated on the meta line
-    const playIdx = lines.findIndex((l) => l.includes("Play EP2"));
-    expect(playIdx).toBeGreaterThan(titleIdx + 1);
-    const synopsisLines = lines.slice(titleIdx + 2, playIdx).filter((l) => l.replace(/[│\s]/g, "").length > 0);
-    expect(synopsisLines.length).toBeLessThanOrEqual(2);
+    const titleLine = lines.find((l) => l.includes("Extremely")) ?? "";
+    expect(titleLine).toContain("…");
+    expect(titleLine).not.toContain("Forever");
+    setup.mockInput.pressKey("G");
+    await setup.renderOnce();
+    const marker = setup.captureCharFrame().split("\n").find((l) => l.includes("▶")) ?? "";
+    expect(marker.length).toBeGreaterThan(2); // marker sits on a real title line (last item)
   } finally {
     setup.renderer.destroy();
   }
 });
 
-test("tall terminal all-fit: dividers between shelves, no scroll hints", async () => {
+test("wrapLines caps lines and width, ellipsizes when cut", () => {
+  const long = "word ".repeat(60).trim();
+  const lines = wrapLines(long, 20, 2);
+  expect(lines.length).toBe(2);
+  for (const l of lines) expect(l.length).toBeLessThanOrEqual(20);
+  expect(lines[1]).toContain("…");
+  expect(wrapLines("short text", 20, 2)).toEqual(["short text"]);
+  expect(wrapLines("one two three four five", 11, 2)).toEqual(["one two", "three four…"]);
+});
+
+// --- Review fix pass: focus lifecycle, preview budget, overflow windowing ---
+
+test("focus follows the same title across watchlist-toggle reload (no hero teleport)", async () => {
   const w = makeWorld();
-  const { setup } = await renderHome(() => ({ service: w.service, played: [], opened: [] }), { width: 100, height: 80 });
+  const played: ShelfCard[] = [];
+  const { setup } = await renderHome(() => ({ service: w.service, played, opened: [] }));
   try {
-    const frame = setup.captureCharFrame();
-    const dividers = frame.split("\n").filter((l) => /^─{20,}\s*$/.test(l.trim()));
-    expect(dividers.length).toBeGreaterThanOrEqual(1); // CW + New Episodes (watchlist deduped into hero)
-    expect(frame).not.toContain("more above");
-    expect(frame).not.toContain("more shelves");
-    expect(frame).not.toContain("My Watchlist");
+    setup.mockInput.pressArrow("left"); // NE hero B -> Continue Watching A
+    await setup.renderOnce();
+    setup.mockInput.pressKey("a"); // add A to watchlist → reload
+    await new Promise((r) => setTimeout(r, 200));
+    await setup.renderOnce();
+    const marker =
+      setup.captureCharFrame().split("\n").find((l) => l.includes("▶") && l.includes("Progress")) ?? "";
+    expect(marker).toBeTruthy(); // still on A, not teleported back to hero B
+    setup.mockInput.pressEnter();
+    await setup.renderOnce();
+    expect(played[0]?.playableId).toBe(w.epsA[1]!.id); // A resume episode
   } finally {
     setup.renderer.destroy();
   }
 });
 
-// --- Hero bleed + bottom peek (user feedback round 2) ---
-
-test("next shelf peeks at the bottom edge instead of leaving void (footer intact)", async () => {
+test("preview at 100x24: CW progress label visible (poster height budgeted)", async () => {
   const w = makeWorld();
-  const { setup } = await renderHome(() => ({ service: w.service, played: [], opened: [] }), { width: 100, height: 50 });
+  const { setup } = await renderHome(() => ({ service: w.service, played: [], opened: [] }), { width: 100, height: 24 });
   try {
+    setup.mockInput.pressArrow("left"); // -> Continue Watching A
+    await setup.renderOnce();
     const frame = setup.captureCharFrame();
-    expect(frame).toContain("Continue Watching · 1");
-    expect(frame).toContain("New Episodes"); // peek shelf header + poster tops visible, clipped at bottom
-    // Footer survival is asserted at App level (cockpit test) — standalone has no footer.
+    expect(frame).toContain("10:00 / 20:00");
+    expect(frame).toContain("50%");
   } finally {
     setup.renderer.destroy();
   }
 });
 
-// --- Ultrawide hero panel cap ---
-
-test("hero panel width caps at wide terminals instead of stretching full-width", async () => {
+test("overflow list (35 items) at 80x24: G and PgDn land on visible marker rows", async () => {
   const w = makeWorld();
-  const { setup } = await renderHome(() => ({ service: w.service, played: [], opened: [] }), { width: 200, height: 50 });
+  const titles = new TitleRepo(w.db);
+  const playables = new PlayableRepo(w.db);
+  for (let i = 1; i <= 16; i++) {
+    const t = titles.upsertByProviderRef("lucifer-donghua", {
+      kind: "anime",
+      name: `Filler Title ${String(i).padStart(2, "0")}`,
+      externalId: `https://x/filler-${i}`,
+    });
+    playables.replaceForTitle(t.id, "lucifer-donghua", [
+      { externalRef: `https://x/filler-${i}-ep-1/`, label: "1", number: 1 },
+      { externalRef: `https://x/filler-${i}-ep-2/`, label: "2", number: 2 },
+    ]);
+    w.watchlist.add(t.id);
+    const ts = new Date(Date.parse("2026-01-01T00:00:00Z") + i * 3_600_000).toISOString();
+    w.db.query("UPDATE title SET updated_at = ? WHERE id = ?").run(ts, t.id);
+  }
+  const { setup } = await renderHome(() => ({ service: w.service, played: [], opened: [] }), { width: 80, height: 24 });
   try {
+    const markerLine = () =>
+      setup.captureCharFrame().split("\n").find((l) => l.includes("▶")) ?? "";
+    setup.mockInput.pressKey("g"); // first item (CW A)
+    await setup.renderOnce();
+    expect(markerLine()).toContain("Progress Show");
+    setup.mockInput.pressKey("\x1b[6~"); // PageDown raw sequence (+10)
+    await setup.renderOnce();
+    expect(markerLine()).toContain("Filler Title 08");
+    setup.mockInput.pressKey("G"); // last item = B (watchlist lists newest-added last in flat order)
+    await setup.renderOnce();
+    expect(markerLine()).toContain("Watchlist Show");
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("feed preview with absent title row degrades cleanly and fetches preview poster", async () => {
+  const path = join(mkdtempSync(join(tmpdir(), "tui-stream-home-feedprev-")), "app.db");
+  const db = openDb(path);
+  runMigrations(db);
+  const { ImageService } = await import("../src/services/images");
+  const fetched: string[] = [];
+  const images = new ImageService({
+    cacheDir: join(mkdtempSync(join(tmpdir(), "tui-stream-feedprev-img-")), "cache"),
+    fetchFn: async (url: string) => {
+      fetched.push(url);
+      return new Response(Uint8Array.from({ length: 16 }, (_, i) => i));
+    },
+  });
+  const stubFeed = {
+    readCached: () => ({
+      items: [{ id: 4242, kind: "anime", name: "Ghost Feed Title", poster: "https://img.example/ghost.webp" }],
+      stale: false,
+    }),
+    refresh: async () => {},
+  } as unknown as FeedService;
+  const service = new HomeService({
+    titles: new TitleRepo(db),
+    playables: new PlayableRepo(db),
+    progress: new ProgressRepo(db),
+    watched: new WatchedRepo(db),
+    watchlist: new WatchlistRepo(db),
+    shelves: new ShelfLayoutRepo(db),
+    feed: stubFeed,
+  });
+  const setup = await testRender(<HomeScreen service={service} images={images} protocol="blocks" />, { width: 120, height: 40 });
+  try {
+    await setup.renderOnce();
+    await new Promise((r) => setTimeout(r, 200));
+    await setup.renderOnce();
     const frame = setup.captureCharFrame();
-    const topBorder = frame.split("\n").find((l) => l.includes("┌")) ?? "";
-    const panelCells = topBorder.trim().length;
-    expect(panelCells).toBeGreaterThan(80); // panel is substantial…
-    expect(panelCells).toBeLessThanOrEqual(122); // …but not stretched across 200 cells
+    expect(frame).toContain("Ghost Feed Title");
+    expect(frame).toContain("anime"); // preview meta falls back to kind only (no title row)
+    expect(frame).not.toContain("undefined");
+    expect(fetched).toContain("https://img.example/ghost.webp"); // preview poster requested
   } finally {
     setup.renderer.destroy();
   }

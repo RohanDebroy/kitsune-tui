@@ -112,14 +112,14 @@ test("continue-watching shelf from progress with pct + resume playable", async (
   expect(shelf?.cards[0]?.badge).toBe("EP 2");
 });
 
-test("new-episodes: followed titles with newer unwatched only (A; B is hero-deduped, not caught-up C, not unfollowed D)", async () => {
+test("new-episodes: followed titles with newer unwatched only (A skipped to CW+NEW tag; B present; not caught-up C, not unfollowed D)", async () => {
   const w = makeWorld();
   const load = await w.service.load();
   const shelf = load.shelves.find((s) => s.id === "new-episodes");
   const byTitle = new Map(shelf?.cards.map((c) => [c.titleId, c]));
-  expect(byTitle.has(w.ids.a)).toBe(true);
-  expect(byTitle.get(w.ids.a)?.playableId).toBe(w.eps.a[2]!); // newest unwatched = ep3
-  expect(byTitle.has(w.ids.b)).toBe(false); // B is the hero — deduped out of shelves
+  expect(byTitle.has(w.ids.a)).toBe(false); // A resumed in CW → tagged there, skipped here
+  expect(byTitle.has(w.ids.b)).toBe(true); // B neither resumed nor hero-deduped anymore
+  expect(byTitle.get(w.ids.b)?.playableId).toBe(w.eps.b[1]!); // ep2
   expect(byTitle.has(w.ids.c)).toBe(false);
   expect(byTitle.has(w.ids.d)).toBe(false);
 });
@@ -127,8 +127,7 @@ test("new-episodes: followed titles with newer unwatched only (A; B is hero-dedu
 test("watchlist shelf lists watchlist titles; hero is most-recently-active followed (B)", async () => {
   const w = makeWorld();
   const load = await w.service.load();
-  // B is the hero, so its card is deduped out of the watchlist shelf (shelf dropped).
-  expect(load.shelves.find((s) => s.id === "watchlist")).toBeUndefined();
+  expect(load.shelves.find((s) => s.id === "watchlist")?.cards.map((c) => c.titleId)).toEqual([w.ids.b]);
   expect(load.hero?.titleId).toBe(w.ids.b);
   expect(load.hero?.playableId).toBe(w.eps.b[1]!);
   expect(load.hero?.episodeLabel).toBe("2");
@@ -263,13 +262,40 @@ test("feed-fallback hero carries synopsis/year/genres from the cached title row"
 
 // --- Dedupe: hero title must not reappear in any shelf ---
 
-test("hero title is filtered out of every shelf (no duplication)", async () => {
+test("hero title remains in shelves (list model: sections carry their own rows)", async () => {
   const w = makeWorld();
   const load = await w.service.load();
   expect(load.hero).not.toBeNull();
   const heroId = load.hero!.titleId;
+  expect(load.shelves.some((s) => s.cards.some((c) => c.titleId === heroId))).toBe(true);
+});
+
+test("CW cards carry progressLabel; other shelves null; card synopsis/year/genres from title row", async () => {
+  const w = makeWorld();
+  const load = await w.service.load();
+  const cw = load.shelves.find((s) => s.id === "continue-watching");
+  expect(cw?.cards[0]?.progressLabel).toBe("10:00 / 20:00");
+  const ne = load.shelves.find((s) => s.id === "new-episodes");
+  expect(ne?.cards.every((c) => c.progressLabel === null)).toBe(true);
+  // every card carries the preview fields (null-safe)
   for (const shelf of load.shelves) {
-    expect(shelf.cards.some((c) => c.titleId === heroId)).toBe(false);
-    expect(shelf.cards.length).toBeGreaterThan(0); // emptied shelves dropped, not rendered empty
+    for (const c of shelf.cards) {
+      expect("synopsis" in c).toBe(true);
+      expect("year" in c).toBe(true);
+      expect(Array.isArray(c.genres)).toBe(true);
+    }
   }
+});
+
+test("CW titles with newer unwatched episodes are tagged hasNewer and skipped in New Episodes", async () => {
+  const w = makeWorld();
+  const load = await w.service.load();
+  const cw = load.shelves.find((s) => s.id === "continue-watching");
+  const ne = load.shelves.find((s) => s.id === "new-episodes");
+  // A is in CW (resume ep2) and has newer unwatched ep3 → tagged, removed from NE.
+  expect(cw?.cards[0]?.titleId).toBe(w.ids.a);
+  expect(cw?.cards[0]?.hasNewer).toBe(true);
+  expect(ne?.cards.some((c) => c.titleId === w.ids.a)).toBe(false);
+  // B (hero, watchlist-only) has no CW row → stays in NE untagged there.
+  expect(ne?.cards.some((c) => c.titleId === w.ids.b)).toBe(true);
 });
