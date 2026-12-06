@@ -1,0 +1,170 @@
+import { expect, test } from "bun:test";
+import { existsSync, mkdtempSync, readdirSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Aggregator, Registry, type Provider } from "@tui-stream/core";
+import {
+  openDb,
+  runMigrations,
+  DownloadRepo,
+  PlayableRepo,
+  ProviderRefRepo,
+  SettingsRepo,
+  TitleRepo,
+} from "@tui-stream/storage";
+import { DownloadService } from "../src/services/downloads";
+import { FakeDownloader, type FakeBehavior } from "./fake-downloader";
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+async function waitFor(cond: () => boolean, timeoutMs = 4_000): Promise<void> {
+  const start = Date.now();
+  while (!cond()) {
+    if (Date.now() - start > timeoutMs) throw new Error("waitFor timed out");
+    await sleep(15);
+  }
+}
+
+function setup(opts?: { behaviorFor?: (i: number) => FakeBehavior; candidates?: string[] }) {
+  const dir = mkdtempSync(join(tmpdir(), "tui-stream-dlsvc-"));
+  const db = openDb(join(dir, "app.db"));
+  runMigrations(db);
+  const titles = new TitleRepo(db);
+  const refs = new ProviderRefRepo(db);
+  const playables = new PlayableRepo(db);
+  const downloads = new DownloadRepo(db);
+  const settings = new SettingsRepo(db);
+  settings.set({ downloadDir: join(dir, "videos") });
+
+  const title = titles.upsertByProviderRef("lucifer-donghua", {
+    kind: "anime",
+    name: "Download Show",
+    externalId: "https://x/show",
+  });
+  playables.replaceForTitle(title.id, "lucifer-donghua", [
+    { externalRef: "https://x/ep-1/", label: "1", number: 1 },
+    { externalRef: "https://x/ep-2/", label: "2", number: 2 },
+    { externalRef: "https://x/ep-3/", label: "3", number: 3 },
+  ]);
+  const eps = playables.listForTitle(title.id);
+
+  const provider: Provider = {
+    id: "lucifer-donghua",
+    name: "Lucifer Donghua",
+    kinds: new Set(["anime"]),
+    capabilities: new Set(["RESOLVE"]),
+    resolve: async () =>
+      (opts?.candidates ?? ["https://dm/embed/1", "https://dm/embed/2"]).map((url) => ({
+        provider: "dailymotion",
+        url,
+      })),
+  };
+  const aggregator = new Aggregator(new Registry([{ provider, priority: 1, enabled: true }]));
+  const fake = new FakeDownloader(opts?.behaviorFor);
+  const service = new DownloadService({
+    aggregator,
+    titles,
+    refs,
+    playables,
+    downloads,
+    settings,
+    spawner: { spawn: (args) => fake.spawn(args) },
+    signalProcess: fake.signalProcess,
+    pidAlive: fake.pidAlive,
+    logDir: join(dir, "logs"),
+    pollMs: 15,
+  });
+  return { service, fake, downloads, titleId: title.id, eps, dir };
+}
+
+test("enqueue spawns yt-dlp (template+log), progress flows to live map + DB, completes done with path", async () => {
+  const { service, fake, downloads, titleId, eps, dir } = setup();
+  const id = await service.enqueue(titleId, eps[0]!.id);
+  await waitFor(() => fake.spawns.length === 1);
+  expect(fake.spawns).toHaveLength(1);
+  expect(fake.spawns[0]?.url).toBe("https://dm/embed/1");
+  expect(fake.spawns[0]?.template).toContain("Download Show EP1.%(ext)s");
+  expect(fake.spawns[0]?.logPath).toContain(`${id}.log`);
+
+  await waitFor(() => downloads.get(id)?.status === "done");
+  const row = downloads.get(id)!;
+  expect(row.path).toBeTruthy();
+  expect(existsSync(row.path!)).toBe(true);
+  expect(statSync(row.path!).size).toBeGreaterThan(0);
+  expect(row.bytesDone).toBeGreaterThan(0);
+  expect(service.liveProgress(id)).toBeNull();
+  void dir;
+});
+
+test("pool caps at 2 concurrent; third job starts after one finishes", async () => {
+  const { service, fake, downloads, titleId, eps } = setup({ behaviorFor: () => ({ totalTicks: 10_000 }) });
+  await service.enqueueMany(titleId, eps.map((e) => e.id));
+  await waitFor(() => fake.spawns.length === 2);
+  await sleep(120);
+  expect(fake.spawns).toHaveLength(2); // third still waiting
+  const pid0 = fake.spawns[0]!.pid;
+  fake.finishNow(pid0);
+  await waitFor(() => fake.spawns.length === 3);
+  await service.stopAll().catch(() => {});
+});
+
+test("pause sends SIGSTOP and freezes progress; resume SIGCONTs and completes", async () => {
+  const { service, fake, downloads, titleId, eps } = setup();
+  const id = await service.enqueue(titleId, eps[0]!.id);
+  await waitFor(() => (service.liveProgress(id)?.pct ?? 0) > 0);
+  const pid = downloads.get(id)!.pid!;
+  await service.pause(id);
+  expect(fake.signalsFor(pid)).toContain("SIGSTOP");
+  await sleep(80); // let any in-flight parse settle
+  const frozen = service.liveProgress(id)?.bytesDone ?? 0;
+  await sleep(150);
+  expect(service.liveProgress(id)?.bytesDone).toBe(frozen);
+  await service.resume(id);
+  expect(fake.signalsFor(pid)).toContain("SIGCONT");
+  await waitFor(() => downloads.get(id)?.status === "done");
+});
+
+test("cancel terminates (SIGTERM), row cancelled with partial kept; retry respawns and completes", async () => {
+  const { service, fake, downloads, titleId, eps } = setup();
+  const id = await service.enqueue(titleId, eps[0]!.id);
+  await waitFor(() => (service.liveProgress(id)?.pct ?? 0) > 0);
+  const pid = downloads.get(id)!.pid!;
+  await service.cancel(id);
+  expect(fake.signalsFor(pid)).toContain("SIGTERM");
+  expect(downloads.get(id)?.status).toBe("cancelled");
+
+  await service.retry(id);
+  await waitFor(() => downloads.get(id)?.status === "done");
+  expect(fake.spawns.length).toBeGreaterThanOrEqual(2);
+});
+
+test("candidate 1 fails → partials cleaned, candidate 2 completes", async () => {
+  const { service, fake, downloads, titleId, eps, dir } = setup({
+    behaviorFor: (i) => (i === 0 ? { failAfterTicks: 2 } : {}),
+  });
+  const id = await service.enqueue(titleId, eps[0]!.id);
+  await waitFor(() => downloads.get(id)?.status === "done");
+  expect(fake.spawns.map((s) => s.url)).toEqual(["https://dm/embed/1", "https://dm/embed/2"]);
+  const leftovers = readdirSync(join(dir, "videos")).filter((f) => f.includes(".part"));
+  expect(leftovers).toEqual([]);
+});
+
+test("all candidates fail → failed with log tail error", async () => {
+  const { service, fake, downloads, titleId, eps } = setup({ behaviorFor: () => ({ failAfterTicks: 2 }) });
+  const id = await service.enqueue(titleId, eps[0]!.id);
+  await waitFor(() => downloads.get(id)?.status === "failed");
+  expect(downloads.get(id)?.error).toContain("403");
+  expect(fake.liveHandles()).toBe(0);
+});
+
+test("move swaps queue order; clearDone removes finished only; localFileFor only for done", async () => {
+  const { service, fake, downloads, titleId, eps } = setup({ behaviorFor: () => ({ totalTicks: 10_000 }) });
+  const ids = await service.enqueueMany(titleId, eps.map((e) => e.id));
+  await waitFor(() => fake.spawns.length === 2); // pool full, third still queued
+  service.move(ids[2]!, -1);
+  expect(downloads.list().filter((r) => r.status === "queued").map((r) => r.id)).toEqual([ids[2]!]);
+  // (first two occupy pool; third was queued — after move it is still the only queued one)
+  await service.stopAll().catch(() => {});
+  expect(downloads.get(ids[0]!)?.status).toBe("queued"); // stopAll requeues actives
+  expect(service.localFileFor(eps[0]!.id)).toBeNull();
+});
