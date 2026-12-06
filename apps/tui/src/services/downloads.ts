@@ -196,6 +196,8 @@ export class DownloadService {
   }
 
   async cancel(id: number): Promise<void> {
+    const existing = this.#downloads.get(id);
+    if (!existing || existing.status === "done" || existing.status === "failed") return;
     const job = this.#jobs.get(id);
     if (job) {
       job.cancelled = true;

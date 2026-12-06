@@ -1,8 +1,11 @@
+import { basename } from "node:path";
 import { useKeyboard, useTerminalDimensions } from "@opentui/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Settings, SettingsRepo, ShelfLayoutRepo, ShelfLayoutRow, TitleRow } from "@tui-stream/storage";
 import { SHELF_LABELS } from "@tui-stream/storage";
 import { debounce, type SearchService } from "../services/search";
+import { DownloadService, type DownloadLiveProgress } from "../services/downloads";
+import type { DownloadListRow } from "@tui-stream/storage";
 import { type DetailsService, type DetailsView } from "../services/details";
 import type { HomeLoad, HomeService, ShelfCard } from "../services/home";
 import type { ImageProtocolMode, ImageService } from "../services/images";
@@ -27,6 +30,11 @@ function truncate(s: string, n: number): string {
 function progressBar(pct: number): string {
   const f = Math.max(0, Math.min(10, Math.round(pct / 10)));
   return `${"█".repeat(f)}${"░".repeat(10 - f)} ${pct}%`;
+}
+
+function pctBar(pct: number): string {
+  const f = Math.max(0, Math.min(20, Math.round(pct / 5)));
+  return `[${"█".repeat(f)}${"░".repeat(20 - f)}]`;
 }
 
 /**
@@ -357,11 +365,102 @@ export function SearchScreen(props: {
   );
 }
 
-export function QueueScreen() {
+function fmtBytes(n: number): string {
+  if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MiB`;
+  if (n >= 1024) return `${(n / 1024).toFixed(1)} KiB`;
+  return `${n} B`;
+}
+
+/** Queue screen (spec §3.8): Downloading / Waiting / Completed sections, live progress, full key control. */
+export function QueueScreen(props: { service: DownloadService; onPlay: (titleId: number, playableId: number) => void }) {
+  const [rows, setRows] = useState<DownloadListRow[]>(() => props.service.list());
+  const [live, setLive] = useState<Map<number, DownloadLiveProgress>>(new Map());
+  const [cursor, setCursor] = useState(0);
+
+  useEffect(() => props.service.subscribe((r, l) => {
+    setRows(r);
+    setLive(l);
+  }), [props.service]);
+
+  const downloading = rows.filter((r) => r.status === "downloading" || r.status === "paused");
+  const waiting = rows.filter((r) => r.status === "queued");
+  const completed = rows.filter((r) => r.status === "done" || r.status === "failed" || r.status === "cancelled");
+  const flat = [...downloading, ...waiting, ...completed];
+  const effCursor = flat.length === 0 ? -1 : Math.min(cursor, flat.length - 1);
+  const focused = effCursor >= 0 ? flat[effCursor] : undefined;
+
+  useKeyboard((key) => {
+    const name = key.shift && (key.name === "k" || key.name === "j") ? key.name.toUpperCase() : key.name;
+    if (name === "up" || name === "k") setCursor((c) => Math.max(0, c - 1));
+    else if (name === "down" || name === "j") setCursor((c) => Math.min(Math.max(0, flat.length - 1), c + 1));
+    else if (key.name === "space" && focused) {
+      if (focused.status === "downloading") props.service.pause(focused.id);
+      else if (focused.status === "paused" || focused.status === "queued") void props.service.resume(focused.id);
+    } else if (name === "x" && focused) void props.service.cancel(focused.id);
+    else if (name === "r" && focused) void props.service.retry(focused.id);
+    else if (name === "K" && focused) props.service.move(focused.id, -1);
+    else if (name === "J" && focused) props.service.move(focused.id, 1);
+    else if (name === "c") props.service.clearDone();
+    else if ((name === "p" || name === "enter" || name === "return") && focused?.status === "done") {
+      props.onPlay(focused.titleId, focused.playableId);
+    }
+  });
+
+  if (rows.length === 0) {
+    return (
+      <box flexDirection="column" padding={1}>
+        <text>Download queue empty.</text>
+        <text>Press d on an episode to queue it.</text>
+      </box>
+    );
+  }
+
+  let flatIndex = -1;
+  const rowLine = (row: DownloadListRow) => {
+    flatIndex++;
+    const i = flatIndex;
+    const lv = live.get(row.id);
+    let detail = "";
+    if (row.status === "downloading") {
+      detail = lv
+        ? `${pctBar(lv.pct ?? 0)} ${lv.pct ?? 0}% · ${fmtBytes(lv.bytesDone)}/${fmtBytes(lv.bytesTotal)}${lv.speed ? ` · ${lv.speed}` : ""}${lv.eta ? ` · ETA ${lv.eta}` : ""}`
+        : "downloading…";
+    } else if (row.status === "paused") detail = "⏸ paused";
+    else if (row.status === "queued") detail = "queued";
+    else if (row.status === "done") detail = `✓ ${row.path ? basename(row.path) : "done"} · p to play`;
+    else if (row.status === "failed") detail = `✗ ${row.error ?? "failed"} · r retry`;
+    else detail = "✗ cancelled · r retry";
+    return (
+      <box key={row.id} flexDirection="column">
+        <text>
+          {i === effCursor ? "▶ " : "  "}
+          {row.titleName} EP{row.epLabel}
+        </text>
+        <text>  {detail}</text>
+      </box>
+    );
+  };
+
   return (
     <box flexDirection="column" padding={1}>
-      <text>Download queue empty.</text>
-      <text>Queue an episode from its detail page with d (downloads arrive in Phase 6).</text>
+      {downloading.length > 0 ? (
+        <>
+          <text>Downloading</text>
+          {downloading.map(rowLine)}
+        </>
+      ) : null}
+      {waiting.length > 0 ? (
+        <>
+          <text>Waiting ({waiting.length})</text>
+          {waiting.map(rowLine)}
+        </>
+      ) : null}
+      {completed.length > 0 ? (
+        <>
+          <text>Completed ({completed.length})</text>
+          {completed.map(rowLine)}
+        </>
+      ) : null}
     </box>
   );
 }
@@ -503,6 +602,7 @@ export function DetailsScreen(props: {
   service: DetailsService;
   titleId: number;
   onPlay?: (playableId: number) => void;
+  downloads?: DownloadService;
   images?: ImageService;
   protocol?: ImageProtocolMode;
   showBanner?: boolean;
@@ -510,6 +610,7 @@ export function DetailsScreen(props: {
   const [view, setView] = useState<DetailsView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [cursor, setCursor] = useState(0);
+  const [selectedIds, setSelectedIds] = useState<ReadonlySet<number>>(new Set());
   const [toast, setToast] = useState<string | null>(null);
   const [bannerOn, setBannerOn] = useState(props.showBanner ?? true);
 
@@ -522,6 +623,7 @@ export function DetailsScreen(props: {
         if (cancelled) return;
         setView(first);
         setCursor(0);
+        setSelectedIds(new Set());
         if (first.stale) {
           await props.service.refresh(props.titleId).catch(() => {});
           if (cancelled) return;
@@ -540,16 +642,46 @@ export function DetailsScreen(props: {
   const { width, height } = useTerminalDimensions();
   const visibleRows = Math.max(3, height - 8);
   useKeyboard((key) => {
-    const name = key.shift && key.name === "g" ? "G" : key.name;
+    const name = key.shift && (key.name === "g" || key.name === "d") ? key.name.toUpperCase() : key.name;
     if (name === "up" || name === "k") setCursor((c) => Math.max(0, c - 1));
     else if (name === "down" || name === "j") setCursor((c) => Math.min(Math.max(0, count - 1), c + 1));
     else if (name === "g") setCursor(0);
     else if (name === "G") setCursor(Math.max(0, count - 1));
+    else if (key.name === "space") {
+      const ep = view?.playables[cursor];
+      if (ep) {
+        setSelectedIds((prev) => {
+          const next = new Set(prev);
+          if (next.has(ep.id)) next.delete(ep.id);
+          else next.add(ep.id);
+          return next;
+        });
+      }
+    }
     else if (key.name === "enter" || key.name === "return") {
       const ep = view?.playables[cursor];
       if (ep) props.onPlay?.(ep.id);
     }
-    else if (key.name === "d") setToast("Downloads arrive in Phase 6.");
+    else if (name === "d") {
+      const ep = view?.playables[cursor];
+      if (ep && props.downloads) {
+        void props.downloads
+          .enqueue(props.titleId, ep.id)
+          .then(() => setToast(`Queued EP${ep.label}`))
+          .catch(() => setToast("Failed to queue download"));
+      } else {
+        setToast("Downloads unavailable");
+      }
+    }
+    else if (name === "D") {
+      const ids = selectedIds.size > 0 ? [...selectedIds] : view?.playables[cursor] ? [view.playables[cursor]!.id] : [];
+      if (ids.length > 0 && props.downloads) {
+        void props.downloads
+          .enqueueMany(props.titleId, ids)
+          .then((queued) => setToast(`Queued ${queued.length} episode(s)`))
+          .catch(() => setToast("Failed to queue downloads"));
+      }
+    }
     else if (key.name === "b") setBannerOn((v) => !v);
     else if (key.name === "r") {
       setToast("Refreshing…");
@@ -614,10 +746,17 @@ export function DetailsScreen(props: {
           {start > 0 ? <text>▲ {start} more above</text> : null}
           {slice.map((ep, idx) => {
             const i = start + idx;
+            const dlStatus = view.downloadStatusByPlayableId[ep.id];
+            const icon =
+              dlStatus === "done" ? "⇣"
+              : dlStatus === "queued" || dlStatus === "downloading" || dlStatus === "paused" ? "↓"
+              : view.watchedIds.includes(ep.id) ? "✓"
+              : "○";
             return (
               <text key={ep.id}>
                 {i === cursor ? "▶ " : "  "}
-                {ep.label} ○
+                {selectedIds.has(ep.id) ? "▣ " : "▯ "}
+                {ep.label} {icon}
               </text>
             );
           })}

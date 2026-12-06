@@ -10,8 +10,7 @@ import type { DownloadRow } from "@tui-stream/storage";
 import { protocolForMode, type ImageService } from "../services/images";
 import { keyToAction } from "./keys";
 import { PlayerScreen, UpNextScreen } from "./player";
-import { DetailsScreen, HomeScreen, QueueScreen, SearchScreen, SettingsScreen } from "./screens";
-import { initialUiState, uiReducer, type TabName } from "./state";
+import { DetailsScreen, HomeScreen, QueueScreen, SearchScreen, SettingsScreen } from "./screens";import { initialUiState, uiReducer, type TabName } from "./state";
 
 export interface AppServices {
   search: SearchService;
@@ -35,9 +34,9 @@ const TABS: { name: TabName; label: string; key: string }[] = [
 const FOOTER_HINTS: Record<string, string> = {
   home: "enter play · i info · a watchlist · d download · ↑↓ shelf · ←→ card · esc back",
   search: "type to search · ↑↓ move · enter open · ctrl+p play next · esc back · ? help",
-  queue: "space pause · x cancel · r retry · esc back",
+  queue: "space pause/resume · x cancel · r retry · K/J reorder · c clear · p play · esc back",
   settings: "↑↓ choose · ←→/enter change · esc back",
-  details: "↑↓ episode · g/G first/last · enter play · d download (Phase 6) · r refresh · esc back",
+  details: "↑↓ episode · g/G first/last · enter play · space select · d/D download · r refresh · b banner · esc back",
   player: "space pause · ←→ seek · ↑↓ volume · n/N episode · s subs · a audio · esc back",
   upnext: "enter play now · esc cancel · e episodes",
 };
@@ -235,7 +234,12 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
             protocol={imageProtocol}
           />
         ) : null}
-        {screenName === "queue" ? <QueueScreen /> : null}
+        {screenName === "queue" ? (
+          <QueueScreen
+            service={props.services.downloads}
+            onPlay={(titleId, playableId) => void handlePlay(titleId, playableId)}
+          />
+        ) : null}
         {screenName === "settings" ? (
           <SettingsScreen
             settings={props.services.settings}
@@ -248,6 +252,7 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
           <DetailsScreen
             service={props.services.details}
             titleId={state.screen.titleId}
+            downloads={props.services.downloads}
             images={props.services.images}
             protocol={imageProtocol}
             showBanner={appSettings.showBanner}
