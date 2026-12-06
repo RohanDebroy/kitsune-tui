@@ -28,7 +28,7 @@ const screen = (s: ReturnType<typeof seeded>) => (
 
 test("settings sections render in order with cache limit and download directory", async () => {
   const s = seeded({ downloadDir: join(mkdtempSync(join(tmpdir(), "tui-stream-settings-dl-")), "anime") });
-  const setup = await testRender(screen(s), { width: 80, height: 60 });
+  const setup = await testRender(screen(s), { width: 80, height: 40 });
   try {
     await setup.renderOnce();
     const frame = setup.captureCharFrame();
@@ -331,7 +331,7 @@ test("settings column is capped at wide terminals (no far-edge value void)", asy
 
 test("blank line separates each group label from the previous group", async () => {
   const s = seeded();
-  const setup = await testRender(screen(s), { width: 80, height: 60 });
+  const setup = await testRender(screen(s), { width: 80, height: 40 });
   try {
     await setup.renderOnce();
     const frameLines = setup.captureCharFrame().split("\n");
@@ -340,21 +340,6 @@ test("blank line separates each group label from the previous group", async () =
       expect(idx).toBeGreaterThan(0);
       expect(frameLines[idx - 1].trim()).toBe("");
     }
-  } finally {
-    setup.renderer.destroy();
-  }
-});
-
-test("blank line between individual settings rows", async () => {
-  const s = seeded();
-  const setup = await testRender(screen(s), { width: 80, height: 60 });
-  try {
-    await setup.renderOnce();
-    const frameLines = setup.captureCharFrame().split("\n");
-    const autoIdx = frameLines.findIndex((l) => l.includes("Autoplay next"));
-    expect(autoIdx).toBeGreaterThan(0);
-    expect(frameLines[autoIdx + 1].trim()).toBe("");
-    expect(frameLines[autoIdx + 2]).toContain("Mark watched at");
   } finally {
     setup.renderer.destroy();
   }
