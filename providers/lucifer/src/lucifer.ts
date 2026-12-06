@@ -42,6 +42,25 @@ const FEEDS: FeedSpec[] = [
 
 const FEED_TITLE_BY_ID = new Map(FEEDS.map((f) => [f.id, f.title]));
 
+/**
+ * The site sometimes encodes several episodes as ONE entry with a range label
+ * (e.g. "1 to 3" → a combined video page). Expand it into one row per episode
+ * number, disambiguated by a URL fragment (never sent to the server) so DB
+ * uniqueness and dedupe keep all rows while resolve() fetches the same page.
+ */
+function expandRangeLabel(ep: PlayableDTO): PlayableDTO[] {
+  const m = ep.label.match(/^\s*(\d+)\s*(?:to|–|—|-)\s*(\d+)\s*$/i);
+  if (!m) return [ep];
+  const start = Number(m[1]);
+  const end = Number(m[2]);
+  if (!(end > start) || end - start > 20) return [ep];
+  const rows: PlayableDTO[] = [];
+  for (let n = start; n <= end; n++) {
+    rows.push({ label: String(n), externalRef: `${ep.externalRef}#ep${n}`, number: n });
+  }
+  return rows;
+}
+
 /** Parse the inline `window.luciferEpMap = { url: label }` map. URLs are used verbatim (site typos included). */
 export function parseEpisodeMap(html: string, baseUrl: string): PlayableDTO[] {
   const match = html.match(/window\.luciferEpMap\s*=\s*(\{[\s\S]*?\})\s*;/);
@@ -77,7 +96,7 @@ export function parseEpisodeMap(html: string, baseUrl: string): PlayableDTO[] {
     episodes.push({ label: text, externalRef: url, ...(number !== undefined ? { number } : {}) });
   }
 
-  return sortEpisodes(dedupeEpisodes(episodes));
+  return sortEpisodes(dedupeEpisodes(episodes.flatMap(expandRangeLabel)));
 }
 
 /** Parse `.lucifer-epcard` / `.lucifer-epnum` anchor cards. */
@@ -102,7 +121,7 @@ export function parseEpisodeCards(html: string, baseUrl: string): PlayableDTO[] 
     });
   }
 
-  return sortEpisodes(dedupeEpisodes(episodes));
+  return sortEpisodes(dedupeEpisodes(episodes.flatMap(expandRangeLabel)));
 }
 
 function finish(episodes: PlayableDTO[], startRef: string): PlayableDTO[] {

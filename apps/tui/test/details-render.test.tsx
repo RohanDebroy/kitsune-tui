@@ -8,7 +8,7 @@ import { openDb, runMigrations, PlayableRepo, ProviderRefRepo, TitleRepo } from 
 import { DetailsService } from "../src/services/details";
 import { DetailsScreen } from "../src/ui/screens";
 
-function seededService(): { service: DetailsService; titleId: number } {
+function seededService(provider?: Provider): { service: DetailsService; titleId: number } {
   const path = join(mkdtempSync(join(tmpdir(), "tui-stream-details-ui-")), "app.db");
   const db = openDb(path);
   runMigrations(db);
@@ -45,7 +45,7 @@ function seededService(): { service: DetailsService; titleId: number } {
     },
   };
   const service = new DetailsService({
-    aggregator: new Aggregator(new Registry([{ provider: deadProvider, priority: 1, enabled: true }])),
+    aggregator: new Aggregator(new Registry([{ provider: provider ?? deadProvider, priority: 1, enabled: true }])),
     titles,
     refs,
     playables,
@@ -70,8 +70,7 @@ test("DetailsScreen lists seeded episodes with title header and meta", async () 
   }
 });
 
-test("pressing Enter on an episode shows the Phase 3 toast (no crash)", async () => {
-  const { service, titleId } = seededService();
+test("pressing Enter on an episode shows the Phase 3 toast (no crash)", async () => {  const { service, titleId } = seededService();
   const setup = await testRender(<DetailsScreen service={service} titleId={titleId} />, { width: 80, height: 24 });
   try {
     await setup.renderOnce();
@@ -80,6 +79,39 @@ test("pressing Enter on an episode shows the Phase 3 toast (no crash)", async ()
     setup.mockInput.pressEnter();
     await setup.renderOnce();
     expect(setup.captureCharFrame()).toContain("Phase 3");
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("pressing 'r' force-refreshes episodes even when cache stamps are fresh", async () => {
+  let playablesCalls = 0;
+  const provider: Provider = {
+    id: "lucifer-donghua",
+    name: "Lucifer Donghua",
+    kinds: new Set(["anime"]),
+    capabilities: new Set(["DETAILS", "PLAYABLES"]),
+    details: async (ref: string) => ({ kind: "anime", name: "The Great Ruler [Da Zhuzai]", externalId: ref }),
+    playables: async () => {
+      playablesCalls++;
+      return [{ externalRef: "https://x/ep-99/", label: "99", number: 99 }];
+    },
+  };
+  const { service, titleId } = seededService(provider);
+  const setup = await testRender(<DetailsScreen service={service} titleId={titleId} />, { width: 80, height: 24 });
+  try {
+    await setup.renderOnce();
+    await new Promise((r) => setTimeout(r, 50));
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("52"); // seeded cache, no provider call yet
+    expect(playablesCalls).toBe(0);
+
+    setup.mockInput.pressKey("r");
+    await new Promise((r) => setTimeout(r, 100));
+    await setup.renderOnce();
+    const frame = setup.captureCharFrame();
+    expect(playablesCalls).toBe(1);
+    expect(frame).toContain("99");
   } finally {
     setup.renderer.destroy();
   }

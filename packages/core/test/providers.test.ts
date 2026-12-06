@@ -53,6 +53,16 @@ test("dedupeEpisodes + sortEpisodes: dedupe by normalized url, unnumbered last, 
   expect(sortEpisodes(eps).map((e) => e.label)).toEqual(["1", "2", "Special"]);
 });
 
+test("dedupeEpisodes keeps same-URL rows with different numbers (range-entry expansions)", () => {
+  const eps = dedupeEpisodes([
+    { externalRef: "https://x/ep-1-3/#ep1", label: "1", number: 1 },
+    { externalRef: "https://x/ep-1-3/#ep2", label: "2", number: 2 },
+    { externalRef: "https://x/ep-1-3/#ep3", label: "3", number: 3 },
+    { externalRef: "https://x/ep-1-3/#ep1", label: "1", number: 1 },
+  ]);
+  expect(sortEpisodes(eps).map((e) => e.number)).toEqual([1, 2, 3]);
+});
+
 test("extractMirrorOptions reads the mirror select with absolutized urls", () => {
   const html = `<select class="mirror" name="mirror">
       <option value="https://luciferdonghua.in/v/1/">Server A</option>

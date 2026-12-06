@@ -61,6 +61,7 @@ export function SearchScreen(props: { service: SearchService; focused: boolean; 
           focused={props.focused}
           placeholder="type a title…"
           value={query}
+          style={{ flexGrow: 1 }}
           onInput={(value: string) => {
             setQuery(value);
             runSearch(value);
@@ -207,6 +208,19 @@ export function DetailsScreen(props: { service: DetailsService; titleId: number 
     else if (key.name === "down" || key.name === "j") setCursor((c) => Math.min(Math.max(0, count - 1), c + 1));
     else if (key.name === "enter" || key.name === "return") setToast("Playback arrives in Phase 3 (mpv).");
     else if (key.name === "d") setToast("Downloads arrive in Phase 6.");
+    else if (key.name === "r") {
+      setToast("Refreshing…");
+      void (async () => {
+        await props.service.refresh(props.titleId).catch(() => {});
+        try {
+          setView(await props.service.getDetails(props.titleId));
+        } catch {
+          // keep current view; error surfaces via lastError below
+        }
+        const err = props.service.lastError();
+        setToast(err ? `Refresh failed: ${err.message}` : "Refreshed.");
+      })();
+    }
   });
 
   if (error && !view) {

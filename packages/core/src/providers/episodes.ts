@@ -50,7 +50,9 @@ export function dedupeEpisodes(episodes: PlayableDTO[]): PlayableDTO[] {
   const seen = new Set<string>();
   const result: PlayableDTO[] = [];
   for (const episode of episodes) {
-    const key = normalizeUrl(episode.externalRef);
+    // Key includes the number: range-entry expansions share one URL across
+    // several episode numbers (e.g. a combined "1 to 3" video) and must survive.
+    const key = `${normalizeUrl(episode.externalRef)}|${episode.number ?? ""}`;
     if (!episode.externalRef || seen.has(key)) continue;
     seen.add(key);
     result.push(episode);

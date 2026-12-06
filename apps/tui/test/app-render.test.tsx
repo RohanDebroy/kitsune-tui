@@ -86,6 +86,21 @@ test("pressing '?' shows the help overlay; pressing '4' opens settings with pers
   }
 });
 
+test("typing immediately after opening search shows the full query (input flexes; leading chars not clipped)", async () => {
+  const setup = await testRender(<App services={makeServices()} onQuit={() => {}} />, { width: 100, height: 24 });
+  try {
+    await setup.renderOnce();
+    setup.mockInput.pressKey("2");
+    await setup.renderOnce();
+    await setup.mockInput.typeText("great ruler");
+    await setup.renderOnce();
+    const line = setup.captureCharFrame().split("\n").find((l) => l.includes("Search:")) ?? "";
+    expect(line).toContain("great ruler");
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
 test("search flow: typing a query then Enter opens details with episode rows", async () => {
   const ORIGIN = "https://luciferdonghua.in";
   const fixture = (name: string) => readFileSync(new URL(`../../../providers/lucifer/test/fixtures/${name}`, import.meta.url), "utf8");
@@ -141,7 +156,7 @@ test("search flow: typing a query then Enter opens details with episode rows", a
       if (frame.includes("52")) break;
     }
     expect(frame).toContain("Great Ruler");
-    expect(frame).toContain("50 episodes"); // meta line: DB-backed count after refresh
+    expect(frame).toContain("52 episodes"); // meta line: DB-backed count after refresh (range entry expanded)
     expect(frame).toContain("52"); // episode 52 row (verbatim subtilte URL episode)
   } finally {
     setup.renderer.destroy();

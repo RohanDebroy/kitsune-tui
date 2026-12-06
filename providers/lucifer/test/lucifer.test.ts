@@ -132,9 +132,12 @@ test("details() from episode page: series title stripped of episode suffix, wp-p
 test("playables() from episode page: full epMap, sorted, verbatim URLs incl. 'subtilte'", async () => {
   const { provider: p } = provider();
   const eps = await p.playables!(EP35);
-  expect(eps.length).toBeGreaterThanOrEqual(50);
+  // 49 numbered entries (04–52) + the site's single "1 to 3" combined entry, expanded to 3 rows = 52.
+  expect(eps).toHaveLength(52);
   const numbers = eps.map((e) => e.number);
   expect(numbers).toEqual([...numbers].sort((a, b) => (a ?? 0) - (b ?? 0)));
+  expect(eps.slice(0, 3).map((e) => e.number)).toEqual([1, 2, 3]);
+  expect(eps.some((e) => e.label === "1 to 3")).toBe(false);
   const ep52 = eps.find((e) => e.number === 52);
   expect(ep52?.externalRef).toBe(EP52);
 });
@@ -154,8 +157,8 @@ test("playables() ep-cards fallback when epMap is absent", async () => {
   );
   const { provider: p } = provider(routes);
   const eps = await p.playables!(EP35);
-  // Cards (1 to 3 range card, 51, 52) + the start episode itself (finish() includes the seed).
-  expect(eps.map((e) => e.label)).toEqual(["1 to 3", "35", "51", "52"]);
+  // Cards (range card expands to 1/2/3, plus 51, 52) + the start episode itself (finish() includes the seed).
+  expect(eps.map((e) => e.label)).toEqual(["1", "2", "3", "35", "51", "52"]);
 });
 
 test("resolve(): dailymotion candidate first, mirror servers after, deduped", async () => {  const { provider: p } = provider();
