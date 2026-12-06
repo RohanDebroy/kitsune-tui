@@ -60,7 +60,7 @@ export function homePosterSizes(height: number): Omit<HomePosterSizes, "hero"> {
  */
 export function heroPosterSize(height: number, worstBlockH: number, gapsOn: boolean): PosterSizeCells {
   const panelBudget = height - 4 - worstBlockH - (gapsOn ? 1 : 0);
-  const h = Math.min(11, Math.max(3, panelBudget - 4));
+  const h = Math.min(11, Math.max(3, panelBudget - 2));
   return { w: Math.max(4, Math.round((h * 4) / 3)), h };
 }
 
@@ -253,7 +253,7 @@ export function HomeScreen(props: {
     1 + (gapsOn ? 1 : 0) + posterFor(shelf.id).h + 1 + 1 + (shelf.cards.some((c) => c.progressPct !== null) ? 1 : 0);
   const worstBlockH = shelves.reduce((m, s) => Math.max(m, blockH(s)), 0);
   const heroDims = heroPosterSize(height, worstBlockH, gapsOn);
-  const heroH = hero ? heroDims.h + 4 : 0;
+  const heroH = hero ? heroDims.h + 2 : 0; // panel: border rows only (poster bleeds flush)
   // Fit a window of shelves containing the focused one into the content box
   // (terminal height minus App chrome: header+rule and footer+rule = 4 rows,
   // minus hero panel/gap and the in-flow toast row when shown),
@@ -261,11 +261,12 @@ export function HomeScreen(props: {
   const innerH = Math.max(1, height - 4 - heroH - (hero && gapsOn ? 1 : 0) - (toast ? 1 : 0));
   let shelfStart = 0;
   let shelfEnd = Math.min(1, shelves.length);
+  let used = 0;
   if (shelves.length > 0) {
     const eff = Math.max(0, Math.min(effShelf, shelves.length - 1));
     let lo = eff;
     let hi = eff + 1;
-    let used = blockH(shelves[eff]!);
+    used = blockH(shelves[eff]!);
     const grow = (idx: number, dir: 1 | -1): boolean => {
       const cost = 1 + blockH(shelves[idx]!); // +1 divider between shelves
       if (used + cost > innerH) return false;
@@ -283,6 +284,14 @@ export function HomeScreen(props: {
     shelfStart = lo;
     shelfEnd = hi;
   }
+  // Peek the next shelf at the bottom edge (clipped by the overflow-hidden container)
+  // so leftover budget never pools as void while more shelves exist. When everything
+  // fits, distribute slack as extra blank rows between shelves instead.
+  const peek = shelfEnd < shelves.length && innerH - used >= 3;
+  if (peek) shelfEnd++;
+  const slack = Math.max(0, innerH - used);
+  const gapCount = Math.max(0, shelfEnd - shelfStart - 1);
+  const extraBlanks = peek || gapCount === 0 ? 0 : Math.min(4, Math.floor(slack / gapCount));
   const shelfSlice = shelves.slice(shelfStart, shelfEnd);
 
   return (
@@ -293,18 +302,17 @@ export function HomeScreen(props: {
           border
           borderStyle="single"
           borderColor={effShelf === -1 ? "#2a3648" : "#1c2735"}
-          padding={1}
-          gap={2}
-          height={heroDims.h + 4}
+          paddingLeft={1}
+          height={heroDims.h + 2}
         >
-          <box flexDirection="column" flexGrow={1} justifyContent="center">
+          <box flexDirection="column" flexGrow={1} justifyContent="center" paddingRight={1}>
             <text attributes={createTextAttributes({ bold: true })} {...(effShelf === -1 ? {} : { fg: "#8b98a9" })}>
-              {truncate(hero.titleName, Math.max(8, width - heroDims.w - 10))}
+              {truncate(hero.titleName, Math.max(8, width - heroDims.w - 8))}
             </text>
             <text {...(effShelf === -1 ? {} : { fg: "#8b98a9" })}>
               {truncate(
                 `EP${hero.episodeLabel}${hero.year ? ` · ${hero.year}` : ""} · ${hero.kind}${hero.genres.length > 0 ? ` · ${hero.genres.join(", ")}` : ""}`,
-                Math.max(8, width - heroDims.w - 10),
+                Math.max(8, width - heroDims.w - 8),
               )}
             </text>
             {heroDims.h >= 9 && hero.synopsis?.trim() ? <box height={1} /> : null}
@@ -312,7 +320,7 @@ export function HomeScreen(props: {
               <>
                 {wrapLines(
                   hero.synopsis.trim(),
-                  Math.max(8, width - heroDims.w - 10),
+                  Math.max(8, width - heroDims.w - 8),
                   Math.min(2, Math.max(1, heroDims.h - 3)),
                 ).map((line, i) => (
                   <text key={i} fg="#7d8ca3">
@@ -346,6 +354,7 @@ export function HomeScreen(props: {
         </box>
       ) : null}
       {hero && gapsOn ? <box height={1} /> : null}
+      <box flexDirection="column" height={innerH} overflow="hidden">
       {shelfSlice.map((shelf, idx) => {
         const shelfIdx = shelfStart + idx;
         const dims = posterFor(shelf.id);
@@ -359,8 +368,9 @@ export function HomeScreen(props: {
           `${idx === 0 && shelfStart > 0 ? " · ↑ more above" : ""}` +
           `${idx === shelfSlice.length - 1 && shelfEnd < shelves.length ? " · ↓ more shelves" : ""}`;
         return (
-          <box key={shelf.id} flexDirection="column">
+          <box key={shelf.id} flexDirection="column" flexShrink={0}>
             {idx > 0 ? <text fg="#1c2735">{"─".repeat(Math.max(1, width - 4))}</text> : null}
+            {idx > 0 && extraBlanks > 0 ? <box height={extraBlanks} /> : null}
             <text
               fg={shelfFocused ? "#ffffff" : "#8b98a9"}
               {...(shelfFocused ? { attributes: createTextAttributes({ bold: true }) } : {})}
@@ -419,6 +429,7 @@ export function HomeScreen(props: {
           </box>
         );
       })}
+      </box>
       {toast ? <text>{toast}</text> : null}
     </box>
   );

@@ -810,7 +810,7 @@ test("header and footer are framed by rule lines", async () => {
 // --- Homepage fix pass: App-composed cockpit (chrome-aware fit at short heights) ---
 
 test("App at 80x24/30/36: hero + first shelf card + meta fit inside the real chrome", async () => {
-  for (const height of [24, 30, 36]) {
+  for (const height of [24, 30, 36, 44]) {
     const services = makeServices((db) => {
       const titles = new TitleRepo(db);
       const playables = new PlayableRepo(db);
@@ -841,6 +841,7 @@ test("App at 80x24/30/36: hero + first shelf card + meta fit inside the real chr
       expect(frame, `height ${height}`).toContain("Continue Watching · 1");
       expect(frame, `height ${height}`).toContain("Progress Sh"); // CW card title (ellipsized at floor)
       expect(frame, `height ${height}`).toContain("50%"); // CW meta visible (not clipped)
+      expect(frame, `height ${height}`).toContain("esc back"); // footer intact even when peek shelf overflows
 
       setup.mockInput.pressArrow("down"); // focus CW shelf + first card
       await setup.renderOnce();

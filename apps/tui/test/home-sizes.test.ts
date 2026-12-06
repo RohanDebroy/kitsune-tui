@@ -45,7 +45,7 @@ test("heroPosterSize keeps heroPanel + worstBlock + gap ≤ height − 4", () =>
   ];
   for (const [height, worst, gaps] of cases) {
     const hero = heroPosterSize(height, worst, gaps);
-    const panel = hero.h + 4;
+    const panel = hero.h + 2; // border only (poster bleeds flush, no vertical padding)
     expect(panel + worst + (gaps ? 1 : 0)).toBeLessThanOrEqual(height - 4);
     expect(hero.h).toBeGreaterThanOrEqual(3);
     expect(hero.h).toBeLessThanOrEqual(15);
@@ -53,7 +53,7 @@ test("heroPosterSize keeps heroPanel + worstBlock + gap ≤ height − 4", () =>
 });
 
 test("heroPosterSize specific budgets", () => {
-  expect(heroPosterSize(24, 13, false)).toEqual({ w: 4, h: 3 });
+  expect(heroPosterSize(24, 13, false)).toEqual({ w: 7, h: 5 });
   // User-requested smaller hero: cap 11 rows even on tall terminals.
   expect(heroPosterSize(50, 19, true)).toEqual({ w: 15, h: 11 });
   expect(heroPosterSize(80, 19, true)).toEqual({ w: 15, h: 11 });

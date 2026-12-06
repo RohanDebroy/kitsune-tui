@@ -292,13 +292,13 @@ test("stale load resolution cannot overwrite a newer snapshot (generation guard)
 
 // --- Homepage redesign Task 2: hero panel ---
 
-test("hero panel: EP·year meta + play segment at 80x24 (synopsis yields to budget)", async () => {
+test("hero panel: EP·year meta + synopsis + play segment at 80x24 (budget now affords 2 synopsis lines)", async () => {
   const w = makeWorld();
   const { setup } = await renderHome(() => ({ service: w.service, played: [], opened: [] }));
   try {
     const frame = setup.captureCharFrame();
     expect(frame).toContain("EP2 · 2026"); // newest unwatched of hero title + year
-    expect(frame).not.toContain("Mu Chen"); // synopsis omitted at 24-row hero budget (h=3)
+    expect(frame).toContain("Mu Chen"); // synopsis fits at 24 rows with bleed chrome (h=5)
     expect(frame).toContain("Play EP2");
   } finally {
     setup.renderer.destroy();
@@ -419,7 +419,7 @@ test("hero long title/genres/synopsis stay within their line budgets at 80x30", 
     expect(metaLine).toContain("…"); // long genre list truncated on the meta line
     const playIdx = lines.findIndex((l) => l.includes("Play EP2"));
     expect(playIdx).toBeGreaterThan(titleIdx + 1);
-    const synopsisLines = lines.slice(titleIdx + 2, playIdx);
+    const synopsisLines = lines.slice(titleIdx + 2, playIdx).filter((l) => l.replace(/[│\s]/g, "").length > 0);
     expect(synopsisLines.length).toBeLessThanOrEqual(2);
   } finally {
     setup.renderer.destroy();
@@ -436,6 +436,21 @@ test("tall terminal all-fit: dividers between shelves, no scroll hints", async (
     expect(frame).not.toContain("more above");
     expect(frame).not.toContain("more shelves");
     expect(frame).toContain("My Watchlist · 1");
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+// --- Hero bleed + bottom peek (user feedback round 2) ---
+
+test("next shelf peeks at the bottom edge instead of leaving void (footer intact)", async () => {
+  const w = makeWorld();
+  const { setup } = await renderHome(() => ({ service: w.service, played: [], opened: [] }), { width: 100, height: 50 });
+  try {
+    const frame = setup.captureCharFrame();
+    expect(frame).toContain("Continue Watching · 1");
+    expect(frame).toContain("New Episodes"); // peek shelf header + poster tops visible, clipped at bottom
+    // Footer survival is asserted at App level (cockpit test) — standalone has no footer.
   } finally {
     setup.renderer.destroy();
   }
