@@ -23,6 +23,35 @@ export function windowedSlice<T>(items: T[], cursor: number, visible: number): {
   return { slice: items.slice(start, start + v), start };
 }
 
+export interface PosterSizeCells {
+  w: number;
+  h: number;
+}
+
+export interface HomePosterSizes {
+  feed: PosterSizeCells;
+  continueWatching: PosterSizeCells;
+  hero: PosterSizeCells;
+}
+
+/**
+ * Homepage poster cell sizes (2026-12-06 redesign): fixed true-2:3 sizes on tall
+ * terminals, proportionally shrunk (with floors) on short ones so hero + a shelf
+ * never clip at 80×24. Bases: feed 16×12, Continue Watching 18×14, hero 20×15.
+ */
+export function homePosterSizes(height: number): HomePosterSizes {
+  const scale = Math.min(1, Math.max(0.66, (height - 10) / 26));
+  const sized = (baseW: number, baseH: number, floorW: number, floorH: number): PosterSizeCells => ({
+    w: Math.max(floorW, Math.ceil(baseW * scale)),
+    h: Math.max(floorH, Math.ceil(baseH * scale)),
+  });
+  return {
+    feed: sized(16, 12, 12, 9),
+    continueWatching: sized(18, 14, 14, 11),
+    hero: sized(20, 15, 14, 11),
+  };
+}
+
 function truncate(s: string, n: number): string {
   return s.length > n ? `${s.slice(0, n - 1)}…` : s;
 }
