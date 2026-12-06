@@ -478,19 +478,21 @@ export function SearchScreen(props: {
   const [selected, setSelected] = useState(0);
   const [warning, setWarning] = useState<string | null>(null);
   const generation = useRef(0);
+  const { width, height } = useTerminalDimensions();
+
+  const clampSel = (n: number) => Math.max(0, Math.min(Math.max(0, results.length - 1), n));
 
   useKeyboard((key) => {
     if (props.inputLocked) return;
-    if (key.name === "up") setSelected((s) => Math.max(0, s - 1));
-    else if (key.name === "down") setSelected((s) => Math.min(Math.max(0, results.length - 1), s + 1));
+    if (key.name === "up") setSelected((s) => clampSel(s - 1));
+    else if (key.name === "down") setSelected((s) => clampSel(s + 1));
+    else if (key.name === "pageup") setSelected((s) => clampSel(s - 10));
+    else if (key.name === "pagedown") setSelected((s) => clampSel(s + 10));
     else if (key.name === "p" && key.ctrl) {
       const row = results[selected];
       if (row) props.onPlayNext?.(row.id);
     }
   });
-  const { height: searchHeight } = useTerminalDimensions();
-  const visibleResults = Math.max(3, searchHeight - 8);
-  const { slice: resultSlice, start: resultStart } = windowedSlice(results, selected, visibleResults);
 
   const runSearch = useMemo(
     () =>
@@ -514,62 +516,170 @@ export function SearchScreen(props: {
   );
 
   const preview = results[selected] ?? null;
+  const showPreview = width >= 90 && preview !== null;
+  const listW = width - 4 - (showPreview ? 42 : 0);
+  const textW = Math.max(8, listW - 6);
+  // Content height: App chrome (7) + input row (1) + warning row when shown.
+  const listH = Math.max(4, height - 8 - (warning ? 1 : 0));
+  const visibleCount = Math.max(1, Math.floor(listH / 4));
+  const { slice: resultSlice, start: resultStart } = windowedSlice(results, selected, visibleCount);
+
+  const previewPosterH = Math.min(18, Math.max(8, height - 16));
+  const previewPosterW = Math.round((previewPosterH * 4) / 3);
+  const previewTitleLines = preview ? wrapLines(preview.name, 38, 2) : [];
+  const previewMetaLines = preview
+    ? wrapLines(
+        [preview.year ? String(preview.year) : "", preview.kind, preview.genres.join(", ")]
+          .filter(Boolean)
+          .join(" · "),
+        38,
+        3,
+      )
+    : [];
+  const previewFixedRows =
+    previewPosterH + 1 + previewTitleLines.length + previewMetaLines.length + (preview?.synopsis?.trim() ? 1 : 0) + 2;
+  const previewSynLines = preview?.synopsis?.trim()
+    ? Math.max(0, Math.min(3, height - 8 - previewFixedRows))
+    : 0;
+
   return (
-    <box flexDirection="row" padding={1}>
-      <box flexDirection="column" flexGrow={1}>
+    <box flexDirection="column" paddingLeft={2} paddingRight={2}>
+      <box flexDirection="row">
+        <text>Search: </text>
+        <input
+          focused={props.focused}
+          placeholder="type a title…"
+          value={query}
+          style={{ flexGrow: 1 }}
+          onInput={(value: string) => {
+            setQuery(value);
+            runSearch(value);
+          }}
+          onSubmit={() => {
+            const row = results[selected];
+            if (row) props.onOpen(row.id);
+          }}
+        />
+      </box>
+      {warning ? <text>{warning}</text> : null}
+      {query.trim() === "" ? (
+        <text>Start typing — results appear as you type. Enter opens a detail page.</text>
+      ) : results.length === 0 ? (
+        <text>No results.</text>
+      ) : (
         <box flexDirection="row">
-          <text>Search: </text>
-          <input
-            focused={props.focused}
-            placeholder="type a title…"
-            value={query}
-            style={{ flexGrow: 1 }}
-            onInput={(value: string) => {
-              setQuery(value);
-              runSearch(value);
+          <box
+            flexDirection="column"
+            flexGrow={1}
+            onMouseScroll={(e) => {
+              if (props.inputLocked || !e.scroll) return;
+              const dir = e.scroll.direction === "down" ? 1 : e.scroll.direction === "up" ? -1 : 0;
+              if (dir !== 0) setSelected((s) => clampSel(s + dir));
             }}
-            onSubmit={() => {
-              const row = results[selected];
-              if (row) props.onOpen(row.id);
-            }}
-          />
-        </box>
-        {warning ? <text>{warning}</text> : null}
-        {query.trim() === "" ? (
-          <text>Start typing — results appear as you type. Enter opens a detail page.</text>
-        ) : results.length === 0 ? (
-          <text>No results.</text>
-        ) : (
-          <>
-            {resultStart > 0 ? <text>▲ {resultStart} more above</text> : null}
+          >
             {resultSlice.map((row, idx) => {
               const i = resultStart + idx;
+              const isFocused = i === selected;
               return (
-                <text key={row.id}>
-                  {i === selected ? "▶ " : "  "}
-                  {row.name}
-                  {row.year ? ` (${row.year})` : ""}
-                  {row.genres.length > 0 ? ` · ${row.genres.join(", ")}` : ""}
-                </text>
+                <box
+                  key={row.id}
+                  flexDirection="column"
+                  height={4}
+                  onMouseDown={(e) => {
+                    if (props.inputLocked || e.button !== 0) return;
+                    if (isFocused) props.onOpen(row.id);
+                    else setSelected(i);
+                  }}
+                >
+                  <box
+                    flexDirection="row"
+                    height={3}
+                    {...(isFocused ? { backgroundColor: "#1d3350" } : {})}
+                  >
+                    {props.images ? (
+                      <Poster
+                        service={props.images}
+                        url={row.poster}
+                        width={4}
+                        height={3}
+                        protocol={props.protocol ?? null}
+                        label={truncate(row.kind, 4)}
+                      />
+                    ) : (
+                      <box width={4} height={3} backgroundColor="#22344d" justifyContent="center" alignItems="center">
+                        <text fg="#9fc2e8">{truncate(row.kind, 4)}</text>
+                      </box>
+                    )}
+                    <box flexDirection="column" flexGrow={1} paddingLeft={1} justifyContent="center">
+                      <text
+                        fg={isFocused ? "#ffffff" : "#8b98a9"}
+                        {...(isFocused ? { attributes: createTextAttributes({ bold: true }) } : {})}
+                      >
+                        {isFocused ? "▶ " : ""}
+                        {truncate(row.name, Math.max(8, textW - (isFocused ? 2 : 0)))}
+                      </text>
+                      <text fg={isFocused ? "#cfe0f2" : "#7d8ca3"}>
+                        {truncate(
+                          [row.year ? String(row.year) : "", row.kind, row.genres.join(", ")]
+                            .filter(Boolean)
+                            .join(" · "),
+                          textW,
+                        )}
+                      </text>
+                    </box>
+                  </box>
+                </box>
               );
             })}
-            {resultStart + resultSlice.length < results.length ? (
-              <text>▼ {results.length - (resultStart + resultSlice.length)} more below</text>
-            ) : null}
-          </>
-        )}
-      </box>
-      {preview && props.images ? (
-        <box flexDirection="column" width={22} paddingLeft={2}>
-          <Poster service={props.images} url={preview.poster} width={18} height={12} protocol={props.protocol ?? null} label={preview.kind} />
-          <text>{truncate(preview.name, 20)}</text>
-          <text>
-            {preview.kind}
-            {preview.year ? ` · ${preview.year}` : ""}
-          </text>
-          {preview.genres.length > 0 ? <text>{truncate(preview.genres.join(", "), 20)}</text> : null}
+          </box>
+          {showPreview && preview ? (
+            <box
+              flexDirection="column"
+              width={40}
+              paddingLeft={2}
+              onMouseDown={(e) => {
+                if (!props.inputLocked && e.button === 0) props.onOpen(preview.id);
+              }}
+            >
+              {props.images ? (
+                <Poster
+                  service={props.images}
+                  url={preview.poster}
+                  width={previewPosterW}
+                  height={previewPosterH}
+                  protocol={props.protocol ?? null}
+                  label={preview.kind}
+                />
+              ) : (
+                <box width={previewPosterW} height={previewPosterH} backgroundColor="#22344d" justifyContent="center" alignItems="center">
+                  <text fg="#9fc2e8">{preview.kind}</text>
+                </box>
+              )}
+              <box height={1} />
+              {previewTitleLines.map((line, i) => (
+                <text key={i} fg="#ffffff" attributes={createTextAttributes({ bold: true })}>
+                  {line}
+                </text>
+              ))}
+              {previewMetaLines.map((line, i) => (
+                <text key={i} fg="#9fb2c8">
+                  {line}
+                </text>
+              ))}
+              {previewSynLines > 0 && preview.synopsis?.trim() ? <box height={1} /> : null}
+              {previewSynLines > 0 && preview.synopsis?.trim()
+                ? wrapLines(preview.synopsis.trim(), 38, previewSynLines).map((line, i) => (
+                    <text key={i} fg="#7d8ca3">
+                      {line}
+                    </text>
+                  ))
+                : null}
+              <box height={1} />
+              <text fg="#5b6a7a">enter open · ctrl+p play next</text>
+            </box>
+          ) : null}
         </box>
-      ) : null}
+      )}
     </box>
   );
 }
