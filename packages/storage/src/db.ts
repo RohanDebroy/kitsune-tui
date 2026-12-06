@@ -1,0 +1,135 @@
+import { Database } from "bun:sqlite";
+import { mkdirSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+
+/** Current schema version; bump + add a migration step in runMigrations when tables change. */
+export const SCHEMA_VERSION = 1;
+
+/** Default DB location (spec §4). Env `TUI_STREAM_DB` override is applied by the caller (main). */
+export const DEFAULT_DB_PATH = join(homedir(), ".local", "share", "tui-stream", "app.db");
+
+/** Open (creating parent dirs) a SQLite DB in WAL mode. */
+export function openDb(path: string): Database {
+  mkdirSync(dirname(path), { recursive: true });
+  const db = new Database(path);
+  db.exec("PRAGMA journal_mode = WAL;");
+  db.exec("PRAGMA foreign_keys = ON;");
+  return db;
+}
+
+const MIGRATION_V1 = `
+CREATE TABLE IF NOT EXISTS settings (
+  key   TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS title (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind       TEXT NOT NULL,
+  name       TEXT NOT NULL,
+  match_key  TEXT NOT NULL,
+  aliases    TEXT NOT NULL DEFAULT '[]',
+  year       INTEGER,
+  synopsis   TEXT,
+  poster     TEXT,
+  banner     TEXT,
+  genres     TEXT NOT NULL DEFAULT '[]',
+  status     TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_title_match_key ON title(match_key);
+CREATE TABLE IF NOT EXISTS provider_ref (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  title_id    INTEGER NOT NULL REFERENCES title(id) ON DELETE CASCADE,
+  provider    TEXT NOT NULL,
+  external_id TEXT NOT NULL,
+  confidence  REAL NOT NULL DEFAULT 1,
+  manual      INTEGER NOT NULL DEFAULT 0,
+  UNIQUE(provider, external_id)
+);
+CREATE INDEX IF NOT EXISTS idx_provider_ref_title ON provider_ref(title_id);
+CREATE TABLE IF NOT EXISTS playable (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  title_id     INTEGER NOT NULL REFERENCES title(id) ON DELETE CASCADE,
+  provider     TEXT NOT NULL,
+  external_ref TEXT NOT NULL,
+  label        TEXT NOT NULL,
+  number       INTEGER,
+  name         TEXT,
+  duration     INTEGER,
+  air_date     TEXT,
+  UNIQUE(title_id, provider, external_ref)
+);
+CREATE INDEX IF NOT EXISTS idx_playable_title ON playable(title_id);
+CREATE TABLE IF NOT EXISTS feed_cache (
+  provider   TEXT NOT NULL,
+  feed_id    TEXT NOT NULL,
+  page       INTEGER NOT NULL,
+  payload    TEXT NOT NULL,
+  fetched_at TEXT NOT NULL,
+  ttl_sec    INTEGER NOT NULL,
+  PRIMARY KEY(provider, feed_id, page)
+);
+CREATE TABLE IF NOT EXISTS provider_state (
+  provider       TEXT PRIMARY KEY,
+  enabled        INTEGER NOT NULL DEFAULT 1,
+  priority       INTEGER NOT NULL DEFAULT 100,
+  failure_count  INTEGER NOT NULL DEFAULT 0,
+  cooldown_until TEXT
+);
+CREATE TABLE IF NOT EXISTS shelf_layout (
+  shelf_id TEXT PRIMARY KEY,
+  position INTEGER NOT NULL,
+  enabled  INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS progress (
+  title_id    INTEGER NOT NULL REFERENCES title(id) ON DELETE CASCADE,
+  playable_id INTEGER NOT NULL REFERENCES playable(id) ON DELETE CASCADE,
+  position_sec INTEGER NOT NULL,
+  duration    INTEGER,
+  updated_at  TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY(title_id, playable_id)
+);
+CREATE TABLE IF NOT EXISTS watched (
+  title_id    INTEGER NOT NULL REFERENCES title(id) ON DELETE CASCADE,
+  playable_id INTEGER NOT NULL REFERENCES playable(id) ON DELETE CASCADE,
+  watched_at  TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY(title_id, playable_id)
+);
+CREATE TABLE IF NOT EXISTS watchlist (
+  title_id   INTEGER NOT NULL REFERENCES title(id) ON DELETE CASCADE,
+  added_at   TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY(title_id)
+);
+CREATE TABLE IF NOT EXISTS downloads (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  title_id    INTEGER NOT NULL REFERENCES title(id) ON DELETE CASCADE,
+  playable_id INTEGER NOT NULL REFERENCES playable(id) ON DELETE CASCADE,
+  path        TEXT,
+  status      TEXT NOT NULL DEFAULT 'queued',
+  bytes_done  INTEGER NOT NULL DEFAULT 0,
+  bytes_total INTEGER NOT NULL DEFAULT 0,
+  error       TEXT,
+  created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at  TEXT NOT NULL DEFAULT (datetime('now'))
+);
+`;
+
+/**
+ * Idempotent migrations. Re-running on an existing DB preserves data (`CREATE TABLE IF NOT EXISTS`).
+ * Throws if the DB was written by a newer schema version than this build understands.
+ */
+export function runMigrations(db: Database): void {
+  // The settings table may not exist on a brand-new DB yet.
+  db.exec("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);");
+  const row = db.query<{ value: string }, [string]>("SELECT value FROM settings WHERE key = ?").get("schema_version");
+  const existing = row ? Number.parseInt(row.value, 10) : 0;
+  if (existing > SCHEMA_VERSION) {
+    throw new Error(`unsupported schema version ${existing} (this build supports <= ${SCHEMA_VERSION})`);
+  }
+  if (existing < 1) {
+    db.exec(MIGRATION_V1);
+  }
+  db.query("INSERT OR REPLACE INTO settings(key, value) VALUES('schema_version', ?)").run(String(SCHEMA_VERSION));
+}

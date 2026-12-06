@@ -1,0 +1,189 @@
+import type { Database } from "bun:sqlite";
+import { normalizeTitleKey, type PlayableDTO, type TitleDTO } from "@tui-stream/core";
+
+/** camelCase row shape over the snake_case `title` table (aliases/genres are JSON text). */
+export interface TitleRow {
+  id: number;
+  kind: string;
+  name: string;
+  matchKey: string;
+  aliases: string[];
+  year: number | null;
+  synopsis: string | null;
+  poster: string | null;
+  banner: string | null;
+  genres: string[];
+  status: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface TitleDbRow {
+  id: number;
+  kind: string;
+  name: string;
+  match_key: string;
+  aliases: string;
+  year: number | null;
+  synopsis: string | null;
+  poster: string | null;
+  banner: string | null;
+  genres: string;
+  status: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+function toTitleRow(r: TitleDbRow): TitleRow {
+  return {
+    id: r.id,
+    kind: r.kind,
+    name: r.name,
+    matchKey: r.match_key,
+    aliases: JSON.parse(r.aliases) as string[],
+    year: r.year,
+    synopsis: r.synopsis,
+    poster: r.poster,
+    banner: r.banner,
+    genres: JSON.parse(r.genres) as string[],
+    status: r.status,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+  };
+}
+
+const TITLE_COLUMNS = "id, kind, name, match_key, aliases, year, synopsis, poster, banner, genres, status, created_at, updated_at";
+
+export class TitleRepo {
+  constructor(readonly db: Database) {}
+
+  /** Insert, or update the title already attached to (provider, externalId). Returns the row. */
+  upsertByProviderRef(providerId: string, dto: TitleDTO): TitleRow {
+    const upsert = this.db.transaction((provider: string, d: TitleDTO): TitleRow => {
+      const ref = this.db
+        .query<{ title_id: number }, [string, string]>(
+          "SELECT title_id FROM provider_ref WHERE provider = ? AND external_id = ?",
+        )
+        .get(provider, d.externalId);
+
+      const aliases = JSON.stringify(d.aliases ?? []);
+      const genres = JSON.stringify(d.genres ?? []);
+      const matchKey = normalizeTitleKey(d.name);
+      let id: number;
+      if (ref) {
+        id = ref.title_id;
+        this.db
+          .query(
+            `UPDATE title SET kind = ?, name = ?, match_key = ?, aliases = ?, year = ?, synopsis = ?,
+             poster = ?, banner = ?, genres = ?, status = ?, updated_at = datetime('now') WHERE id = ?`,
+          )
+          .run(d.kind, d.name, matchKey, aliases, d.year ?? null, d.synopsis ?? null, d.poster ?? null, d.banner ?? null, genres, d.status ?? null, id);
+      } else {
+        const inserted = this.db
+          .query<
+            { id: number },
+            [string, string, string, string, number | null, string | null, string | null, string | null, string, string | null]
+          >(
+            `INSERT INTO title(kind, name, match_key, aliases, year, synopsis, poster, banner, genres, status)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+          )
+          .get(d.kind, d.name, matchKey, aliases, d.year ?? null, d.synopsis ?? null, d.poster ?? null, d.banner ?? null, genres, d.status ?? null);
+        id = inserted!.id;
+        this.db
+          .query("INSERT INTO provider_ref(title_id, provider, external_id) VALUES (?, ?, ?)")
+          .run(id, provider, d.externalId);
+      }
+      return this.get(id)!;
+    });
+    return upsert(providerId, dto);
+  }
+
+  get(id: number): TitleRow | null {
+    const row = this.db.query<TitleDbRow, [number]>(`SELECT ${TITLE_COLUMNS} FROM title WHERE id = ?`).get(id);
+    return row ? toTitleRow(row) : null;
+  }
+
+  list(): TitleRow[] {
+    return this.db
+      .query<TitleDbRow, []>(`SELECT ${TITLE_COLUMNS} FROM title ORDER BY name`)
+      .all()
+      .map(toTitleRow);
+  }
+
+  /** Exact match on the maintained match_key column (fuzzy matching lands with a second provider). */
+  findByNameKey(key: string): TitleRow | null {
+    const row = this.db
+      .query<TitleDbRow, [string]>(`SELECT ${TITLE_COLUMNS} FROM title WHERE match_key = ? LIMIT 1`)
+      .get(key);
+    return row ? toTitleRow(row) : null;
+  }
+}
+
+export interface ProviderRefRow {
+  provider: string;
+  externalId: string;
+  confidence: number;
+  manual: boolean;
+}
+
+export class ProviderRefRepo {
+  constructor(readonly db: Database) {}
+
+  upsert(titleId: number, provider: string, externalId: string, confidence = 1, manual = false): void {
+    this.db
+      .query(
+        `INSERT INTO provider_ref(title_id, provider, external_id, confidence, manual) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(provider, external_id) DO UPDATE SET title_id = excluded.title_id,
+           confidence = excluded.confidence, manual = excluded.manual`,
+      )
+      .run(titleId, provider, externalId, confidence, manual ? 1 : 0);
+  }
+
+  listForTitle(titleId: number): ProviderRefRow[] {
+    return this.db
+      .query<{ provider: string; external_id: string; confidence: number; manual: number }, [number]>(
+        "SELECT provider, external_id, confidence, manual FROM provider_ref WHERE title_id = ? ORDER BY provider",
+      )
+      .all(titleId)
+      .map((r) => ({ provider: r.provider, externalId: r.external_id, confidence: r.confidence, manual: r.manual === 1 }));
+  }
+}
+
+export interface PlayableRow {
+  id: number;
+  externalRef: string;
+  label: string;
+  number: number | null;
+  name: string | null;
+}
+
+export class PlayableRepo {
+  constructor(readonly db: Database) {}
+
+  /** Replace the cached episode list for (title, provider) atomically. */
+  replaceForTitle(titleId: number, provider: string, items: PlayableDTO[]): void {
+    const tx = this.db.transaction((tid: number, prov: string, list: PlayableDTO[]) => {
+      this.db.query("DELETE FROM playable WHERE title_id = ? AND provider = ?").run(tid, prov);
+      const insert = this.db.query(
+        "INSERT INTO playable(title_id, provider, external_ref, label, number, name) VALUES (?, ?, ?, ?, ?, ?)",
+      );
+      for (const item of list) {
+        insert.run(tid, prov, item.externalRef, item.label, item.number ?? null, item.name ?? null);
+      }
+    });
+    tx(titleId, provider, items);
+  }
+
+  listForTitle(titleId: number): PlayableRow[] {
+    return this.db
+      .query<
+        { id: number; external_ref: string; label: string; number: number | null; name: string | null },
+        [number]
+      >(
+        `SELECT id, external_ref, label, number, name FROM playable
+         WHERE title_id = ? ORDER BY number IS NULL, number, id`,
+      )
+      .all(titleId)
+      .map((r) => ({ id: r.id, externalRef: r.external_ref, label: r.label, number: r.number, name: r.name }));
+  }
+}

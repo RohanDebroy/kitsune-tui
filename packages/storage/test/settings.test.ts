@@ -1,0 +1,65 @@
+import { expect, test } from "bun:test";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { openDb, runMigrations } from "../src/db";
+import { SettingsRepo } from "../src/settings";
+
+function freshRepo(): { repo: SettingsRepo; path: string } {
+  const path = join(mkdtempSync(join(tmpdir(), "tui-stream-settings-")), "app.db");
+  const db = openDb(path);
+  runMigrations(db);
+  return { repo: new SettingsRepo(db), path };
+}
+
+test("get() returns defaults on empty DB", () => {
+  const { repo } = freshRepo();
+  const s = repo.get();
+  expect(s.autoplayNext).toBe(true);
+  expect(s.watchedAtPct).toBe(90);
+  expect(s.posterSize).toBe("medium");
+  expect(s.imageMode).toBe("auto");
+  expect(s.cacheLimitMb).toBe(500);
+  expect(s.showBanner).toBe(true);
+  expect(s.downloadDir).toContain("Videos/anime");
+});
+
+test("set() persists across a reopened DB", () => {
+  const { repo, path } = freshRepo();
+  repo.set({ watchedAtPct: 85, autoplayNext: false });
+
+  const db2 = openDb(path);
+  runMigrations(db2);
+  const s = new SettingsRepo(db2).get();
+  expect(s.watchedAtPct).toBe(85);
+  expect(s.autoplayNext).toBe(false);
+  expect(s.posterSize).toBe("medium"); // untouched fields keep defaults
+  db2.close();
+});
+
+test("garbage watchedAtPct falls back / clamps", () => {
+  const { repo } = freshRepo();
+  const db = (repo as unknown as { db: import("bun:sqlite").Database }).db;
+  db.query("INSERT OR REPLACE INTO settings(key, value) VALUES(?, ?)").run(
+    "app",
+    JSON.stringify({ watchedAtPct: "abc" }),
+  );
+  expect(repo.get().watchedAtPct).toBe(90);
+
+  db.query("INSERT OR REPLACE INTO settings(key, value) VALUES(?, ?)").run(
+    "app",
+    JSON.stringify({ watchedAtPct: 140 }),
+  );
+  expect(repo.get().watchedAtPct).toBe(100);
+});
+
+test("invalid enum values fall back to defaults", () => {
+  const { repo } = freshRepo();
+  const db = (repo as unknown as { db: import("bun:sqlite").Database }).db;
+  db.query("INSERT OR REPLACE INTO settings(key, value) VALUES(?, ?)").run(
+    "app",
+    JSON.stringify({ posterSize: "huge", imageMode: "telepathy" }),
+  );
+  expect(repo.get().posterSize).toBe("medium");
+  expect(repo.get().imageMode).toBe("auto");
+});
