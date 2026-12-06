@@ -244,7 +244,7 @@ export function HomeScreen(props: {
             return (
               <box key={`h:${row.shelf.id}`} flexDirection="column">
                 {i > 0 ? <box height={1} /> : null}
-                <text fg="#9fc2e8" attributes={createTextAttributes({ bold: true })}>
+                <text fg="#ffffff" attributes={createTextAttributes({ bold: true })}>
                   {row.shelf.title}
                 </text>
                 <box height={1} />
@@ -287,12 +287,19 @@ export function HomeScreen(props: {
                   {isFocused ? "▶ " : ""}
                   {truncate(card.titleName, Math.max(8, textW - (isFocused ? 2 : 0)))}
                 </text>
-                <text fg={isFocused ? "#cfe0f2" : "#7d8ca3"}>
-                  {truncate(
-                    `${card.badge ? `[${card.badge}] ` : ""}${card.progressPct !== null ? `${card.progressPct}%` : card.kind}${card.hasNewer ? " · NEW" : ""}`,
-                    textW,
-                  )}
-                </text>
+                <box flexDirection="row">
+                  <text fg={isFocused ? "#cfe0f2" : "#7d8ca3"}>
+                    {truncate(
+                      `${card.badge ? `[${card.badge}] ` : ""}${card.progressPct !== null ? `${card.progressPct}%` : card.kind}`,
+                      textW - (card.hasNewer ? 4 : 0),
+                    )}
+                  </text>
+                  {card.hasNewer ? (
+                    <text fg="#ffb454" attributes={createTextAttributes({ bold: true })}>
+                      {" · NEW"}
+                    </text>
+                  ) : null}
+                </box>
                 {card.progressPct !== null ? (
                   <text fg="#3fb68b">
                     {"█".repeat(filled)}
@@ -331,7 +338,6 @@ export function HomeScreen(props: {
               focusedCard.year ? String(focusedCard.year) : "",
               focusedCard.kind,
               focusedCard.genres.join(", "),
-              focusedCard.hasNewer ? "NEW" : "",
             ]
               .filter(Boolean)
               .join(" · "),
@@ -342,6 +348,11 @@ export function HomeScreen(props: {
               {line}
             </text>
           ))}
+          {focusedCard.hasNewer ? (
+            <text fg="#ffb454" attributes={createTextAttributes({ bold: true })}>
+              ● NEW EPISODE AVAILABLE
+            </text>
+          ) : null}
           {focusedCard.synopsis?.trim() && height > 31 ? <box height={1} /> : null}
           {focusedCard.synopsis?.trim() && height > 31
             ? wrapLines(focusedCard.synopsis.trim(), 38, Math.min(3, height - 31)).map((line, i) => (
