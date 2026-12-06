@@ -7,7 +7,7 @@ import { debounce, type SearchService } from "../services/search";
 import { DownloadService, type DownloadLiveProgress } from "../services/downloads";
 import type { DownloadListRow } from "@tui-stream/storage";
 import { type DetailsService, type DetailsView } from "../services/details";
-import type { HomeLoad, HomeService, ShelfCard } from "../services/home";
+import type { HomeLoad, HomeService, Shelf, ShelfCard } from "../services/home";
 import type { ImageProtocolMode, ImageService } from "../services/images";
 import { Poster } from "./poster";
 
@@ -43,7 +43,7 @@ export interface HomePosterSizes {
  * must fit the content box (terminal height − 4 chrome rows) at every height.
  */
 export function homePosterSizes(height: number): HomePosterSizes {
-  const scale = Math.min(1, Math.max(0.66, (height - 10) / 26));
+  const scale = Math.min(1, Math.max(0.6, (height - 10) / 26));
   const sized = (baseW: number, baseH: number, floorW: number, floorH: number): PosterSizeCells => ({
     w: Math.max(floorW, Math.ceil(baseW * scale)),
     h: Math.max(floorH, Math.ceil(baseH * scale)),
@@ -51,18 +51,13 @@ export function homePosterSizes(height: number): HomePosterSizes {
   const heroH = Math.min(15, Math.max(4, height - 20));
   return {
     feed: sized(16, 12, 12, 9),
-    continueWatching: sized(18, 14, 14, 11),
+    continueWatching: sized(18, 14, 12, 9),
     hero: { w: Math.round((heroH * 4) / 3), h: heroH },
   };
 }
 
 function truncate(s: string, n: number): string {
   return s.length > n ? `${s.slice(0, n - 1)}…` : s;
-}
-
-function progressBar(pct: number): string {
-  const f = Math.max(0, Math.min(10, Math.round(pct / 10)));
-  return `${"█".repeat(f)}${"░".repeat(10 - f)} ${pct}%`;
 }
 
 function pctBar(pct: number): string {
@@ -209,15 +204,44 @@ export function HomeScreen(props: {
   }
 
   const sizes = homePosterSizes(height);
-  const heroH = hero ? sizes.hero.h + 4 : 2;
-  const posterH = props.posterSize === "small" ? 4 : props.posterSize === "large" ? 8 : 6;
-  const shelfBlock = posterH + 4; // title + poster + name + meta (+ slack)
-  const visibleShelves = Math.max(1, Math.floor(Math.max(8, height - heroH - 3) / shelfBlock));
-  const { slice: shelfSlice, start: shelfStart } = windowedSlice(shelves, Math.max(0, effShelf), visibleShelves);
-  const visibleCards = Math.max(1, Math.floor(width / 16));
+  const heroH = hero ? sizes.hero.h + 4 : 0;
+  // Shelf block heights: header + poster + title + meta (+ progress bar row when any card has progress).
+  const posterFor = (shelfId: string): PosterSizeCells =>
+    shelfId === "continue-watching" ? sizes.continueWatching : sizes.feed;
+  const blockH = (shelf: Shelf): number =>
+    1 + posterFor(shelf.id).h + 1 + 1 + (shelf.cards.some((c) => c.progressPct !== null) ? 1 : 0);
+  // Fit a window of shelves containing the focused one into the content box
+  // (terminal height minus App chrome: header+rule and footer+rule = 4 rows),
+  // expanding downward first, then upward, then downward again.
+  const innerH = Math.max(1, height - 4 - heroH);
+  let shelfStart = 0;
+  let shelfEnd = Math.min(1, shelves.length);
+  if (shelves.length > 0) {
+    const eff = Math.max(0, Math.min(effShelf, shelves.length - 1));
+    let lo = eff;
+    let hi = eff + 1;
+    let used = blockH(shelves[eff]!);
+    const grow = (idx: number, dir: 1 | -1): boolean => {
+      const cost = 1 + blockH(shelves[idx]!); // +1 divider between shelves
+      if (used + cost > innerH) return false;
+      used += cost;
+      if (dir === 1) hi++;
+      else lo--;
+      return true;
+    };
+    let grew = true;
+    while (grew) {
+      grew = false;
+      if (hi < shelves.length && grow(hi, 1)) grew = true;
+      if (lo > 0 && grow(lo - 1, -1)) grew = true;
+    }
+    shelfStart = lo;
+    shelfEnd = hi;
+  }
+  const shelfSlice = shelves.slice(shelfStart, shelfEnd);
 
   return (
-    <box flexDirection="column" padding={1}>
+    <box flexDirection="column" paddingLeft={2} paddingRight={2}>
       {hero ? (
         <box
           flexDirection="row"
@@ -242,7 +266,7 @@ export function HomeScreen(props: {
               <text fg="#7d8ca3">
                 {truncate(
                   hero.synopsis,
-                  Math.max(8, width - sizes.hero.w - 8) * Math.max(1, sizes.hero.h - 3),
+                  Math.max(8, width - sizes.hero.w - 8) * Math.min(2, Math.max(1, sizes.hero.h - 3)),
                 )}
               </text>
             ) : null}
@@ -269,55 +293,72 @@ export function HomeScreen(props: {
           )}
         </box>
       ) : null}
-      {shelfStart > 0 ? <text>▲ {shelfStart} shelves above</text> : null}
       {shelfSlice.map((shelf, idx) => {
         const shelfIdx = shelfStart + idx;
+        const dims = posterFor(shelf.id);
         const cursor = cardCursorFor(shelf.id, shelf.cards.length);
+        const visibleCards = Math.max(1, Math.floor((width - 4) / (dims.w + 1)));
         const { slice: cards, start: cardStart } = windowedSlice(shelf.cards, cursor, visibleCards);
+        const shelfFocused = shelfIdx === effShelf;
+        const headerHints =
+          `${idx === 0 && shelfStart > 0 ? " · ↑ more above" : ""}` +
+          `${idx === shelfSlice.length - 1 && shelfEnd < shelves.length ? " · ↓ more shelves" : ""}`;
         return (
           <box key={shelf.id} flexDirection="column">
-            <text>
-              {shelfIdx === effShelf ? "▸ " : "  "}
-              {shelf.title}
+            {idx > 0 ? <text fg="#1c2735">{"─".repeat(Math.max(1, width - 4))}</text> : null}
+            <text fg={shelfFocused ? "#ffffff" : "#8b98a9"}>
+              {shelf.title} · {shelf.cards.length}
+              {headerHints}
             </text>
             <box flexDirection="row">
               {cards.map((card, cIdx) => {
                 const i = cardStart + cIdx;
-                const focused = shelfIdx === effShelf && i === cursor;
+                const focused = shelfFocused && i === cursor;
+                const textFg = focused ? "#ffffff" : "#8b98a9";
+                const filled =
+                  card.progressPct !== null
+                    ? Math.max(0, Math.min(dims.w, Math.round((dims.w * card.progressPct) / 100)))
+                    : 0;
                 return (
-                  <box
-                    key={`${card.titleId}-${card.playableId ?? "next"}`}
-                    width={14}
-                    paddingRight={1}
-                    {...(focused ? { backgroundColor: "#264f78" } : {})}
-                  >
+                  <box key={`${card.titleId}-${card.playableId ?? "next"}`} width={dims.w + 1} paddingRight={1}>
                     {props.images ? (
                       <Poster
                         service={props.images}
                         url={card.poster}
-                        width={12}
-                        height={posterH}
+                        width={dims.w}
+                        height={dims.h}
                         protocol={props.protocol ?? null}
                         label={card.badge ?? card.kind}
                       />
                     ) : (
-                      <box width={12} height={3} justifyContent="center">
+                      <box width={dims.w} height={dims.h} justifyContent="center" alignItems="center">
                         <text>{card.badge ?? card.kind}</text>
                       </box>
                     )}
-                    <text>{truncate(card.titleName, 14)}</text>
-                    <text>{card.progressPct !== null ? progressBar(card.progressPct) : (card.badge ?? card.kind)}</text>
+                    <text fg={textFg}>
+                      {focused ? "▶ " : ""}
+                      {truncate(card.titleName, dims.w - (focused ? 2 : 0))}
+                    </text>
+                    <text fg={textFg}>
+                      {truncate(
+                        `${card.badge ? `[${card.badge}] ` : ""}${card.progressPct !== null ? `${card.progressPct}%` : card.kind}`,
+                        dims.w,
+                      )}
+                    </text>
+                    {card.progressPct !== null ? (
+                      <text fg="#3fb68b">
+                        {"█".repeat(filled)}
+                        {"░".repeat(Math.max(0, dims.w - filled))}
+                      </text>
+                    ) : null}
                   </box>
                 );
               })}
-              {cardStart + cards.length < shelf.cards.length ? <text>▶</text> : null}
+              {cardStart + cards.length < shelf.cards.length ? <text fg="#8b98a9">›</text> : null}
             </box>
           </box>
         );
       })}
-      {shelfStart + shelfSlice.length < shelves.length ? (
-        <text>▼ {shelves.length - (shelfStart + shelfSlice.length)} shelves below</text>
-      ) : null}
       {toast ? <text>{toast}</text> : null}
     </box>
   );

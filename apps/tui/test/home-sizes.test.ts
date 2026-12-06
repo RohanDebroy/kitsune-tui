@@ -13,7 +13,7 @@ test("tall terminals get the full fixed sizes", () => {
 test("short terminals shrink proportionally to the floors", () => {
   const s = homePosterSizes(24);
   expect(s.feed).toEqual({ w: 12, h: 9 });
-  expect(s.continueWatching).toEqual({ w: 14, h: 11 });
+  expect(s.continueWatching).toEqual({ w: 12, h: 9 }); // floor equals feed's; tiering kicks in ≥30 rows
   // Hero yields to shelf content: at 24 rows only a thumb fits beside a full shelf.
   expect(s.hero).toEqual({ w: 5, h: 4 });
 });
