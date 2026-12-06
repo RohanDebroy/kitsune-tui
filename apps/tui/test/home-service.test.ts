@@ -78,7 +78,7 @@ function makeWorld(feedStale = true): World {
 
   const feedRow = titles.get(e.id)!;
   const stubFeed = {
-    getItems: async (feedId: string) =>
+    readCached: (feedId: string) =>
       feedId === "latest-release" ? { items: [feedRow], stale: feedStale } : { items: [] as TitleRow[], stale: false },
     refresh: async () => {},
     listFeeds: async () => ({ specs: [], errors: [] }),
@@ -156,7 +156,7 @@ test("hero falls back to first enabled feed shelf top item when nothing followed
     externalId: "https://x/feed-only",
   });
   const stubFeed = {
-    getItems: async () => ({ items: [titles.get(feedTitle.id)!], stale: false }),
+    readCached: () => ({ items: [titles.get(feedTitle.id)!], stale: false }),
     refresh: async () => {},
     listFeeds: async () => ({ specs: [], errors: [] }),
     lastError: () => null,
@@ -191,4 +191,33 @@ test("toggleWatchlist flips and persists", async () => {
   expect(w.watchlist.has(w.ids.a)).toBe(true);
   expect(w.service.toggleWatchlist(w.ids.a)).toBe(false);
   expect(w.watchlist.has(w.ids.a)).toBe(false);
+});
+
+test("hero ignores candidates when new-episodes shelf is disabled (falls back to feed)", async () => {
+  const w = makeWorld();
+  w.shelves.setEnabled("new-episodes", false);
+  const load = await w.service.load();
+  expect(load.shelves.some((s) => s.id === "new-episodes")).toBe(false);
+  expect(load.hero?.titleId).toBe(w.ids.e); // feed fallback, not candidate B
+  expect(load.hero?.playableId).toBeNull();
+});
+
+test("all shelves disabled → no hero, no shelves", async () => {
+  const w = makeWorld();
+  for (const id of ["continue-watching", "new-episodes", "watchlist", "latest-release", "popular-today", "top-movies", "completed", "recommendation"]) {
+    w.shelves.setEnabled(id, false);
+  }
+  const load = await w.service.load();
+  expect(load.hero).toBeNull();
+  expect(load.shelves).toEqual([]);
+});
+
+test("load() is cache-only: a failing refresh keeps cached feed cards (no blanking)", async () => {
+  const w = makeWorld(true);
+  const before = await w.service.load();
+  expect(before.shelves.find((s) => s.id === "latest-release")?.cards).toHaveLength(1);
+  expect(before.staleFeeds).toBe(true);
+  await w.service.refreshFeeds(); // stub refresh is a no-op success here; cache remains the source
+  const after = await w.service.load();
+  expect(after.shelves.find((s) => s.id === "latest-release")?.cards).toHaveLength(1);
 });

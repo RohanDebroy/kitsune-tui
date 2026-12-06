@@ -1,5 +1,5 @@
 import { useKeyboard, useTerminalDimensions } from "@opentui/react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Settings, SettingsRepo, ShelfLayoutRepo, ShelfLayoutRow, TitleRow } from "@tui-stream/storage";
 import { SHELF_LABELS } from "@tui-stream/storage";
 import { debounce, type SearchService } from "../services/search";
@@ -37,43 +37,50 @@ export function HomeScreen(props: {
   onOpenDetails?: (titleId: number) => void;
 }) {
   const [load, setLoad] = useState<HomeLoad | null>(null);
-  const [shelfFocus, setShelfFocus] = useState(-1);
-  const [cursors, setCursors] = useState<number[]>([]);
+  /** Focused shelf id; null = hero (or first shelf when there is no hero). */
+  const [focusId, setFocusId] = useState<string | null>(null);
+  const [cursors, setCursors] = useState<Record<string, number>>({});
   const [toast, setToast] = useState<string | null>(null);
   const { width, height } = useTerminalDimensions();
+  const loadGen = useRef(0);
 
-  const reload = async () => {
-    if (!props.service) return;
-    setLoad(await props.service.load());
-  };
+  const runLoad = useCallback(async () => {
+    const service = props.service;
+    if (!service) return;
+    const gen = ++loadGen.current;
+    const first = await service.load();
+    if (gen !== loadGen.current) return; // superseded by a newer load — discard
+    setLoad(first);
+    if (first.staleFeeds) {
+      await service.refreshFeeds().catch(() => {});
+      if (gen !== loadGen.current) return;
+      const refreshed = await service.load();
+      if (gen !== loadGen.current) return;
+      setLoad(refreshed);
+    }
+  }, [props.service]);
 
   useEffect(() => {
-    if (!props.service) return;
-    let cancelled = false;
-    void (async () => {
-      const first = await props.service!.load();
-      if (cancelled) return;
-      setLoad(first);
-      if (first.staleFeeds) {
-        await props.service!.refreshFeeds().catch(() => {});
-        if (!cancelled) setLoad(await props.service!.load());
-      }
-    })();
+    void runLoad();
     return () => {
-      cancelled = true;
+      loadGen.current++; // invalidate any in-flight load on unmount
     };
-  }, [props.service]);
+  }, [runLoad]);
 
   const shelves = load?.shelves ?? [];
   const hero = load?.hero ?? null;
-  const effShelf = shelves.length === 0 ? -1 : Math.min(shelfFocus, shelves.length - 1);
-  const cardCursor = (i: number) => Math.min(cursors[i] ?? 0, Math.max(0, (shelves[i]?.cards.length ?? 1) - 1));
-  const setCardCursor = (i: number, v: number) =>
-    setCursors((cs) => {
-      const next = [...cs];
-      next[i] = v;
-      return next;
-    });
+  // Write back focus when the focused shelf vanished (reload/toggle): fall to hero/first shelf.
+  useEffect(() => {
+    if (load && focusId !== null && !load.shelves.some((s) => s.id === focusId)) {
+      setFocusId(null);
+    }
+  }, [load, focusId]);
+  const idxById = focusId ? shelves.findIndex((s) => s.id === focusId) : -1;
+  const effShelf = idxById >= 0 ? idxById : hero ? -1 : shelves.length > 0 ? 0 : -1;
+  const cardCursorFor = (shelfId: string, len: number) =>
+    Math.min(cursors[shelfId] ?? 0, Math.max(0, len - 1));
+  const setCardCursor = (shelfId: string, v: number) =>
+    setCursors((cs) => ({ ...cs, [shelfId]: v }));
 
   const focusedCard = (): ShelfCard | null => {
     if (effShelf === -1) {
@@ -89,27 +96,27 @@ export function HomeScreen(props: {
         : null;
     }
     const shelf = shelves[effShelf];
-    return shelf ? (shelf.cards[cardCursor(effShelf)] ?? null) : null;
+    return shelf ? (shelf.cards[cardCursorFor(shelf.id, shelf.cards.length)] ?? null) : null;
   };
 
   useKeyboard((key) => {
     if (!props.service) return;
     const name = key.shift && key.name === "g" ? "G" : key.name;
+    const shelf = effShelf >= 0 ? shelves[effShelf] : undefined;
     if (name === "up" || name === "k") {
-      setShelfFocus((f) => Math.max(hero ? -1 : 0, f - 1));
+      if (effShelf > 0) setFocusId(shelves[effShelf - 1]!.id);
+      else if (effShelf === 0 && hero) setFocusId(null);
     } else if (name === "down" || name === "j") {
-      setShelfFocus((f) => Math.min(Math.max(0, shelves.length - 1), f + 1));
+      const target = Math.min(Math.max(0, shelves.length - 1), effShelf + 1);
+      if (shelves[target]) setFocusId(shelves[target]!.id);
     } else if (name === "left" || name === "h") {
-      if (effShelf >= 0) setCardCursor(effShelf, Math.max(0, cardCursor(effShelf) - 1));
+      if (shelf) setCardCursor(shelf.id, Math.max(0, cardCursorFor(shelf.id, shelf.cards.length) - 1));
     } else if (name === "right" || name === "l") {
-      if (effShelf >= 0) {
-        const len = shelves[effShelf]?.cards.length ?? 1;
-        setCardCursor(effShelf, Math.min(Math.max(0, len - 1), cardCursor(effShelf) + 1));
-      }
+      if (shelf) setCardCursor(shelf.id, Math.min(Math.max(0, shelf.cards.length - 1), cardCursorFor(shelf.id, shelf.cards.length) + 1));
     } else if (name === "g") {
-      if (effShelf >= 0) setCardCursor(effShelf, 0);
+      if (shelf) setCardCursor(shelf.id, 0);
     } else if (name === "G") {
-      if (effShelf >= 0) setCardCursor(effShelf, Math.max(0, (shelves[effShelf]?.cards.length ?? 1) - 1));
+      if (shelf) setCardCursor(shelf.id, Math.max(0, shelf.cards.length - 1));
     } else if (name === "enter" || name === "return") {
       const card = focusedCard();
       if (card) props.onPlayCard?.(card);
@@ -121,7 +128,7 @@ export function HomeScreen(props: {
       if (card) {
         const nowWatched = props.service.toggleWatchlist(card.titleId);
         setToast(nowWatched ? "Added to watchlist" : "Removed from watchlist");
-        void reload();
+        void runLoad();
       }
     } else if (name === "d") {
       setToast("Downloads arrive in Phase 6.");
@@ -176,7 +183,7 @@ export function HomeScreen(props: {
       {shelfStart > 0 ? <text>▲ {shelfStart} shelves above</text> : null}
       {shelfSlice.map((shelf, idx) => {
         const shelfIdx = shelfStart + idx;
-        const cursor = cardCursor(shelfIdx);
+        const cursor = cardCursorFor(shelf.id, shelf.cards.length);
         const { slice: cards, start: cardStart } = windowedSlice(shelf.cards, cursor, visibleCards);
         return (
           <box key={shelf.id} flexDirection="column">

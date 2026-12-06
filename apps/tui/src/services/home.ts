@@ -124,7 +124,9 @@ export class HomeService {
         if (shelf.cards.length > 0) shelves.push(shelf);
         continue;
       }
-      const result = await this.#feed.getItems(row.shelfId).catch(() => ({ items: [], stale: false }));
+      // Cache-only first paint: never await the network here. Stale/missing feeds
+      // render from cache (or not at all) and refreshFeeds() fills them in after.
+      const result = this.#feed.readCached(row.shelfId);
       if (result.stale) staleFeeds = true;
       if (result.items.length === 0) continue;
       shelves.push({
@@ -142,7 +144,8 @@ export class HomeService {
       });
     }
 
-    const hero = this.#hero(candidates, shelves, watchlistSet);
+    const enabledIds = new Set(layout.map((s) => s.shelfId));
+    const hero = this.#hero(candidates, shelves, watchlistSet, enabledIds.has("new-episodes"));
     return { hero, shelves, staleFeeds, watchlistIds };
   }
 
@@ -228,8 +231,15 @@ export class HomeService {
     return candidates;
   }
 
-  #hero(candidates: Candidate[], shelves: Shelf[], watchlistSet: ReadonlySet<number>): HeroPick | null {
-    const top = candidates[0];
+  #hero(
+    candidates: Candidate[],
+    shelves: Shelf[],
+    watchlistSet: ReadonlySet<number>,
+    newEpisodesEnabled: boolean,
+  ): HeroPick | null {
+    // Candidate hero only when the New Episodes shelf is enabled (spec: disabled
+    // shelves never feed the hero); otherwise fall back to the first feed shelf.
+    const top = newEpisodesEnabled ? candidates[0] : undefined;
     if (top) {
       return {
         titleId: top.titleId,

@@ -52,7 +52,7 @@ function makeWorld() {
   db.query("UPDATE title SET updated_at = '2999-01-01 00:00:00' WHERE id = ?").run(b.id);
 
   const stubFeed = {
-    getItems: async () => ({ items: [], stale: false }),
+    readCached: () => ({ items: [], stale: false }),
     refresh: async () => {},
     listFeeds: async () => ({ specs: [], errors: [] }),
     lastError: () => null,
@@ -111,6 +111,7 @@ test("G jumps to last card in shelf; Enter plays it", async () => {
   const { setup } = await renderHome(() => ({ service: w.service, played, opened: [] }));
   try {
     setup.mockInput.pressArrow("down"); // Continue Watching
+    await setup.renderOnce();
     setup.mockInput.pressArrow("down"); // New Episodes (A ep3, B ep2)
     await setup.renderOnce();
     setup.mockInput.pressKey("G"); // last card = B (activity order: B first actually — assert by titleId set below)
@@ -140,6 +141,141 @@ test("'i' opens details for the hero; 'a' toggles hero watchlist off and persist
     await setup.renderOnce();
     expect(w.watchlist.has(w.ids.b)).toBe(false);
     expect(setup.captureCharFrame()).toContain("Removed from watchlist");
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("no-hero home still focuses the first shelf (Enter plays its card)", async () => {
+  const path = join(mkdtempSync(join(tmpdir(), "tui-stream-home-nohero-")), "app.db");
+  const db = openDb(path);
+  runMigrations(db);
+  const titles = new TitleRepo(db);
+  const watchlist = new WatchlistRepo(db);
+  const w = titles.upsertByProviderRef("lucifer-donghua", {
+    kind: "anime",
+    name: "Lonely Show",
+    externalId: "https://x/lonely",
+  });
+  watchlist.add(w.id); // followed, but no playables cached → no candidate, no hero
+  const stubFeed = {
+    readCached: () => ({ items: [], stale: false }),
+    refresh: async () => {},
+    listFeeds: async () => ({ specs: [], errors: [] }),
+    lastError: () => null,
+  } as unknown as FeedService;
+  const service = new HomeService({
+    titles,
+    playables: new PlayableRepo(db),
+    progress: new ProgressRepo(db),
+    watched: new WatchedRepo(db),
+    watchlist,
+    shelves: new ShelfLayoutRepo(db),
+    feed: stubFeed,
+  });
+  const played: ShelfCard[] = [];
+  const setup = await testRender(
+    <HomeScreen service={service} onPlayCard={(c) => played.push(c)} onOpenDetails={() => {}} />,
+    { width: 80, height: 24 },
+  );
+  try {
+    await setup.renderOnce();
+    await new Promise((r) => setTimeout(r, 80));
+    await setup.renderOnce();
+    const frame = setup.captureCharFrame();
+    expect(frame).toContain("Lonely Show");
+    expect(frame).toContain("▸ My Watchlist"); // shelf visibly focused despite no hero
+    setup.mockInput.pressEnter();
+    await setup.renderOnce();
+    expect(played).toHaveLength(1);
+    expect(played[0]?.titleId).toBe(w.id);
+    expect(played[0]?.playableId).toBeNull();
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("toggling the focused watchlist card off keeps focus valid (Enter plays Continue Watching resume)", async () => {
+  const w = makeWorld();
+  const played: ShelfCard[] = [];
+  const { setup } = await renderHome(() => ({ service: w.service, played, opened: [] }));
+  try {
+    // hero -> Continue Watching -> New Episodes -> My Watchlist (B)
+    setup.mockInput.pressArrow("down");
+    await setup.renderOnce();
+    setup.mockInput.pressArrow("down");
+    await setup.renderOnce();
+    setup.mockInput.pressArrow("down");
+    await setup.renderOnce();
+    setup.mockInput.pressKey("a"); // remove B from watchlist → shelf disappears
+    await new Promise((r) => setTimeout(r, 120));
+    await setup.renderOnce();
+    setup.mockInput.pressEnter();
+    await setup.renderOnce();
+    expect(played).toHaveLength(1);
+    expect(played[0]?.titleId).toBe(w.ids.a);
+    expect(played[0]?.playableId).toBe(w.epsA[2]!.id); // focus fell back to hero (A's newest unwatched ep3)
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("stale load resolution cannot overwrite a newer snapshot (generation guard)", async () => {
+  type Load = Awaited<ReturnType<HomeService["load"]>>;
+  const deferred = <T,>() => {
+    let resolve!: (v: T) => void;
+    const promise = new Promise<T>((r) => {
+      resolve = r;
+    });
+    return { promise, resolve };
+  };
+  const card = (name: string): ShelfCard => ({
+    titleId: 1, titleName: name, kind: "anime", badge: null, playableId: null, progressPct: null,
+  });
+  const snap = (name: string, staleFeeds: boolean): Load => ({
+    hero: null,
+    shelves: [{ id: "watchlist", title: "My Watchlist", source: "local", cards: [card(name)] }],
+    staleFeeds,
+    watchlistIds: [1],
+  });
+  const loads: ReturnType<typeof deferred<Load>>[] = [];
+  const refreshGate = deferred<void>();
+  const stubService = {
+    load: () => {
+      const d = deferred<Load>();
+      loads.push(d);
+      return d.promise;
+    },
+    refreshFeeds: () => refreshGate.promise,
+    toggleWatchlist: () => false,
+  } as unknown as HomeService;
+
+  const setup = await testRender(
+    <HomeScreen service={stubService} onPlayCard={() => {}} onOpenDetails={() => {}} />,
+    { width: 80, height: 24 },
+  );
+  try {
+    await setup.renderOnce();
+    loads[0]!.resolve(snap("Show B", true)); // first load: stale feeds → effect awaits refreshFeeds
+    await new Promise((r) => setTimeout(r, 50));
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("Show B");
+
+    refreshGate.resolve(); // effect resumes → starts load #2 (stale snapshot carrier)
+    await new Promise((r) => setTimeout(r, 30));
+    setup.mockInput.pressKey("a"); // toggle → runLoad starts load #3 (newer generation)
+    await new Promise((r) => setTimeout(r, 20));
+    loads[2]!.resolve(snap("Show C", false)); // newer snapshot lands first
+    await new Promise((r) => setTimeout(r, 50));
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("Show C");
+
+    loads[1]!.resolve(snap("Show B", false)); // stale load resolves late — must be discarded
+    await new Promise((r) => setTimeout(r, 50));
+    await setup.renderOnce();
+    const frame = setup.captureCharFrame();
+    expect(frame).toContain("Show C"); // newer snapshot kept
+    expect(frame).not.toContain("Show B");
   } finally {
     setup.renderer.destroy();
   }

@@ -36,6 +36,18 @@ export class FeedService {
     return { specs: outcome.specs.map((s) => s.spec), errors: outcome.errors };
   }
 
+  /**
+   * Cache-only read (no network): rows from feed_cache plus staleness by TTL.
+   * Used for the instant first paint; callers refresh in the background when stale.
+   */
+  readCached(feedId: string, page = 1): { items: TitleRow[]; stale: boolean } {
+    const entry = this.#feedCache.get(this.#providerId, feedId, page);
+    if (!entry) return { items: [], stale: true };
+    const fetchedAt = Date.parse(entry.fetchedAt);
+    const stale = Number.isNaN(fetchedAt) || this.#now() - fetchedAt > entry.ttlSec * 1000;
+    return { items: this.#rowsFor(entry.payload), stale };
+  }
+
   async getItems(feedId: string, page = 1): Promise<{ items: TitleRow[]; stale: boolean }> {
     const entry = this.#feedCache.get(this.#providerId, feedId, page);
     if (!entry) {

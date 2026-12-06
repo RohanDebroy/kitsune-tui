@@ -30,6 +30,7 @@ function setup(opts?: {
   candidates?: string[];
   behaviorFor?: (i: number) => FakeBehavior;
   mpvAvailable?: boolean;
+  seedPlayables?: boolean;
 }) {
   const dir = mkdtempSync(join(tmpdir(), "tui-stream-playback-"));
   const db = openDb(join(dir, "app.db"));
@@ -46,11 +47,13 @@ function setup(opts?: {
     name: "Play Show",
     externalId: "https://x/show",
   });
-  playables.replaceForTitle(title.id, "lucifer-donghua", [
-    { externalRef: "https://x/ep-1/", label: "1", number: 1 },
-    { externalRef: "https://x/ep-2/", label: "2", number: 2 },
-    { externalRef: "https://x/ep-3/", label: "3", number: 3 },
-  ]);
+  if (opts?.seedPlayables ?? true) {
+    playables.replaceForTitle(title.id, "lucifer-donghua", [
+      { externalRef: "https://x/ep-1/", label: "1", number: 1 },
+      { externalRef: "https://x/ep-2/", label: "2", number: 2 },
+      { externalRef: "https://x/ep-3/", label: "3", number: 3 },
+    ]);
+  }
   const eps = playables.listForTitle(title.id);
 
   const provider: Provider = {
@@ -64,7 +67,11 @@ function setup(opts?: {
         url: url.endsWith("1") && ref.includes("ep-1") ? url : url,
       })),
     details: async (ref: string) => ({ kind: "anime", name: "Play Show", externalId: ref }),
-    playables: async () => [],
+    playables: async () => [
+      { externalRef: "https://x/ep-1/", label: "1", number: 1 },
+      { externalRef: "https://x/ep-2/", label: "2", number: 2 },
+      { externalRef: "https://x/ep-3/", label: "3", number: 3 },
+    ],
   };
   const aggregator = new Aggregator(new Registry([{ provider, priority: 1, enabled: true }]));
   const fake = new FakeMpv(opts?.behaviorFor);
@@ -83,7 +90,7 @@ function setup(opts?: {
     saveIntervalMs: 40,
     startupTimeoutMs: 2_000,
   });
-  return { service, fake, progress, watched, titleId: title.id, eps };
+  return { service, fake, progress, watched, playablesRepo: playables, titleId: title.id, eps };
 }
 
 test("play launches mpv, confirms file-loaded, commands reach fake (pause/seek/volume/sub)", async () => {
@@ -239,6 +246,19 @@ test("mpv unavailable → false + clear error, launcher never called", async () 
   expect(fake.launches).toHaveLength(0);
   expect(service.snapshot().error).toContain("mpv not found");
   await fake.closeAll();
+});
+
+test("playNextForTitle fetches playables when none cached (feed-card Enter path)", async () => {
+  const { service, fake, playablesRepo, titleId } = setup({ seedPlayables: false });
+  try {
+    expect(await service.playNextForTitle(titleId)).toBe(true);
+    expect(fake.launches).toHaveLength(1);
+    expect(service.snapshot().episodeLabel).toBe("1");
+    expect(playablesRepo.listForTitle(titleId)).toHaveLength(3); // cached as a side effect
+  } finally {
+    await service.stop().catch(() => {});
+    await fake.closeAll();
+  }
 });
 
 test("stream dies after file-loaded (end-file error) → error snapshot with message, progress saved", async () => {

@@ -256,7 +256,7 @@ export class PlaybackService {
     const gen = this.#generation;
     return this.#enqueue(async () => {
       if (gen !== this.#generation) return false;
-      const playables = this.#playables.listForTitle(titleId);
+      const playables = await this.#ensurePlayables(titleId);
       const progress = this.#progress.getByTitle(titleId);
       const pick = chooseNextPlayable(
         playables,
@@ -584,6 +584,22 @@ export class PlaybackService {
     if (await this.#waitExitBounded(handle, 1_000)) return;
     handle.kill("SIGKILL");
     await this.#waitExitBounded(handle, 1_000);
+  }
+
+  /**
+   * Cached playables for a title; when none are cached yet (e.g. Enter on a fresh
+   * feed/watchlist card), fetch via the provider refs and cache them first.
+   * Returns [] when there is no ref or the fetch yields nothing.
+   */
+  async #ensurePlayables(titleId: number): Promise<PlayableRow[]> {
+    const cached = this.#playables.listForTitle(titleId);
+    if (cached.length > 0) return cached;
+    const refs = this.#refs.listForTitle(titleId);
+    const ref = refs.find((r) => r.manual) ?? refs[0];
+    if (!ref) return cached;
+    const eps = await this.#aggregator.playablesFor(ref.provider, ref.externalId).catch(() => []);
+    if (eps.length > 0) this.#playables.replaceForTitle(titleId, ref.provider, eps);
+    return this.#playables.listForTitle(titleId);
   }
 
   async #resolveCandidates(titleId: number, playable: PlayableRow): Promise<string[]> {    const local = this.#localFileFor?.(playable.id);
