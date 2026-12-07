@@ -22,7 +22,7 @@ test("v1 DB upgrades to v2 preserving rows; new columns null on old rows", () =>
   db = openDb(path);
   runMigrations(db);
   const version = db.query<{ value: string }, [string]>("SELECT value FROM settings WHERE key = ?").get("schema_version");
-  expect(version?.value).toBe("4");
+  expect(version?.value).toBe("5");
 
   const titles = new TitleRepo(db);
   const row = titles.list()[0];
@@ -40,7 +40,7 @@ test("fresh DB lands directly at v2 shape (columns exist)", () => {
   const titleCols = db.query<{ name: string }, []>("PRAGMA table_info(title)").all().map((c) => c.name);
   expect(titleCols).toContain("details_fetched_at");
   const version = db.query<{ value: string }, [string]>("SELECT value FROM settings WHERE key = ?").get("schema_version");
-  expect(version?.value).toBe("4");
+  expect(version?.value).toBe("5");
   db.close();
 });
 
@@ -56,7 +56,7 @@ test("partial v2 (column added, version still 1 — simulated crash mid-migratio
   db = openDb(path);
   expect(() => runMigrations(db)).not.toThrow();
   const version = db.query<{ value: string }, [string]>("SELECT value FROM settings WHERE key = ?").get("schema_version");
-  expect(version?.value).toBe("4");
+  expect(version?.value).toBe("5");
   const cols = db.query<{ name: string }, []>("PRAGMA table_info(playable)").all().map((c) => c.name);
   expect(cols).toContain("fetched_at");
   db.close();

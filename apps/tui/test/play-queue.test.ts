@@ -53,6 +53,29 @@ test("migration to v4 is idempotent on an existing database", () => {
   const entries = eps.map((e) => ({ titleId, playableId: e.id }));
   repo.save(entries, 1);
   runMigrations(db);
-  expect(SCHEMA_VERSION).toBe(4);
+  expect(SCHEMA_VERSION).toBe(5);
   expect(repo.load()).toEqual({ entries, currentIndex: 1 });
+});
+
+test("pre-fix v4 database (state table without current_playable_id) migrates and loads", () => {
+  const { db, titleId, eps } = seeded();
+  const entries = eps.map((e) => ({ titleId, playableId: e.id }));
+  new PlayQueueRepo(db).save(entries, 1);
+  // Rebuild the exact shape shipped by the original v4 migration: no identity
+  // column, version stamped 4. This is the user DB that failed at startup with
+  // "no such column: current_playable_id".
+  db.exec(`
+    DROP TABLE play_queue_state;
+    CREATE TABLE play_queue_state (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      current_index INTEGER NOT NULL DEFAULT 0
+    );
+    INSERT INTO play_queue_state(id, current_index) VALUES (1, 1);
+    INSERT OR REPLACE INTO settings(key, value) VALUES('schema_version', '4');
+  `);
+  runMigrations(db);
+  const repo = new PlayQueueRepo(db);
+  expect(repo.load()).toEqual({ entries, currentIndex: 1 });
+  repo.save(entries, 2); // identity column writable after migration
+  expect(repo.load()).toEqual({ entries, currentIndex: 2 });
 });
