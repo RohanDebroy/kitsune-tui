@@ -35,6 +35,8 @@ function setup(opts?: {
   seedPlayables?: boolean;
   poster?: string;
   resolveGate?: Promise<void>;
+  /** Return true to make that resolve attempt throw (attempt is 1-based per ref). */
+  resolveFails?: (ref: string, attempt: number) => boolean;
 }) {
   const dir = mkdtempSync(join(tmpdir(), "tui-stream-playback-"));
   const db = openDb(join(dir, "app.db"));
@@ -72,6 +74,8 @@ function setup(opts?: {
     resolve: async (ref: string) => {
       if (opts?.resolveGate) await opts.resolveGate;
       resolveCalls.push(ref);
+      const attempt = resolveCalls.filter((r) => r === ref).length;
+      if (opts?.resolveFails?.(ref, attempt)) throw new Error("transient resolve failure");
       return (opts?.candidates ?? ["https://dm/embed/1", "https://dm/embed/2"]).map((url) => ({
         provider: "dailymotion",
         url: url.endsWith("1") && ref.includes("ep-1") ? url : url,
@@ -952,6 +956,26 @@ test("queue entries dropped mid-session are pruned before next playback", async 
     expect(await service.nextEpisode()).toBe(true);
     expect(service.snapshot().playableId).toBe(eps[2]!.id); // ep3, dead ep2 pruned
     expect(playQueue.load().entries.map((e) => e.playableId)).toEqual([eps[0]!.id, eps[2]!.id]);
+  } finally {
+    await service.stop().catch(() => {});
+    await fake.closeAll();
+  }
+});
+
+test("90% prefetch retries after transient resolve failures until next is cached", async () => {
+  const { service, fake, resolveCalls, titleId, eps } = setup({
+    resolveFails: (ref, attempt) => ref.includes("ep-3") && attempt <= 2,
+  });
+  try {
+    expect(await service.playPlayable(titleId, eps[1]!.id)).toBe(true);
+    const ep3 = () => resolveCalls.filter((r) => r.includes("ep-3")).length;
+    await waitFor(() => ep3() === 1); // launch-time neighbor prefetch: attempt 1 fails
+    fake.lastServer().emitTimePos(1150); // ~96% -> save tick retries prefetch: attempt 2 fails
+    await waitFor(() => ep3() === 2);
+    fake.lastServer().emitTimePos(1160); // next tick retries again: attempt 3 succeeds and caches
+    await waitFor(() => ep3() === 3);
+    expect(await service.nextEpisode()).toBe(true);
+    expect(ep3()).toBe(3); // launch served from cache, no 4th resolve
   } finally {
     await service.stop().catch(() => {});
     await fake.closeAll();

@@ -1,5 +1,6 @@
 /** Playback service: owns the single mpv child process + its JSON IPC socket (spec §7.1). */
 
+import { appendFileSync } from "node:fs";
 import { createConnection, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -220,7 +221,8 @@ export class PlaybackService {
   #queueIndex = -1;
   readonly #resolveCache = new Map<number, { urls: string[]; resolvedAt: number }>();
   readonly #resolveInflight = new Map<number, Promise<string[]>>();
-  readonly #prefetched90 = new Set<number>();
+  /** Opt-in diagnostics file (`TUI_STREAM_DEBUG_LOG`): resolve/prefetch/launch timings. Null = off. */
+  readonly #debugLogPath: string | null;
   #navToken = 0;
   #launchingPlayableId: number | null = null;
 
@@ -249,7 +251,11 @@ export class PlaybackService {
       deps.mpvAvailable ?? (typeof Bun.which === "function" ? Bun.which(mpvPath) !== null : true);
     this.#socketPath = deps.socketPath ?? (() => join(tmpdir(), `tui-stream-${process.pid}.sock`));
     this.#saveIntervalMs = deps.saveIntervalMs ?? 10_000;
-    this.#startupTimeoutMs = deps.startupTimeoutMs ?? 8_000;
+    // mpv delegates extraction to yt-dlp for embed/stream URLs; that routinely
+    // takes >8s on slow networks, so a short per-candidate budget just burns
+    // 8s per dead candidate. 20s lets a slow-but-working first candidate win.
+    this.#startupTimeoutMs = deps.startupTimeoutMs ?? 20_000;
+    this.#debugLogPath = process.env.TUI_STREAM_DEBUG_LOG || null;
     this.#localFileFor = deps.localFileFor;
     this.#playQueue = deps.playQueue;
     this.#loadQueue();
@@ -681,6 +687,14 @@ export class PlaybackService {
     titleName: string,
     gen: number,
   ): Promise<boolean> {
+    const attemptStartedAt = Date.now();
+    const origin = (() => {
+      try {
+        return new URL(url).origin;
+      } catch {
+        return "invalid-url";
+      }
+    })();
     const ipcSocket = this.#socketPath();
     let handle: MpvHandle;
     try {
@@ -691,6 +705,7 @@ export class PlaybackService {
         title: `${titleName} EP${playable.label}`,
       });
     } catch {
+      this.#debugLog(`launch playable=${playable.id} origin=${origin} outcome=launch-error ms=${Date.now() - attemptStartedAt}`);
       return false;
     }
 
@@ -698,6 +713,7 @@ export class PlaybackService {
     try {
       ipc = await MpvIpcClient.connect(ipcSocket, this.#startupTimeoutMs);
     } catch {
+      this.#debugLog(`launch playable=${playable.id} origin=${origin} outcome=ipc-error ms=${Date.now() - attemptStartedAt}`);
       await this.#terminate(handle);
       return false;
     }
@@ -737,10 +753,13 @@ export class PlaybackService {
     });
 
     if (loaded !== "file-loaded" || gen !== this.#generation) {
+      this.#debugLog(`launch playable=${playable.id} origin=${origin} outcome=${loaded} ms=${Date.now() - attemptStartedAt}`);
       ipc.close();
       await this.#terminate(handle);
       return false;
     }
+
+    this.#debugLog(`launch playable=${playable.id} origin=${origin} outcome=file-loaded ms=${Date.now() - attemptStartedAt}`);
 
     this.#current = current;
     this.#setSnap({ status: this.#snap.paused ? "paused" : "playing" });
@@ -969,18 +988,36 @@ export class PlaybackService {
     }
   }
 
+  #debugLog(message: string): void {
+    if (!this.#debugLogPath) return;
+    try {
+      appendFileSync(this.#debugLogPath, `[${new Date().toISOString()}] ${message}\n`);
+    } catch {}
+  }
+
   async #resolveStreamUrls(titleId: number, playable: PlayableRow, forceFresh: boolean): Promise<string[]> {
     const local = this.#localFileFor?.(playable.id);
     if (local) return [local];
     if (!forceFresh) {
       const cached = this.#freshCacheUrls(playable.id);
-      if (cached) return cached;
+      if (cached) {
+        this.#debugLog(`resolve cache-hit playable=${playable.id} urls=${cached.length}`);
+        return cached;
+      }
       const inflight = this.#resolveInflight.get(playable.id);
-      if (inflight) return inflight;
+      if (inflight) {
+        this.#debugLog(`resolve inflight-join playable=${playable.id}`);
+        return inflight;
+      }
     }
     const refs = this.#refs.listForTitle(titleId);
     const ref = refs.find((r) => r.manual) ?? refs[0];
-    if (!ref) return [];
+    if (!ref) {
+      this.#debugLog(`resolve no-ref title=${titleId} playable=${playable.id}`);
+      return [];
+    }
+    const startedAt = Date.now();
+    this.#debugLog(`resolve start playable=${playable.id} forceFresh=${forceFresh}`);
     const task = (async () => {
       const streams = await this.#aggregator.resolveFor(ref.provider, playable.externalRef);
       return streams.map((s) => s.url).filter((u) => u.length > 0);
@@ -989,7 +1026,11 @@ export class PlaybackService {
     try {
       const urls = await task;
       if (urls.length > 0) this.#storeResolved(playable.id, urls);
+      this.#debugLog(`resolve ok playable=${playable.id} urls=${urls.length} ms=${Date.now() - startedAt}`);
       return urls;
+    } catch (cause) {
+      this.#debugLog(`resolve error playable=${playable.id} ms=${Date.now() - startedAt} ${cause instanceof Error ? cause.message : String(cause)}`);
+      throw cause;
     } finally {
       if (this.#resolveInflight.get(playable.id) === task) this.#resolveInflight.delete(playable.id);
     }
@@ -998,6 +1039,7 @@ export class PlaybackService {
   #prefetchIdle(titleId: number, playable: PlayableRow): void {
     if (this.#localFileFor?.(playable.id)) return;
     if (this.#freshCacheUrls(playable.id) || this.#resolveInflight.has(playable.id)) return;
+    this.#debugLog(`prefetch start playable=${playable.id}`);
     void this.#resolveStreamUrls(titleId, playable, false).catch(() => {});
   }
 
@@ -1042,8 +1084,10 @@ export class PlaybackService {
       const { duration, timePos } = this.#snap;
       if (duration <= 0) return;
       const pct = (timePos / duration) * 100;
-      if (pct >= 90 && !this.#prefetched90.has(current.playableId)) {
-        this.#prefetched90.add(current.playableId);
+      if (pct >= 90) {
+        // Retry until cached: #prefetchIdle no-ops while a resolve is fresh or
+        // in flight, so failed attempts retry on the next save tick instead of
+        // being marked done forever (transient challenge/timeout failures).
         this.#prefetchNextEntry();
       }
       if (pct >= this.#settings.get().watchedAtPct) {
