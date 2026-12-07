@@ -165,7 +165,9 @@ export function PlayerScreen(props: PlayerScreenProps): ReactNode {
     Math.max(0, entries.length - visibleQ),
   );
   const visibleEntries = entries.slice(qStart, qStart + visibleQ);
-  const seekCells = Math.max(8, leftW - 20);
+  const seekPrefix = `${statusText} `;
+  const seekSuffix = ` ${fmt(snap.timePos)} / ${fmt(snap.duration)}`;
+  const seekCells = Math.max(8, leftW - seekPrefix.length - seekSuffix.length);
 
   return (
     <box flexDirection="row" padding={1}>
@@ -179,12 +181,9 @@ export function PlayerScreen(props: PlayerScreenProps): ReactNode {
           </text>
           <text fg="#8b98a9">{snap.titleName ?? ""}</text>
           <box flexDirection="row">
-            <text>{statusText} </text>
+            <text>{seekPrefix}</text>
             {seekTrack(snap.duration > 0 ? snap.timePos / snap.duration : 0, seekCells)}
-            <text>
-              {" "}
-              {fmt(snap.timePos)} / {fmt(snap.duration)}
-            </text>
+            <text>{seekSuffix}</text>
           </box>
           <text fg="#d6deeb">{`⏮ ${snap.paused || snap.status === "paused" ? "▶" : "⏸"} ⏭`}</text>
           <text>
@@ -240,53 +239,57 @@ export function MiniPlayer(props: MiniPlayerProps): ReactNode {
   if (snap.queueLength === 0) return null;
   const frac = snap.duration > 0 ? snap.timePos / snap.duration : 0;
   const times = `${fmt(snap.timePos)} / ${fmt(snap.duration)}`;
-  const cells = Math.max(8, width - 9 - times.length);
+  const cells = Math.max(8, width - 3 - times.length); // row padding 2 + space before times 1
   const title = `${snap.titleName ?? ""}${snap.episodeLabel ? ` EP${snap.episodeLabel}` : ""}`;
   const pos = `${snap.queueIndex + 1}/${snap.queueLength}`;
   const glyph = snap.status === "playing" ? "⏸" : snap.status === "starting" ? "…" : "▶";
-  const titleBudget = Math.max(8, width - 24 - pos.length);
+  const titleBudget = Math.max(8, width - 18 - pos.length); // poster 6 + pads (1+1+1) + space 1 + Queue button 9
   return (
-    <box flexDirection="row" paddingRight={1} border={["top"]} borderStyle="single" borderColor="#2a3648" backgroundColor="#131c29">
-      <box width={6} height={3} backgroundColor="#5e2438" justifyContent="center" alignItems="center">
-        <text fg="#ffffff" attributes={createTextAttributes({ bold: true })}>{`EP${snap.episodeLabel ?? ""}`}</text>
+    <box flexDirection="column" backgroundColor="#131c29">
+      <box flexDirection="row" paddingRight={1}>
+        {props.images && snap.posterUrl ? (
+          <Poster service={props.images} url={snap.posterUrl} width={6} height={2} protocol={props.protocol ?? null} label={snap.episodeLabel ?? ""} />
+        ) : (
+          <box width={6} height={2} backgroundColor="#5e2438" justifyContent="center" alignItems="center">
+            <text fg="#ffffff" attributes={createTextAttributes({ bold: true })}>{`EP${snap.episodeLabel ?? ""}`}</text>
+          </box>
+        )}
+        <box flexDirection="column" flexGrow={1} paddingLeft={1}>
+          <box flexDirection="row" alignItems="center">
+            <text wrapMode="none" fg="#ffffff" attributes={createTextAttributes({ bold: true })}>
+              {truncate(title, titleBudget)}
+            </text>
+            <text fg="#5b6a7a"> {pos}</text>
+            <box flexGrow={1} />
+            <box
+              backgroundColor="#264f78"
+              paddingLeft={1}
+              paddingRight={1}
+              onMouseDown={(e) => {
+                if (e.button === 0) props.onExpand();
+              }}
+            >
+              <text fg="#ffffff">☰ Queue</text>
+            </box>
+          </box>
+          <box flexDirection="row">
+            <box flexGrow={1} />
+            <box backgroundColor="#1d3350" paddingLeft={2} paddingRight={2}>
+              <text fg="#d6deeb">⏮</text>
+            </box>
+            <box backgroundColor="#264f78" paddingLeft={2} paddingRight={2} marginLeft={1}>
+              <text fg="#ffffff">{glyph}</text>
+            </box>
+            <box backgroundColor="#1d3350" paddingLeft={2} paddingRight={2} marginLeft={1}>
+              <text fg="#d6deeb">⏭</text>
+            </box>
+            <box flexGrow={1} />
+          </box>
+        </box>
       </box>
-      <box flexDirection="column" flexGrow={1} paddingLeft={1}>
-        <box flexDirection="row" alignItems="center">
-          <text wrapMode="none" fg="#ffffff" attributes={createTextAttributes({ bold: true })}>
-            {truncate(title, titleBudget)}
-          </text>
-          <text fg="#5b6a7a"> {pos}</text>
-          <box flexGrow={1} />
-          <box
-            border
-            borderStyle="single"
-            borderColor="#2a4a73"
-            paddingLeft={1}
-            paddingRight={1}
-            onMouseDown={(e) => {
-              if (e.button === 0) props.onExpand();
-            }}
-          >
-            <text fg="#9fc2e8">☰ Queue</text>
-          </box>
-        </box>
-        <box flexDirection="row">
-          <box flexGrow={1} />
-          <box backgroundColor="#1d3350" paddingLeft={2} paddingRight={2}>
-            <text fg="#d6deeb">⏮</text>
-          </box>
-          <box backgroundColor="#264f78" paddingLeft={2} paddingRight={2} marginLeft={1}>
-            <text fg="#ffffff">{glyph}</text>
-          </box>
-          <box backgroundColor="#1d3350" paddingLeft={2} paddingRight={2} marginLeft={1}>
-            <text fg="#d6deeb">⏭</text>
-          </box>
-          <box flexGrow={1} />
-        </box>
-        <box flexDirection="row">
-          {seekTrack(frac, cells)}
-          <text fg="#d6deeb"> {times}</text>
-        </box>
+      <box flexDirection="row" paddingLeft={1} paddingRight={1}>
+        {seekTrack(frac, cells)}
+        <text fg="#d6deeb"> {times}</text>
       </box>
     </box>
   );

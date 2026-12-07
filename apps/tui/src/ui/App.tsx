@@ -99,7 +99,7 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
   const inputFocused = searchFocused && screenName === "search";
   const playback = props.services.playback;
   const miniVisible = snap.queueLength > 0 && screenName !== "player";
-  const extraRows = (miniVisible ? 4 : 0) + (snap.watchedNotice ? 1 : 0);
+  const extraRows = (miniVisible ? 3 : 0) + (snap.watchedNotice ? 1 : 0);
   useEffect(() => {
     playerOpenRef.current = screenName === "player";
   }, [screenName]);
