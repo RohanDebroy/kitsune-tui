@@ -1017,7 +1017,7 @@ test("mini-bar shows restored queue on Home and hides when queue empty", async (
     const frame = setup.captureCharFrame();
     expect(frame).toContain("Queue Head Show EP1");
     expect(frame).toContain("1/3");
-    expect(frame).toContain("v player"); // transport keys discoverable in footer
+    expect(frame).toContain("v queue"); // transport keys discoverable in footer
   } finally {
     setup.renderer.destroy();
   }
@@ -1029,26 +1029,38 @@ test("mini-bar shows restored queue on Home and hides when queue empty", async (
     await new Promise((r) => setTimeout(r, 250));
     await bare.renderOnce();
     expect(bare.captureCharFrame()).not.toContain("1/3");
-    expect(bare.captureCharFrame()).not.toContain("v player");
+    expect(bare.captureCharFrame()).not.toContain("v queue");
   } finally {
     bare.renderer.destroy();
   }
 });
 
-test("global v expands and collapses the player from Home", async () => {
+test("global v toggles the queue drawer from Home (not the player)", async () => {
   const services = queueSeededServices();
   const setup = await testRender(<App services={services} onQuit={() => {}} />, { width: 80, height: 40 });
   try {
     await setup.renderOnce();
     await new Promise((r) => setTimeout(r, 250));
     setup.mockInput.pressKey("v");
-    await new Promise((r) => setTimeout(r, 80)); // let the expand commit land before the next press
+    await new Promise((r) => setTimeout(r, 80));
     await setup.renderOnce();
-    expect(setup.captureCharFrame()).toContain("Vol"); // full player controls line
+    let frame = setup.captureCharFrame();
+    expect(frame).toContain("✕ Close"); // drawer open…
+    expect(frame).toContain("Nothing here yet"); // …over the underlying Home, which stays mounted
     setup.mockInput.pressKey("v");
     await new Promise((r) => setTimeout(r, 80));
     await setup.renderOnce();
-    expect(setup.captureCharFrame()).toContain("Nothing here yet"); // back on Home
+    frame = setup.captureCharFrame();
+    expect(frame).not.toContain("✕ Close");
+    expect(frame).toContain("Nothing here yet");
+    // Same-tick burst: two presses with no render between toggle exactly twice (ref mirror).
+    setup.mockInput.pressKey("v");
+    setup.mockInput.pressKey("v");
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).not.toContain("✕ Close");
+    setup.mockInput.pressKey("v");
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("✕ Close");
   } finally {
     setup.renderer.destroy();
   }
@@ -1072,6 +1084,108 @@ test("global p does not pause while search is focused", async () => {
   }
 });
 
+test("v typed into focused search does not open the queue drawer", async () => {
+  const services = queueSeededServices();
+  const setup = await testRender(<App services={services} onQuit={() => {}} />, { width: 80, height: 40 });
+  try {
+    await setup.renderOnce();
+    await new Promise((r) => setTimeout(r, 250));
+    setup.mockInput.pressKey("/");
+    await setup.renderOnce();
+    setup.mockInput.typeText("v");
+    await setup.renderOnce();
+    const frame = setup.captureCharFrame();
+    const searchLine = frame.split("\n").find((l) => l.includes("Search:")) ?? "";
+    expect(searchLine).toContain("v");
+    expect(frame).not.toContain("✕ Close");
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("drawer Esc closes drawer before watched banner; s skips, n swallowed, p pauses, empty queue auto-closes", async () => {
+  type Snap = ReturnType<PlaybackService["snapshot"]>;
+  const entries = [1, 2].map((n) => ({ titleId: 1, playableId: n, titleName: "Stub Show", label: String(n), watched: n === 2 }));
+  let current: Snap = {
+    status: "playing", titleId: 1, playableId: 1, titleName: "Stub Show", episodeLabel: "1",
+    timePos: 10, duration: 100, paused: false, volume: 80, subTrack: null, audioTrack: null,
+    error: null, nextPlayable: null, queueLength: 2, queueIndex: 0, queueEntries: entries,
+    watchedNotice: { playableId: 2, label: "2" }, introEndAt: null,
+  };
+  const listeners = new Set<(s: Snap) => void>();
+  const emit = (s: Snap) => {
+    current = s;
+    for (const cb of listeners) cb(s);
+  };
+  const calls: string[] = [];
+  const stub = {
+    snapshot: () => current,
+    subscribe: (cb: (s: Snap) => void) => {
+      listeners.add(cb);
+      cb(current);
+      return () => { listeners.delete(cb); };
+    },
+    pauseToggle: async () => { calls.push("pause"); },
+    nextEpisode: async () => { calls.push("next"); return true; },
+    previousEpisode: async () => { calls.push("prev"); return false; },
+    skipWatched: async () => { calls.push("skipWatched"); },
+    dismissWatchedNotice: () => { calls.push("dismiss"); },
+    playQueueIndex: async () => {},
+    removeFromQueue: () => {},
+    moveQueueEntry: () => {},
+    stop: async () => {},
+    seekBy: async () => {},
+    setVolume: async () => {},
+    cycleSub: async () => {},
+    cycleAudio: async () => {},
+    skipIntro: async () => {},
+    playPlayable: async () => true,
+    playNextForTitle: async () => false,
+    isPlayingPlayable: () => false,
+  } as unknown as PlaybackService;
+  const services = makeServices();
+  (services as { playback: PlaybackService }).playback = stub;
+  const setup = await testRender(<App services={services} onQuit={() => {}} />, { width: 100, height: 30 });
+  try {
+    await setup.renderOnce();
+    await new Promise((r) => setTimeout(r, 150));
+    setup.mockInput.pressKey("v");
+    await setup.renderOnce();
+    let frame = setup.captureCharFrame();
+    expect(frame).toContain("✕ Close");
+    expect(frame).toContain("already watched");
+    setup.mockInput.pressKey("n");
+    await setup.renderOnce();
+    expect(calls).not.toContain("next"); // swallowed while drawer owns keys
+    setup.mockInput.pressKey("p");
+    await setup.renderOnce();
+    expect(calls).toContain("pause"); // p falls through to global pause
+    setup.mockInput.pressKey("s");
+    await setup.renderOnce();
+    expect(calls).toContain("skipWatched"); // s reaches the banner shortcut
+    setup.mockInput.pressEscape();
+    await new Promise((r) => setTimeout(r, 80)); // lone-ESC parse delay in test renderer
+    await setup.renderOnce();
+    frame = setup.captureCharFrame();
+    expect(frame).not.toContain("✕ Close"); // drawer closed first…
+    expect(calls).not.toContain("dismiss"); // …banner untouched
+    expect(frame).toContain("already watched");
+    setup.mockInput.pressEscape();
+    await new Promise((r) => setTimeout(r, 80));
+    await setup.renderOnce();
+    expect(calls).toContain("dismiss"); // second Esc reaches the banner
+    setup.mockInput.pressKey("v");
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("✕ Close"); // reopened
+    emit({ ...current, queueLength: 0, queueIndex: -1, queueEntries: [], watchedNotice: null });
+    await new Promise((r) => setTimeout(r, 80));
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).not.toContain("✕ Close"); // empty queue auto-closes
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
 test("80x24 with mini-bar visible keeps focused settings row visible", async () => {
   const services = queueSeededServices();
   const setup = await testRender(<App services={services} onQuit={() => {}} />, { width: 80, height: 24 });
@@ -1088,7 +1202,7 @@ test("80x24 with mini-bar visible keeps focused settings row visible", async () 
   }
 });
 
-test("v after play-open collapses once and reopens once (no stack pollution)", async () => {
+test("v after play-open collapses once; v opens drawer; play reopens player once (no stack pollution)", async () => {
   const services = makeServices((db) => {
     const titles = new TitleRepo(db);
     const playables = new PlayableRepo(db);
@@ -1118,6 +1232,15 @@ test("v after play-open collapses once and reopens once (no stack pollution)", a
     setup.mockInput.pressKey("v");
     await new Promise((r) => setTimeout(r, 80));
     await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("✕ Close"); // v from browsing opens the drawer (not the player)
+    expect(setup.captureCharFrame()).not.toContain("Vol");
+    setup.mockInput.pressKey("v");
+    await new Promise((r) => setTimeout(r, 80));
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).not.toContain("✕ Close"); // drawer closed again
+    setup.mockInput.pressEnter(); // play CW card reopens the player exactly once
+    await new Promise((r) => setTimeout(r, 200));
+    await setup.renderOnce();
     expect(setup.captureCharFrame()).toContain("Vol"); // reopened exactly once
     setup.mockInput.pressEscape();
     await new Promise((r) => setTimeout(r, 80));
@@ -1128,7 +1251,7 @@ test("v after play-open collapses once and reopens once (no stack pollution)", a
   }
 });
 
-test("player queue panel at 80x24 in-App shows the last entry when browsed to it", async () => {
+test("queue drawer at 80x24 in-App shows the last entry when browsed to it", async () => {
   const services = makeServices((db) => {
     const titles = new TitleRepo(db);
     const playables = new PlayableRepo(db);
@@ -1145,14 +1268,14 @@ test("player queue panel at 80x24 in-App shows the last entry when browsed to it
   try {
     await setup.renderOnce();
     await new Promise((r) => setTimeout(r, 250));
-    setup.mockInput.pressKey("v"); // expand player
+    setup.mockInput.pressKey("v"); // open queue drawer (owns arrows, no Tab needed)
     await new Promise((r) => setTimeout(r, 80));
-    await setup.renderOnce();
-    setup.mockInput.pressTab(); // focus queue panel
     await setup.renderOnce();
     for (let i = 0; i < 25; i++) setup.mockInput.pressArrow("down");
     await setup.renderOnce();
-    expect(setup.captureCharFrame()).toContain("EP20");
+    const frame = setup.captureCharFrame();
+    expect(frame).toContain("EP20");
+    expect(frame).toContain("☰ Queue"); // mini-bar still visible below the drawer
   } finally {
     setup.renderer.destroy();
   }

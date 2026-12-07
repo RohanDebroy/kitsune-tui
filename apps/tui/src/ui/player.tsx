@@ -65,12 +65,14 @@ export interface QueuePanelProps {
 }
 
 export function QueuePanel(props: QueuePanelProps): ReactNode {
+  const headerText = `QUEUE — ${props.title} · ${props.position}`;
+  // With a header chip (drawer), keep the header on one line: truncate to the
+  // inner width minus chip (9) and a minimum spacer (1).
+  const displayHeader = props.headerRight ? truncate(headerText, Math.max(4, props.width - 13)) : headerText;
   return (
     <box flexDirection="column" width={props.width} border={["left"]} borderStyle="single" borderColor={props.borderColor ?? "#1c2735"} paddingLeft={2}>
       <box flexDirection="row">
-        <text fg="#5b6a7a">
-          QUEUE — {props.title} · {props.position}
-        </text>
+        <text fg="#5b6a7a">{displayHeader}</text>
         <box flexGrow={1} />
         {props.headerRight}
       </box>
@@ -91,6 +93,98 @@ export function QueuePanel(props: QueuePanelProps): ReactNode {
         );
       })}
       {props.showHint ? <text fg="#5b6a7a">enter play · x remove · K/J move · esc back</text> : null}
+    </box>
+  );
+}
+
+export interface QueueDrawerProps {
+  snap: PlaybackSnapshot;
+  onClose(): void;
+  onPlayQueueIndex(index: number): void;
+  onRemoveQueueEntry(index: number): void;
+  onMoveQueueEntry(from: number, to: number): void;
+}
+
+/** Right-side queue overlay (spec 2026-12-07-queue-drawer): always-focused queue list over the current screen. */
+export function QueueDrawer(props: QueueDrawerProps): ReactNode {
+  const { snap } = props;
+  const { width, height } = useTerminalDimensions();
+  const extraChrome = useExtraChromeRows();
+  const entries = snap.queueEntries ?? [];
+  const [cursor, setCursor] = useState(Math.max(0, snap.queueIndex));
+  useEffect(() => {
+    setCursor(Math.max(0, Math.min(snap.queueIndex, Math.max(0, entries.length - 1))));
+  }, [snap.queueIndex, entries.length]);
+  const drawerW = Math.min(44, Math.max(28, Math.floor(width * 0.38)));
+  const titles = new Set(entries.map((e) => e.titleName));
+  const mixed = titles.size > 1;
+  const queueTitle = mixed ? "Mixed" : (entries[0]?.titleName ?? "");
+  const visibleCount = Math.max(1, height - 12 - extraChrome);
+  const { start, visible } = queueWindow(entries, cursor, visibleCount);
+
+  useKeyboard((key) => {
+    const name =
+      key.shift && (key.name === "n" || key.name === "k" || key.name === "j")
+        ? key.name.toUpperCase()
+        : key.name;
+    if (key.name === "escape" || key.name === "v") {
+      key.stopPropagation();
+      props.onClose();
+      return;
+    }
+    if (name === "n" || name === "N") {
+      key.stopPropagation(); // swallowed: global transport is inert while the drawer owns keys
+      return;
+    }
+    if (name === "up" || name === "k") {
+      setCursor((c) => Math.max(0, c - 1));
+      return;
+    }
+    if (name === "down" || name === "j") {
+      setCursor((c) => Math.min(Math.max(0, entries.length - 1), c + 1));
+      return;
+    }
+    if (key.name === "enter" || key.name === "return") {
+      props.onPlayQueueIndex(cursor); // play-and-stay: drawer remains open
+      return;
+    }
+    if (key.name === "x") {
+      props.onRemoveQueueEntry(cursor);
+      return;
+    }
+    if (name === "K") {
+      props.onMoveQueueEntry(cursor, cursor - 1);
+      setCursor((c) => Math.max(0, c - 1));
+      return;
+    }
+    if (name === "J") {
+      props.onMoveQueueEntry(cursor, cursor + 1);
+      setCursor((c) => Math.min(Math.max(0, entries.length - 1), c + 1));
+      return;
+    }
+  });
+
+  return (
+    <box position="absolute" top={0} right={0} bottom={0} width={drawerW} backgroundColor="#0d1420">
+      <QueuePanel
+        entries={visible} startIndex={start} currentIndex={snap.queueIndex}
+        cursor={cursor} focused mixed={mixed} title={queueTitle}
+        position={`${snap.queueIndex + 1}/${snap.queueLength}`} width={drawerW}
+        borderColor="#264f78" showHint
+        headerRight={
+          <box
+            flexShrink={0}
+            backgroundColor="#264f78"
+            paddingLeft={1}
+            paddingRight={1}
+            onMouseDown={(e) => {
+              if (e.button === 0) props.onClose();
+            }}
+          >
+            <text fg="#ffffff">✕ Close</text>
+          </box>
+        }
+      />
     </box>
   );
 }
@@ -267,7 +361,7 @@ export interface MiniPlayerProps {
   onTogglePause(): void;
   onNext(): void;
   onPrev(): void;
-  onExpand(): void;
+  onQueueToggle(): void;
   images?: ImageService;
   protocol?: ImageProtocolMode;
 }
@@ -308,7 +402,7 @@ export function MiniPlayer(props: MiniPlayerProps): ReactNode {
             paddingLeft={1}
             paddingRight={1}
             onMouseDown={(e) => {
-              if (e.button === 0) props.onExpand();
+              if (e.button === 0) props.onQueueToggle();
             }}
           >
             <text fg="#ffffff">☰ Queue</text>

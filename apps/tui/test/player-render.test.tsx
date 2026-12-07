@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { testRender } from "@opentui/react/test-utils";
 import type { PlaybackSnapshot } from "../src/services/playback";
-import { MiniPlayer, PlayerScreen, QueuePanel, queueWindow, WatchedBanner } from "../src/ui/player";
+import { MiniPlayer, PlayerScreen, QueueDrawer, QueuePanel, queueWindow, WatchedBanner } from "../src/ui/player";
 
 const snap = (over: Partial<PlaybackSnapshot> = {}): PlaybackSnapshot => ({
   status: "playing",
@@ -126,7 +126,7 @@ test("MiniPlayer renders title, position, progress and transport glyphs", async 
       onTogglePause={() => {}}
       onNext={() => {}}
       onPrev={() => {}}
-      onExpand={() => {}}
+      onQueueToggle={() => {}}
     />,
     { width: 100, height: 10 },
   );
@@ -151,7 +151,7 @@ test("MiniPlayer renders title, position, progress and transport glyphs", async 
 
 test("MiniPlayer renders nothing when the queue is empty", async () => {
   const setup = await testRender(
-    <MiniPlayer snap={snap({ queueLength: 0, queueIndex: -1 })} onTogglePause={() => {}} onNext={() => {}} onPrev={() => {}} onExpand={() => {}} />,
+    <MiniPlayer snap={snap({ queueLength: 0, queueIndex: -1 })} onTogglePause={() => {}} onNext={() => {}} onPrev={() => {}} onQueueToggle={() => {}} />,
     { width: 100, height: 10 },
   );
   try {
@@ -274,7 +274,7 @@ test("MiniPlayer ended state shows the play glyph", async () => {
       onTogglePause={() => {}}
       onNext={() => {}}
       onPrev={() => {}}
-      onExpand={() => {}}
+      onQueueToggle={() => {}}
     />,
     { width: 100, height: 10 },
   );
@@ -309,6 +309,96 @@ test("QueuePanel renders windowed rows with current/cursor/watched markers", asy
     expect(frame).toContain("EP5");
     expect(frame).toContain("✓"); // watched
     expect(frame).toContain("enter play · x remove · K/J move · esc back");
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+const FIVE_EPS = [1, 2, 3, 4, 5].map((n) => ({
+  playableId: n, titleId: 1, titleName: "Queue Show", label: String(n), watched: n === 1,
+}));
+const drawerSnap = () => snap({ queueLength: 5, queueIndex: 1, queueEntries: FIVE_EPS });
+
+test("QueueDrawer renders header/close chip and cursor starts on current entry", async () => {
+  const { calls, props } = spies();
+  const setup = await testRender(
+    <QueueDrawer snap={drawerSnap()} onClose={() => calls.push("close")} {...props} />,
+    { width: 100, height: 20 },
+  );
+  try {
+    await setup.renderOnce();
+    const frame = setup.captureCharFrame();
+    expect(frame).toContain("QUEUE — Queue Show · 2/5");
+    expect(frame).toContain("✕ Close");
+    expect(frame).toContain("▶ EP2");
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("QueueDrawer keys: arrows move cursor, Enter plays and stays, x removes, K/J move, Esc closes", async () => {
+  const { calls, props } = spies();
+  const setup = await testRender(
+    <QueueDrawer snap={drawerSnap()} onClose={() => calls.push("close")} {...props} />,
+    { width: 100, height: 20 },
+  );
+  try {
+    await setup.renderOnce();
+    setup.mockInput.pressArrow("down");
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("▸ EP3"); // cursor follows keys
+    setup.mockInput.pressEnter();
+    await setup.renderOnce();
+    expect(calls).toContain("playq:2");
+    expect(setup.captureCharFrame()).toContain("✕ Close"); // stayed open
+    setup.mockInput.pressKey("x");
+    await setup.renderOnce();
+    expect(calls).toContain("removeq:2");
+    setup.mockInput.pressKey("J");
+    await setup.renderOnce();
+    expect(calls.some((c) => c.startsWith("moveq:"))).toBe(true);
+    setup.mockInput.pressEscape();
+    await new Promise((r) => setTimeout(r, 80)); // lone-ESC parse delay in test renderer
+    await setup.renderOnce();
+    expect(calls).toContain("close");
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("QueueDrawer ✕ chip click closes", async () => {
+  const { calls, props } = spies();
+  const setup = await testRender(
+    <QueueDrawer snap={drawerSnap()} onClose={() => calls.push("close")} {...props} />,
+    { width: 100, height: 20 },
+  );
+  try {
+    await setup.renderOnce();
+    const lines = setup.captureCharFrame().split("\n");
+    const rowIdx = lines.findIndex((l) => l.includes("✕ Close"));
+    const x = (lines[rowIdx] ?? "").indexOf("✕ Close");
+    expect(x).toBeGreaterThan(0);
+    setup.mockMouse.click(x + 1, rowIdx);
+    await setup.renderOnce();
+    expect(calls).toContain("close");
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("MiniPlayer Queue chip click fires onQueueToggle", async () => {
+  let toggled = 0;
+  const setup = await testRender(
+    <MiniPlayer snap={drawerSnap()} onTogglePause={() => {}} onNext={() => {}} onPrev={() => {}} onQueueToggle={() => { toggled++; }} />,
+    { width: 100, height: 10 },
+  );
+  try {
+    await setup.renderOnce();
+    const lines = setup.captureCharFrame().split("\n");
+    const row = lines.findIndex((l) => l.includes("Queue"));
+    setup.mockMouse.click((lines[row] ?? "").indexOf("Queue") + 1, row);
+    await setup.renderOnce();
+    expect(toggled).toBe(1);
   } finally {
     setup.renderer.destroy();
   }
