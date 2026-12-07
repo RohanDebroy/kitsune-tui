@@ -44,6 +44,7 @@ function spies() {
       onPlayQueueIndex: (i: number) => calls.push(`playq:${i}`),
       onRemoveQueueEntry: (i: number) => calls.push(`removeq:${i}`),
       onMoveQueueEntry: (f: number, t: number) => calls.push(`moveq:${f}:${t}`),
+      onOpenPlayer: () => calls.push("openplayer"),
     },
   };
 }
@@ -126,7 +127,7 @@ test("MiniPlayer renders title, position, progress and transport glyphs", async 
       onTogglePause={() => {}}
       onNext={() => {}}
       onPrev={() => {}}
-      onQueueToggle={() => {}} onSeekTo={() => {}}
+      onQueueToggle={() => {}} onSeekTo={() => {}} onOpenPlayer={() => {}}
     />,
     { width: 100, height: 10 },
   );
@@ -151,7 +152,7 @@ test("MiniPlayer renders title, position, progress and transport glyphs", async 
 
 test("MiniPlayer renders nothing when the queue is empty", async () => {
   const setup = await testRender(
-    <MiniPlayer snap={snap({ queueLength: 0, queueIndex: -1 })} onTogglePause={() => {}} onNext={() => {}} onPrev={() => {}} onQueueToggle={() => {}} onSeekTo={() => {}} />,
+    <MiniPlayer snap={snap({ queueLength: 0, queueIndex: -1 })} onTogglePause={() => {}} onNext={() => {}} onPrev={() => {}} onQueueToggle={() => {}} onSeekTo={() => {}} onOpenPlayer={() => {}} />,
     { width: 100, height: 10 },
   );
   try {
@@ -278,7 +279,7 @@ test("MiniPlayer ended state shows the play glyph", async () => {
       onTogglePause={() => {}}
       onNext={() => {}}
       onPrev={() => {}}
-      onQueueToggle={() => {}} onSeekTo={() => {}}
+      onQueueToggle={() => {}} onSeekTo={() => {}} onOpenPlayer={() => {}}
     />,
     { width: 100, height: 10 },
   );
@@ -396,7 +397,7 @@ test("QueueDrawer ✕ chip click closes", async () => {
 test("MiniPlayer Queue chip click fires onQueueToggle", async () => {
   let toggled = 0;
   const setup = await testRender(
-    <MiniPlayer snap={drawerSnap()} onTogglePause={() => {}} onNext={() => {}} onPrev={() => {}} onQueueToggle={() => { toggled++; }} onSeekTo={() => {}} />,
+    <MiniPlayer snap={drawerSnap()} onTogglePause={() => {}} onNext={() => {}} onPrev={() => {}} onQueueToggle={() => { toggled++; }} onSeekTo={() => {}} onOpenPlayer={() => {}} />,
     { width: 100, height: 10 },
   );
   try {
@@ -419,7 +420,7 @@ test("MiniPlayer transport glyphs are clickable (prev/pause/next)", async () => 
       onTogglePause={() => calls.push("pause")}
       onNext={() => calls.push("next")}
       onPrev={() => calls.push("prev")}
-      onQueueToggle={() => calls.push("queue")} onSeekTo={() => calls.push("seekto")}
+      onQueueToggle={() => calls.push("queue")} onSeekTo={() => calls.push("seekto")} onOpenPlayer={() => calls.push("openplayer")}
     />,
     { width: 100, height: 10 },
   );
@@ -490,7 +491,7 @@ test("MiniPlayer seek track click seeks to the clicked fraction", async () => {
     <MiniPlayer
       snap={snap({ queueLength: 5, queueIndex: 1, queueEntries: FIVE_EPS })}
       onTogglePause={() => {}} onNext={() => {}} onPrev={() => {}} onQueueToggle={() => {}}
-      onSeekTo={(sec) => seeks.push(sec)}
+      onSeekTo={(sec) => seeks.push(sec)} onOpenPlayer={() => {}}
     />,
     { width: 100, height: 10 },
   );
@@ -516,7 +517,7 @@ test("MiniPlayer seek track drag scrubs to the release position", async () => {
     <MiniPlayer
       snap={snap({ queueLength: 5, queueIndex: 1, queueEntries: FIVE_EPS })}
       onTogglePause={() => {}} onNext={() => {}} onPrev={() => {}} onQueueToggle={() => {}}
-      onSeekTo={(sec) => seeks.push(sec)}
+      onSeekTo={(sec) => seeks.push(sec)} onOpenPlayer={() => {}}
     />,
     { width: 100, height: 10 },
   );

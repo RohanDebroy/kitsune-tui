@@ -60,6 +60,7 @@ export interface QueuePanelProps {
   width: number;
   borderColor?: string;
   showHint: boolean;
+  hintText?: string;
   headerRight?: ReactNode;
 }
 
@@ -120,7 +121,7 @@ export function QueuePanel(props: QueuePanelProps): ReactNode {
           </box>
         );
       })}
-      {props.showHint ? <text fg="#5b6a7a">enter play · x remove · K/J move · esc back</text> : null}
+      {props.showHint ? <text fg="#5b6a7a">{props.hintText ?? "enter play · x remove · K/J move · esc back"}</text> : null}
     </box>
   );
 }
@@ -128,6 +129,7 @@ export function QueuePanel(props: QueuePanelProps): ReactNode {
 export interface QueueDrawerProps {
   snap: PlaybackSnapshot;
   onClose(): void;
+  onOpenPlayer(): void;
   onPlayQueueIndex(index: number): void;
   onRemoveQueueEntry(index: number): void;
   onMoveQueueEntry(from: number, to: number): void;
@@ -169,6 +171,11 @@ export function QueueDrawer(props: QueueDrawerProps): ReactNode {
       props.onClose();
       return;
     }
+    if (key.name === "tab") {
+      key.stopPropagation();
+      props.onOpenPlayer(); // App closes the drawer, then opens the full Player
+      return;
+    }
     if (name === "n" || name === "N") {
       key.stopPropagation(); // swallowed: global transport is inert while the drawer owns keys
       return;
@@ -207,7 +214,7 @@ export function QueueDrawer(props: QueueDrawerProps): ReactNode {
         entries={entries} currentIndex={snap.queueIndex}
         cursor={cursor} focused visibleRows={Math.max(1, height - 12 - extraChrome)}
         width={drawerW}
-        borderColor="#264f78" showHint
+        borderColor="#264f78" showHint hintText="enter play · tab expand · x remove · K/J move · esc back"
         headerRight={
           <box
             flexShrink={0}
@@ -406,6 +413,7 @@ export interface MiniPlayerProps {
   onPrev(): void;
   onQueueToggle(): void;
   onSeekTo(sec: number): void;
+  onOpenPlayer(): void;
   images?: ImageService;
   protocol?: ImageProtocolMode;
 }
@@ -434,18 +442,30 @@ export function MiniPlayer(props: MiniPlayerProps): ReactNode {
   };
   return (
     <box flexDirection="row" paddingTop={1} paddingBottom={1} paddingLeft={2} paddingRight={2} backgroundColor="#131c29">
-      {props.images && snap.posterUrl ? (
-        <Poster service={props.images} url={snap.posterUrl} width={6} height={3} protocol={props.protocol ?? null} label={snap.episodeLabel ?? ""} />
-      ) : (
-        <box width={6} height={3} backgroundColor="#5e2438" justifyContent="center" alignItems="center">
-          <text fg="#ffffff" attributes={createTextAttributes({ bold: true })}>{`EP${snap.episodeLabel ?? ""}`}</text>
-        </box>
-      )}
+      <box
+        onMouseDown={(e) => {
+          if (e.button === 0) props.onOpenPlayer();
+        }}
+      >
+        {props.images && snap.posterUrl ? (
+          <Poster service={props.images} url={snap.posterUrl} width={6} height={3} protocol={props.protocol ?? null} label={snap.episodeLabel ?? ""} />
+        ) : (
+          <box width={6} height={3} backgroundColor="#5e2438" justifyContent="center" alignItems="center">
+            <text fg="#ffffff" attributes={createTextAttributes({ bold: true })}>{`EP${snap.episodeLabel ?? ""}`}</text>
+          </box>
+        )}
+      </box>
       <box flexDirection="column" flexGrow={1} paddingLeft={2}>
         <box flexDirection="row" alignItems="center">
-          <text wrapMode="none" fg="#ffffff" attributes={createTextAttributes({ bold: true })}>
-            {truncate(title, titleBudget)}
-          </text>
+          <box
+            onMouseDown={(e) => {
+              if (e.button === 0) props.onOpenPlayer();
+            }}
+          >
+            <text wrapMode="none" fg="#ffffff" attributes={createTextAttributes({ bold: true })}>
+              {truncate(title, titleBudget)}
+            </text>
+          </box>
           <text fg="#5b6a7a"> {pos}</text>
           <box flexGrow={1} />
           <box
