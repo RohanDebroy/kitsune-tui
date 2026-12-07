@@ -1762,3 +1762,27 @@ test("clicking the search input re-focuses it after Esc blur", async () => {
     setup.renderer.destroy();
   }
 });
+
+test("drawer C + Enter clears the queue and the mini-bar disappears", async () => {
+  const services = queueSeededServices();
+  const setup = await testRender(<App services={services} onQuit={() => {}} />, { width: 100, height: 40 });
+  try {
+    await setup.renderOnce();
+    await new Promise((r) => setTimeout(r, 250));
+    setup.mockInput.pressKey("v");
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("✕ Close");
+    setup.mockInput.pressKey("C");
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("Clear ALL");
+    setup.mockInput.pressEnter();
+    await new Promise((r) => setTimeout(r, 300));
+    await setup.renderOnce();
+    const frame = setup.captureCharFrame();
+    expect(frame).not.toContain("✕ Close"); // drawer auto-closed (queue empty)
+    expect(frame).not.toContain("☰ Queue"); // mini-bar gone
+    expect(services.playback.snapshot().queueLength).toBe(0);
+  } finally {
+    setup.renderer.destroy();
+  }
+});

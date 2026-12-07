@@ -430,6 +430,7 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
             onSkipIntro={() => void playback.skipIntro()}
             onPlayQueueIndex={(i) => void playback.playQueueIndex(i)}
             onRemoveQueueEntry={(i) => playback.removeFromQueue(i)}
+            onClearQueue={() => void playback.clearQueue()}
             onMoveQueueEntry={(f, t) => playback.moveQueueEntry(f, t)}
             onQueueFocusChange={handleQueueFocusChange}
             images={props.services.images}
@@ -445,6 +446,7 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
               closeQueueDrawer();
               openPlayer();
             }}
+            onClearQueue={() => void playback.clearQueue()}
             onPlayQueueIndex={(i) => void playback.playQueueIndex(i)}
             onRemoveQueueEntry={(i) => playback.removeFromQueue(i)}
             onMoveQueueEntry={(f, t) => playback.moveQueueEntry(f, t)}

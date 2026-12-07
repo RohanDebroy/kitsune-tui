@@ -44,6 +44,7 @@ function spies() {
       onPlayQueueIndex: (i: number) => calls.push(`playq:${i}`),
       onRemoveQueueEntry: (i: number) => calls.push(`removeq:${i}`),
       onMoveQueueEntry: (f: number, t: number) => calls.push(`moveq:${f}:${t}`),
+      onClearQueue: () => calls.push("clearq"),
       onOpenPlayer: () => calls.push("openplayer"),
     },
   };
@@ -530,6 +531,53 @@ test("MiniPlayer seek track drag scrubs to the release position", async () => {
     await setup.renderOnce();
     expect(seeks.length).toBeGreaterThanOrEqual(1);
     expect(seeks[seeks.length - 1]).toBe(Math.round((64 / 73) * 1200));
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("QueueDrawer C asks confirmation; Esc cancels, Enter clears", async () => {
+  const { calls, props } = spies();
+  const setup = await testRender(
+    <QueueDrawer snap={drawerSnap()} onClose={() => calls.push("close")} {...props} />,
+    { width: 100, height: 20 },
+  );
+  try {
+    await setup.renderOnce();
+    setup.mockInput.pressKey("C");
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("Clear ALL");
+    expect(calls).not.toContain("clearq");
+    setup.mockInput.pressEscape();
+    await new Promise((r) => setTimeout(r, 80));
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).not.toContain("Clear ALL");
+    expect(calls).not.toContain("clearq");
+    expect(setup.captureCharFrame()).toContain("✕ Close"); // drawer still open
+    setup.mockInput.pressKey("C");
+    await setup.renderOnce();
+    setup.mockInput.pressEnter();
+    await setup.renderOnce();
+    expect(calls).toContain("clearq");
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("player queue focus C asks confirmation; Enter clears the queue", async () => {
+  const { calls, props } = spies();
+  const setup = await testRender(<PlayerScreen snap={queueSnap()} {...props} />, { width: 110, height: 30 });
+  try {
+    await setup.renderOnce();
+    setup.mockInput.pressTab(); // focus queue panel
+    await setup.renderOnce();
+    setup.mockInput.pressKey("C");
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("Clear ALL");
+    expect(calls).not.toContain("clearq");
+    setup.mockInput.pressEnter();
+    await setup.renderOnce();
+    expect(calls).toContain("clearq");
   } finally {
     setup.renderer.destroy();
   }

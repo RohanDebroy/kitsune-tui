@@ -130,6 +130,7 @@ export interface QueueDrawerProps {
   snap: PlaybackSnapshot;
   onClose(): void;
   onOpenPlayer(): void;
+  onClearQueue(): void;
   onPlayQueueIndex(index: number): void;
   onRemoveQueueEntry(index: number): void;
   onMoveQueueEntry(from: number, to: number): void;
@@ -142,6 +143,7 @@ export function QueueDrawer(props: QueueDrawerProps): ReactNode {
   const extraChrome = useExtraChromeRows();
   const entries = snap.queueEntries ?? [];
   const [cursor, setCursor] = useState(Math.max(0, snap.queueIndex));
+  const [confirmClear, setConfirmClear] = useState(false);
   // Follow the playing *entry* (identity), not its index: removals/moves can
   // shift queueIndex without changing what's playing, and the cursor must not
   // teleport then. Length changes only clamp.
@@ -163,6 +165,19 @@ export function QueueDrawer(props: QueueDrawerProps): ReactNode {
       key.shift && (key.name === "n" || key.name === "k" || key.name === "j")
         ? key.name.toUpperCase()
         : key.name;
+    if (confirmClear) {
+      if (key.name === "enter" || key.name === "return") {
+        setConfirmClear(false);
+        props.onClearQueue();
+      } else if (key.name === "escape") {
+        setConfirmClear(false);
+      }
+      return;
+    }
+    if (key.shift && key.name === "c") {
+      setConfirmClear(true);
+      return;
+    }
     // `v` toggle is owned solely by App's ref-synced gate: handling it here too
     // would double-close on same-tick bursts (this handler still runs on the
     // press that reopens, before unmount).
@@ -214,7 +229,7 @@ export function QueueDrawer(props: QueueDrawerProps): ReactNode {
         entries={entries} currentIndex={snap.queueIndex}
         cursor={cursor} focused visibleRows={Math.max(1, height - 12 - extraChrome)}
         width={drawerW}
-        borderColor="#264f78" showHint hintText="enter play · tab expand · x remove · K/J move · esc back"
+        borderColor="#264f78" showHint hintText={confirmClear ? "Clear ALL episodes? enter confirm · esc cancel" : "enter play · tab expand · x remove · K/J move · C clear · esc back"}
         headerRight={
           <box
             flexShrink={0}
@@ -245,6 +260,7 @@ export interface PlayerScreenProps {
   onSkipIntro(): void;
   onPlayQueueIndex?(index: number): void;
   onRemoveQueueEntry?(index: number): void;
+  onClearQueue?(): void;
   onMoveQueueEntry(from: number, to: number): void;
   /** Fired synchronously when queue-panel focus toggles; App swallows esc-back meanwhile. */
   onQueueFocusChange?(focused: boolean): void;
@@ -259,6 +275,7 @@ export function PlayerScreen(props: PlayerScreenProps): ReactNode {
   const { width, height } = useTerminalDimensions();
   const extraChrome = useExtraChromeRows();
   const [queueFocus, setQueueFocus] = useState(false);
+  const [confirmClearQueue, setConfirmClearQueue] = useState(false);
   const [queueCursor, setQueueCursor] = useState(Math.max(0, snap.queueIndex));
   const entries = snap.queueEntries ?? [];
   const showQueue = snap.queueLength > 0;
@@ -297,6 +314,19 @@ export function PlayerScreen(props: PlayerScreenProps): ReactNode {
         ? key.name.toUpperCase()
         : key.name;
     if (queueFocus) {
+      if (confirmClearQueue) {
+        if (key.name === "enter" || key.name === "return") {
+          setConfirmClearQueue(false);
+          props.onClearQueue?.();
+        } else if (key.name === "escape") {
+          setConfirmClearQueue(false);
+        }
+        return;
+      }
+      if (key.shift && key.name === "c") {
+        setConfirmClearQueue(true);
+        return;
+      }
       if (key.name === "escape") {
         key.stopPropagation();
         toggleQueueFocus(false);
@@ -399,7 +429,7 @@ export function PlayerScreen(props: PlayerScreenProps): ReactNode {
         <QueuePanel
           entries={entries} currentIndex={snap.queueIndex}
           cursor={queueCursor} focused={queueFocus} visibleRows={Math.max(1, height - 12 - extraChrome)}
-          width={queueW} showHint={queueFocus}
+          width={queueW} showHint={queueFocus} hintText={confirmClearQueue ? "Clear ALL episodes? enter confirm · esc cancel" : "enter play · x remove · K/J move · C clear · esc back"}
         />
       ) : null}
     </box>
