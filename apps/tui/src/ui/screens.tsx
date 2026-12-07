@@ -1150,9 +1150,7 @@ export function SettingsScreen(props: {
           <box flexDirection="row">
             <text fg="#9fc2e8">› </text>
             <text>{editing.draft.slice(0, editing.cursor)}</text>
-            <text backgroundColor="#9fc2e8" fg="#0b0e13">
-              {editing.draft[editing.cursor] ?? "▌"}
-            </text>
+            <text fg="#9fc2e8">{editing.draft[editing.cursor] ?? "▌"}</text>
             <text>{editing.draft.slice(editing.cursor + 1)}</text>
           </box>
           <text fg="#5b6a7a">~ expands to your home directory · folder is created if missing</text>

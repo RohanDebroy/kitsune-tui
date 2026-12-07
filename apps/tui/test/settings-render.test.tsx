@@ -338,7 +338,7 @@ test("blank line separates each group label from the previous group", async () =
     for (const header of ["IMAGES", "DOWNLOADS", "HOME SHELVES", "MAINTENANCE"]) {
       const idx = frameLines.findIndex((l) => l.includes(header));
       expect(idx).toBeGreaterThan(0);
-      expect(frameLines[idx - 1].trim()).toBe("");
+      expect(frameLines[idx - 1]!.trim()).toBe("");
     }
   } finally {
     setup.renderer.destroy();

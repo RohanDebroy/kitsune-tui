@@ -155,7 +155,7 @@ export class DownloadService {
     logDir?: string;
     pollMs?: number;
     concurrency?: number;
-    trashFile?: (path: string) => Promise<string>;
+    trashFile?: ((path: string) => Promise<string>) | undefined;
   }) {
     this.#aggregator = deps.aggregator;
     this.#titles = deps.titles;
