@@ -211,6 +211,9 @@ test("D opens the prompt for a done row; esc cancels without calling remove", as
     expect(frame).toContain("[enter]");
     expect(frame).toContain("Move to Trash");
     expect(frame).toContain("[esc]");
+    const frameLines = frame.split("\n");
+    const enterIdx = frameLines.findIndex((l) => l.includes("[enter]"));
+    expect(frameLines[enterIdx - 1]!.replaceAll("│", "").trim()).toBe(""); // blank line above the action buttons
     setup.mockInput.pressEscape();
     await new Promise((r) => setTimeout(r, 80)); // lone ESC parses after a short delay
     await setup.renderOnce();

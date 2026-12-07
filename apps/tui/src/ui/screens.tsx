@@ -932,6 +932,7 @@ export function QueueScreen(props: {
               {truncate(confirmRow.path, confirmW - 4)}
             </text>
           ) : null}
+          <box height={1} />
           <box flexDirection="row">
             <text fg="#7ab3ff" attributes={createTextAttributes({ bold: true })}>[enter]</text>
             <text fg="#ffffff"> {confirmLabel}</text>
