@@ -508,10 +508,13 @@ export function SearchScreen(props: {
 
   useKeyboard((key) => {
     if (props.inputLocked) return;
+    const searchName = key.shift && key.name === "g" ? "G" : key.name;
     if (key.name === "up") setSelected((s) => clampSel(s - 1));
     else if (key.name === "down") setSelected((s) => clampSel(s + 1));
     else if (key.name === "pageup") setSelected((s) => clampSel(s - 10));
     else if (key.name === "pagedown") setSelected((s) => clampSel(s + 10));
+    else if (searchName === "g") setSelected(0);
+    else if (searchName === "G") setSelected(Math.max(0, results.length - 1));
     else if ((key.name === "enter" || key.name === "return") && !props.focused) {
       // Input unfocused (Esc/drawer blur): Enter still opens the selected row.
       const row = results[selected];
@@ -794,14 +797,22 @@ export function QueueScreen(props: {
       }
       return;
     }
-    const name = key.shift && (key.name === "k" || key.name === "j") ? key.name.toUpperCase() : key.name;
+    const name = key.shift && (key.name === "k" || key.name === "j" || key.name === "g") ? key.name.toUpperCase() : key.name;
     if (name === "up" || name === "k") {
       setCursor((c) => Math.max(0, c - 1));
       setStatus(null);
     } else if (name === "down" || name === "j") {
       setCursor((c) => Math.min(Math.max(0, flat.length - 1), c + 1));
       setStatus(null);
-    } else if (key.name === "d" && key.shift && focused) {
+    } else if (name === "g") {
+      setCursor(0);
+    } else if (name === "G") {
+      setCursor(Math.max(0, flat.length - 1));
+    } else if (key.name === "pagedown") {
+      setCursor((c) => Math.min(Math.max(0, flat.length - 1), c + 10));
+    } else if (key.name === "pageup") {
+      setCursor((c) => Math.max(0, c - 10));
+    } else if (key.name === "delete" && focused) {
       setConfirmId(focused.id);
     } else if (key.name === "space" && focused) {
       if (focused.status === "downloading") props.service.pause(focused.id);
@@ -811,7 +822,7 @@ export function QueueScreen(props: {
     else if (name === "K" && focused) props.service.move(focused.id, -1);
     else if (name === "J" && focused) props.service.move(focused.id, 1);
     else if (name === "c") props.service.clearDone();
-    else if ((name === "p" || name === "enter" || name === "return") && focused?.status === "done") {
+    else if ((name === "enter" || name === "return") && focused?.status === "done") {
       props.onPlay(focused.titleId, focused.playableId);
     }
   });
@@ -839,7 +850,7 @@ export function QueueScreen(props: {
       case "queued":
         return "queued";
       case "done":
-        return "✓ done · p play";
+        return "✓ done · enter play";
       case "failed": {
         const suffix = " · r retry";
         const first = row.error?.split("\n")[0] ?? "failed";
@@ -1244,9 +1255,9 @@ export function SettingsScreen(props: {
       return;
     }
     if (name === "down" || name === "j") {
-      setSelected((s) => (s + 1) % rows.length);
+      setSelected((s) => Math.min(rows.length - 1, s + 1));
     } else if (name === "up" || name === "k") {
-      setSelected((s) => (s + rows.length - 1) % rows.length);
+      setSelected((s) => Math.max(0, s - 1));
     } else if (key.name === "e" && rows[selected]?.key === "__downloadDir") {
       openEditor();
     } else if (key.name === "right" || key.name === "l" || key.name === "enter" || key.name === "return" || key.name === "space") {
@@ -1467,7 +1478,7 @@ export function DetailsScreen(props: {
           .catch(() => setToast("Failed to queue downloads"));
       }
     }
-    else if (name === "a") {
+    else if (name === "e") {
       const targets =
         activeSelectedIds.length > 0
           ? activeSelectedIds

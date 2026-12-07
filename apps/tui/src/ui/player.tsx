@@ -334,11 +334,11 @@ export function PlayerScreen(props: PlayerScreenProps): ReactNode {
       return;
     }
     if (key.name === "s" && snap.watchedNotice) return; // banner owns s while visible
-    if (key.name === "space") props.onPause();
+    if (key.name === "space" || key.name === "p") props.onPause();
     else if (name === "right" || name === "l") props.onSeek(5);
     else if (name === "left" || name === "h") props.onSeek(-5);
-    else if (name === "up") props.onVolume(5);
-    else if (name === "down") props.onVolume(-5);
+    else if (name === "up" || name === "k") props.onVolume(5);
+    else if (name === "down" || name === "j") props.onVolume(-5);
     else if (name === "n") props.onNext();
     else if (name === "N") props.onPrev();
     else if (key.name === "s") props.onCycleSub();
@@ -385,7 +385,7 @@ export function PlayerScreen(props: PlayerScreenProps): ReactNode {
           </text>
           {snap.error ? <text fg="#d9534f">{snap.error}</text> : null}
           {snap.introEndAt !== null ? <text>[i] Skip intro</text> : null}
-          <text fg="#5b6a7a">space pause · ←→ seek · ↑↓ volume · n/N episode · s subs · a audio{showQueue ? " · tab queue" : ""} · esc back</text>
+          <text fg="#5b6a7a">space/p pause · ←→ seek · ↑↓ volume · n/N episode · s subs · a audio{showQueue ? " · tab queue" : ""} · esc back</text>
         </box>
       </box>
       {showQueue ? (

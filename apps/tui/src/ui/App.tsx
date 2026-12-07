@@ -53,11 +53,11 @@ const TABS: { name: TabName; label: string; key: string }[] = [
 
 const FOOTER_HINTS: Record<string, string> = {
   home: "↑↓ move · ←→ section · enter play · i info · a watchlist · esc back",
-  search: "type to search · ↑↓ move · enter open · ctrl+p play next · esc back · ? help",
-  queue: "↑↓ move · space pause/resume · x cancel · r retry · K/J reorder · D remove… · c clear · p play · esc back",
+  search: "type to search · ↑↓ move · enter open · ctrl+p play next · esc back",
+  queue: "↑↓ move · space pause/resume · x cancel · r retry · K/J reorder · del remove… · c clear · enter play · esc back",
   settings: "↑↓ choose · ←→/enter change · enter on directory: browse · e: edit path · K/J reorder shelves",
-  details: "↑↓ episode · g/G first/last · enter play · space select · d/D download · a queue · w mark watched · r refresh · esc back",
-  player: "space pause · ←→ seek · ↑↓ volume · n/N episode · s subs · a audio · esc back",
+  details: "↑↓ episode · g/G first/last · enter play · space select · d/D download · e queue · w mark watched · r refresh · esc back",
+  player: "space/p pause · ←→ seek · ↑↓ volume · n/N episode · s subs · a audio · i intro · esc back",
 };
 
 function HelpOverlay() {
@@ -68,6 +68,7 @@ function HelpOverlay() {
       <text>/ — jump to search and focus the input</text>
       <text>↑↓←→ / hjkl — move and adjust (per screen)</text>
       <text>enter — open details / play episode · ctrl+p — play next unwatched (search)</text>
+      <text>p pause · n/N next/prev · v queue drawer / player · ctrl+c quit</text>
       <text>esc — back · ? — this help · q — Quit</text>
     </box>
   );
@@ -215,8 +216,8 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
   }, [screenName, snap.status, snap.nextPlayable, snap.queueLength, playback]);
 
   useKeyboard((key) => {
-    if (editorLockedRef.current) return;
     if (key.ctrl && key.name === "c") { props.onQuit("stop"); return; }
+    if (editorLockedRef.current) return;
     if (quitPrompt) {
       if (key.name === "c") props.onQuit("detach");
       else if (key.name === "s") props.onQuit("stop");

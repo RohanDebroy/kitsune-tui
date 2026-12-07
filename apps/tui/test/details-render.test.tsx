@@ -696,7 +696,7 @@ test("w toggles the whole selected set", async () => {
   }
 });
 
-test("a queues the focused episode", async () => {
+test("e queues the focused episode", async () => {
   const { service, titleId, playables } = seededService();
   const eps = playables.listForTitle(titleId);
   const seen: [number, number[]][] = [];
@@ -715,7 +715,7 @@ test("a queues the focused episode", async () => {
     await setup.renderOnce();
     await new Promise((r) => setTimeout(r, 50));
     await setup.renderOnce();
-    setup.mockInput.pressKey("a");
+    setup.mockInput.pressKey("e");
     await setup.renderOnce();
     expect(seen).toEqual([[titleId, [eps[0]!.id]]]);
     expect(setup.captureCharFrame()).toContain("Queued 1 episode(s)");
@@ -724,7 +724,7 @@ test("a queues the focused episode", async () => {
   }
 });
 
-test("a queues the whole selection", async () => {
+test("e queues the whole selection", async () => {
   const { service, titleId, playables } = seededService();
   const eps = playables.listForTitle(titleId);
   const seen: [number, number[]][] = [];
@@ -749,7 +749,7 @@ test("a queues the whole selection", async () => {
     await setup.renderOnce();
     setup.mockInput.pressKey(" ");
     await setup.renderOnce();
-    setup.mockInput.pressKey("a");
+    setup.mockInput.pressKey("e");
     await setup.renderOnce();
     expect(seen).toEqual([[titleId, eps.map((e) => e.id)]]);
     expect(setup.captureCharFrame()).toContain("Queued 2 episode(s)");
@@ -758,7 +758,7 @@ test("a queues the whole selection", async () => {
   }
 });
 
-test("a with everything already queued toasts Already in queue", async () => {
+test("e with everything already queued toasts Already in queue", async () => {
   const { service, titleId } = seededService();
   const setup = await testRender(
     <DetailsScreen service={service} titleId={titleId} onQueueEpisodes={() => 0} />,
@@ -768,7 +768,7 @@ test("a with everything already queued toasts Already in queue", async () => {
     await setup.renderOnce();
     await new Promise((r) => setTimeout(r, 50));
     await setup.renderOnce();
-    setup.mockInput.pressKey("a");
+    setup.mockInput.pressKey("e");
     await setup.renderOnce();
     expect(setup.captureCharFrame()).toContain("Already in queue");
   } finally {
