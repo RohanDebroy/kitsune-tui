@@ -292,6 +292,10 @@ test("stream dies after file-loaded (end-file error) → error snapshot with mes
     server.emitTimePos(100);
     await waitFor(() => service.snapshot().timePos === 100);
     server.emitError("HTTP 403 segment");
+    // Slave session: first stream death retries once (relaunch succeeds), second surfaces.
+    await waitFor(() => fake.launches.length === 2);
+    await waitFor(() => service.snapshot().status === "playing");
+    fake.lastServer().emitError("HTTP 403 segment");
     await waitFor(() => service.snapshot().status === "error");
     expect(service.snapshot().error).toContain("403");
     expect(progress.getByTitle(titleId)?.positionSec).toBe(100);
@@ -529,6 +533,11 @@ test("stream error clears the skip-intro hint", async () => {
     await waitFor(() => service.snapshot().introEndAt === 90);
 
     server.emitError("HTTP 403 segment");
+    // First death retries in the slave session; the relaunched (chapterless) server keeps the hint cleared.
+    await waitFor(() => fake.launches.length === 2);
+    await waitFor(() => service.snapshot().status === "playing");
+    expect(service.snapshot().introEndAt).toBeNull();
+    fake.lastServer().emitError("HTTP 403 segment");
     await waitFor(() => service.snapshot().status === "error");
     expect(service.snapshot().error).toContain("HTTP 403");
     expect(service.snapshot().introEndAt).toBeNull();
@@ -1132,6 +1141,50 @@ test("natural EOF advances via mpv playlist without double-advance relaunch", as
     await sleep(150);
     expect(service.snapshot().queueIndex).toBe(2); // no skip past EP3
     expect(fake.launches.length).toBe(1); // mirrored, not relaunched
+  } finally {
+    await service.stop().catch(() => {});
+    await fake.closeAll();
+  }
+});
+
+test("80% extraction upgrades the next playlist entry to the direct url (OSC next loads it with audio)", async () => {
+  const extractCalls: string[] = [];
+  const { service, fake, settings, titleId, eps } = setup({
+    extractDirectUrls: async (url) => {
+      extractCalls.push(url);
+      return [{ url: "https://direct/ep3-video.m3u8", audioUrl: "https://direct/ep3-audio.m3u8" }];
+    },
+  });
+  try {
+    settings.set({ prefetchAtPct: 80 });
+    expect(await service.playPlayable(titleId, eps[1]!.id)).toBe(true);
+    const server = fake.lastServer();
+    await waitFor(() => server.playlist.length === 3);
+    expect(server.playlist[2]).toBe("https://dm/embed/1"); // embed appended at launch
+    server.emitTimePos(1000); // ~83% → extraction prefetch for EP3
+    await waitFor(() => extractCalls.length === 1);
+    await waitFor(() => server.playlist[2] === "https://direct/ep3-video.m3u8"); // upgraded in place
+    server.emitOscNext();
+    await waitFor(() => service.snapshot().queueIndex === 2);
+    expect(fake.launches.length).toBe(1); // same session
+    expect(server.commands.some((c) => c[0] === "audio-add" && c[1] === "https://direct/ep3-audio.m3u8")).toBe(true);
+  } finally {
+    await service.stop().catch(() => {});
+    await fake.closeAll();
+  }
+});
+
+test("stream error mid-playback retries once in slave session, then surfaces", async () => {
+  const { service, fake, titleId, eps } = setup();
+  try {
+    expect(await service.playPlayable(titleId, eps[1]!.id)).toBe(true);
+    await waitFor(() => service.snapshot().status === "playing");
+    fake.lastServer().emitError("network drop");
+    await waitFor(() => fake.launches.length === 2); // retry relaunch
+    await waitFor(() => service.snapshot().status === "playing");
+    fake.lastServer().emitError("network drop again");
+    await waitFor(() => service.snapshot().status === "error");
+    expect(service.snapshot().error).toContain("Playback error");
   } finally {
     await service.stop().catch(() => {});
     await fake.closeAll();

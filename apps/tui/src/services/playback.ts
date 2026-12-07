@@ -244,6 +244,9 @@ export class PlaybackService {
   #slaveLastPos: number | null = null;
   /** Playable mirrored-to by the last playlist-pos sync (EOF double-advance guard). */
   #slaveSyncForPlayableId: number | null = null;
+  #slaveSyncAt = 0;
+  /** Playables already retried once after a mid-playback stream error in this session. */
+  readonly #streamErrorRetried = new Set<number>();
   readonly #resolveCache = new Map<number, ResolveCacheEntry>();
   readonly #resolveInflight = new Map<number, Promise<ResolvedCandidate[]>>();
   readonly #extractInflight = new Set<number>();
@@ -914,7 +917,8 @@ export class PlaybackService {
       this.#slaveStart !== null &&
       this.#slaveLastPos !== null &&
       this.#slaveStart + this.#slaveLastPos === this.#queueIndex &&
-      this.#slaveSyncForPlayableId === current.playableId
+      this.#slaveSyncForPlayableId === current.playableId &&
+      Date.now() - this.#slaveSyncAt < 250
     ) {
       return;
     }
@@ -981,6 +985,7 @@ export class PlaybackService {
     current.eofHandled = false;
     this.#queueIndex = qIdx;
     this.#slaveSyncForPlayableId = entry.playableId;
+    this.#slaveSyncAt = Date.now();
     this.#persistQueue();
     const targetWatched = this.#watched.has(entry.playableId);
     this.#setSnap({
@@ -1002,6 +1007,24 @@ export class PlaybackService {
   }
 
   /** Keep mpv's playlist window stocked: [prev?, current, next]. */
+  /**
+   * Swap a future playlist entry's embed url for its freshly extracted direct
+   * url (remove + insert-at same pos; loadfile replace would clear the whole
+   * playlist). Audio attaches via #attachAudioForEntry when it becomes current.
+   */
+  #upgradeSlaveEntry(playableId: number, directUrl: string): void {
+    if (this.#slaveStart === null || !this.#current) return;
+    const qIdx = this.#queue.findIndex((e) => e.playableId === playableId);
+    if (qIdx < 0) return;
+    const pos = this.#slaveEntries.indexOf(qIdx);
+    if (pos < 0 || pos === this.#slaveEntries.indexOf(this.#queueIndex)) return; // not queued in mpv, or currently playing
+    try {
+      this.#current.ipc.command("playlist-remove", pos);
+      this.#current.ipc.command("loadfile", directUrl, "insert-at", pos);
+      this.#debugLog(`slave upgrade pos=${pos} playable=${playableId}`);
+    } catch {}
+  }
+
   async #extendSlaveWindow(gen: number): Promise<void> {
     if (gen !== this.#slaveGen || !this.#current) return;
     await this.#ensureSlaveEntry(this.#queueIndex + 1, gen, "append");
@@ -1048,6 +1071,18 @@ export class PlaybackService {
     this.#current = null;
     current.ipc.close();
     void this.#terminate(current.handle);
+    if (this.#slaveStart !== null && !this.#streamErrorRetried.has(current.playableId)) {
+      // Mid-playback stream death inside a slave session (flaky embed/extraction):
+      // relaunch this entry once with candidate rotation instead of surfacing error.
+      this.#streamErrorRetried.add(current.playableId);
+      this.#debugLog(`stream error retry-once playable=${current.playableId}`);
+      const gen = this.#generation;
+      const atIndex = this.#queueIndex;
+      void this.#enqueue(async () => {
+        if (gen === this.#generation) await this.#playQueueIndexLocked(atIndex, gen);
+      });
+      return;
+    }
     const detail = typeof msg.error === "string" && msg.error ? msg.error : "the stream failed";
     this.#setSnap({ status: "error", error: `Playback error: ${detail}`, introEndAt: null });
   }
@@ -1229,6 +1264,7 @@ export class PlaybackService {
           const direct = await this.#extractDirectUrls(cand.url).catch(() => null);
           if (direct?.length) {
             this.#storeResolved(playable.id, direct, true);
+            this.#upgradeSlaveEntry(playable.id, direct[0]!.url);
             this.#debugLog(`extract ok playable=${playable.id} ms=${Date.now() - startedAt} audio=${direct[0]?.audioUrl ? "yes" : "no"}`);
             return;
           }
@@ -1288,6 +1324,7 @@ export class PlaybackService {
       const pct = (timePos / duration) * 100;
       const settings = this.#settings.get();
       if (pct >= settings.prefetchAtPct) {
+        this.#streamErrorRetried.delete(current.playableId); // played through: re-arm stream-error retry
         // Retry until extracted/cached: #prefetchIdle no-ops while a resolve
         // is fresh or in flight, so failed attempts retry on the next save
         // tick instead of being marked done forever (transient challenge /

@@ -52,6 +52,7 @@ export class FakeMpv {
         }
 
         const server = new FakeMpvServer(args.ipcSocket, args.url);
+        server.timePos = args.startSec ?? 0;
         server.errorEarly = behavior === "error-early";
         server.ignoreQuit = behavior === "ignore-term";
         server.fileLoadedDelayMs = behavior === "slow-load" ? 1_200 : 10;
