@@ -46,7 +46,7 @@ export interface MpvHandle {
 }
 
 export interface MpvLauncher {
-  launch(args: { ipcSocket: string; url: string; audioUrl?: string; startSec?: number; title?: string }): Promise<MpvHandle>;
+  launch(args: { ipcSocket: string; url: string; startSec?: number; title?: string }): Promise<MpvHandle>;
 }
 
 /** One playable stream target: a direct media url, optionally with a separate audio url (split bestvideo+bestaudio extractions). */
@@ -727,7 +727,6 @@ export class PlaybackService {
       handle = await this.#launcher.launch({
         ipcSocket,
         url,
-        ...(audioUrl ? { audioUrl } : {}),
         ...(resumeSec > 0 ? { startSec: resumeSec } : {}),
         title: `${titleName} EP${playable.label}`,
       });
@@ -787,6 +786,16 @@ export class PlaybackService {
     }
 
     this.#debugLog(`launch playable=${playable.id} origin=${origin} outcome=file-loaded ms=${Date.now() - attemptStartedAt}`);
+
+    if (audioUrl) {
+      // Attach split-format audio via IPC: the CLI --audio-files option is a
+      // colon-separated list and mangles https:// urls (scheme eaten), which
+      // silently loses the audio track. audio-add after load is reliable.
+      try {
+        ipc.command("audio-add", audioUrl);
+        this.#debugLog(`launch playable=${playable.id} audio-add sent`);
+      } catch {}
+    }
 
     this.#current = current;
     this.#setSnap({ status: this.#snap.paused ? "paused" : "playing" });
@@ -1202,7 +1211,6 @@ function defaultLauncher(mpvPath: string): MpvLauncher {
       const argv = [
         mpvPath,
         `--input-ipc-server=${args.ipcSocket}`,
-        ...(args.audioUrl ? [`--audio-files=${args.audioUrl}`] : []),
         ...(args.startSec !== undefined && args.startSec > 0 ? [`--start=${args.startSec}`] : []),
         ...(args.title ? [`--title=${args.title}`] : []),
         args.url,
