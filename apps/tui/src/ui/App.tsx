@@ -9,6 +9,7 @@ import type { PlaybackService, PlaybackSnapshot } from "../services/playback";
 import type { DownloadService } from "../services/downloads";
 import { deriveProviderHealth, type ProviderHealthStatus } from "../services/health";
 import type { Toast, ToastService } from "../services/toasts";
+import type { DirectoryPicker } from "../services/picker";
 import type { DownloadRow } from "@tui-stream/storage";
 import { protocolForMode, type ImageService } from "../services/images";
 import { keyToAction } from "./keys";
@@ -29,6 +30,7 @@ export interface AppServices {
   providerStates: ProviderStateRepo;
   providers: { id: string; label: string }[];
   feedCache: FeedCacheRepo;
+  pickDirectory?: DirectoryPicker | undefined;
 }
 
 const HEALTH_COLORS: Record<ProviderHealthStatus, string> = {
@@ -52,7 +54,7 @@ const FOOTER_HINTS: Record<string, string> = {
   home: "↑↓ move · ←→ section · enter play · i info · a watchlist · esc back",
   search: "type to search · ↑↓ move · enter open · ctrl+p play next · esc back · ? help",
   queue: "↑↓ move · space pause/resume · x cancel · r retry · K/J reorder · D remove… · c clear · p play · esc back",
-  settings: "↑↓ choose · ←→/enter change · esc back",
+  settings: "↑↓ choose · ←→/enter change · enter on directory: browse · e: edit path · K/J reorder shelves",
   details: "↑↓ episode · g/G first/last · enter play · space select · d/D download · w mark watched · r refresh · esc back",
   player: "space pause · ←→ seek · ↑↓ volume · n/N episode · s subs · a audio · esc back",
   upnext: "enter play now · esc cancel · e episodes",
@@ -359,6 +361,7 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
             shelves={props.services.shelves}
             images={props.services.images}
             feedCache={props.services.feedCache}
+            pickDirectory={props.services.pickDirectory}
             inputLocked={quitPrompt}
             onChanged={(s) => setAppSettings(s)}
           />

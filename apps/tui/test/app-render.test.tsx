@@ -13,6 +13,7 @@ import { PlaybackService } from "../src/services/playback";
 import { DownloadService } from "../src/services/downloads";
 import { ImageService } from "../src/services/images";
 import { ToastService } from "../src/services/toasts";
+import type { DirectoryPicker } from "../src/services/picker";
 import { FeedService } from "../src/services/feed";
 import { HomeService } from "../src/services/home";
 import { FakeMpv } from "./fake-mpv";
@@ -20,7 +21,7 @@ import { FakeMpv } from "./fake-mpv";
 const IMG_BYTES = Uint8Array.from(atob("UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA"), (c) => c.charCodeAt(0));
 import { readFileSync } from "node:fs";
 
-function makeServices(seedDb?: (db: import("bun:sqlite").Database) => void): AppServices {
+function makeServices(seedDb?: (db: import("bun:sqlite").Database) => void, opts?: { pickDirectory?: DirectoryPicker }): AppServices {
   const path = join(mkdtempSync(join(tmpdir(), "tui-stream-app-")), "app.db");
   const db = openDb(path);
   runMigrations(db);
@@ -81,7 +82,7 @@ function makeServices(seedDb?: (db: import("bun:sqlite").Database) => void): App
     downloads: new DownloadRepo(db),
     settings,
   });
-  return { search, settings, shelves, details, playback, downloads, images: new ImageService({ fetchFn: async () => new Response(IMG_BYTES), cacheDir: join(tmpdir(), `tui-stream-img-${Date.now()}`) }), home, queueCount: 0, toasts: new ToastService(), providerStates: new ProviderStateRepo(db), providers: [{ id: "lucifer-donghua", label: "lucifer" }], feedCache: new FeedCacheRepo(db) };
+  return { search, settings, shelves, details, playback, downloads, images: new ImageService({ fetchFn: async () => new Response(IMG_BYTES), cacheDir: join(tmpdir(), `tui-stream-img-${Date.now()}`) }), home, queueCount: 0, toasts: new ToastService(), providerStates: new ProviderStateRepo(db), providers: [{ id: "lucifer-donghua", label: "lucifer" }], feedCache: new FeedCacheRepo(db), ...(opts?.pickDirectory ? { pickDirectory: opts.pickDirectory } : {}) };
 }
 
 test("shell shows header tabs and home empty state at 80x24", async () => {
@@ -133,7 +134,7 @@ test("pressing '?' shows the help overlay; pressing '4' opens settings with pers
     expect(frame).toContain("Settings");
     expect(frame).toContain("85%"); // persisted watchedAtPct seeded in makeServices
     expect(frame).toContain("Image mode"); // visible in initial window at 80x24 (spaced rows)
-    expect(frame).toContain("Image mode");
+    expect(frame).toContain("e: edit path"); // settings footer hint (picker wiring)
     expect(frame).not.toContain("Show banner"); // retired (Details banner removed); field tolerated in storage
     expect(frame).toContain("Clear image cache"); // clear-cache action row
     expect(frame).not.toContain("Poster size"); // retired setting (homepage redesign)
@@ -934,6 +935,27 @@ test("queue tab at 80x24 shows all section headers in-App", async () => {
     expect(frame).toContain("Downloading");
     expect(frame).toContain("Waiting");
     expect(frame).toContain("Completed");
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("settings download directory enter uses the wired native picker", async () => {
+  const picked = join(mkdtempSync(join(tmpdir(), "tui-stream-pick-")), "picked");
+  const services = makeServices(undefined, { pickDirectory: async () => picked });
+  const setup = await testRender(<App services={services} onQuit={() => {}} />, { width: 80, height: 40 });
+  try {
+    await setup.renderOnce();
+    await new Promise((r) => setTimeout(r, 250));
+    setup.mockInput.pressKey("4");
+    await setup.renderOnce();
+    // Actionable order: autoplay, watched, image mode, clear cache, download directory.
+    for (let i = 0; i < 4; i++) setup.mockInput.pressArrow("down");
+    await setup.renderOnce();
+    setup.mockInput.pressEnter();
+    await new Promise((r) => setTimeout(r, 80));
+    await setup.renderOnce();
+    expect(services.settings.get().downloadDir).toBe(picked);
   } finally {
     setup.renderer.destroy();
   }

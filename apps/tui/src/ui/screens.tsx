@@ -1019,7 +1019,7 @@ export function SettingsScreen(props: {
   feedCache?: FeedCacheRepo;
   onChanged?: (s: Settings) => void;
   /** Native folder picker (macOS wiring in App); absent = text editor only. */
-  pickDirectory?: DirectoryPicker;
+  pickDirectory?: DirectoryPicker | undefined;
   /** True while a modal (quit prompt) owns the keyboard — screen keys are gated off. */
   inputLocked?: boolean;
 }) {

@@ -34,6 +34,7 @@ bun run dev        # launch the TUI
 | `space` | Pause/resume (Queue) · Select episode (Details) |
 | `x` / `r` / `K`/`J` / `D` / `c` | Cancel · Retry · Reorder · Remove… (prompt; done→Trash, in-progress→cancel+forget) · Clear finished entries (Queue) |
 | `K` / `J` | Reorder shelf up/down (Settings, on a shelf row) |
+| `enter` / `e` | Browse for download directory (native picker on macOS; falls back to text editor) / Edit download directory as text (Settings, on the Download directory row) |
 | `?` | Help overlay |
 | `esc` | Back |
 | `q` | Quit |
@@ -52,6 +53,7 @@ Redesigned 2026-12-07 (list + preview): grouped title list on the left (Continue
 - [x] Up Next: next-episode poster + labels; `esc`/`e` land on Details
 - [x] Shelf reorder: `K`/`J` on Settings shelf rows, persisted in `shelf_layout.position`
 - [x] Cache clears: image cache + feed cache rows in Settings
+- [x] Grouped Settings (sections + cache-limit row) with editable download directory (native folder picker on macOS, text overlay fallback)
 - [x] `bun test` and `bun run typecheck` green
 
 ## Deferred beyond v1
