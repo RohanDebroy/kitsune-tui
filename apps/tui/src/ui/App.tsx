@@ -13,7 +13,7 @@ import type { DirectoryPicker } from "../services/picker";
 import type { DownloadRow } from "@tui-stream/storage";
 import { protocolForMode, type ImageService } from "../services/images";
 import { keyToAction } from "./keys";
-import { PlayerScreen, UpNextScreen } from "./player";
+import { PlayerScreen } from "./player";
 import { DetailsScreen, HomeScreen, QueueScreen, SearchScreen, SettingsScreen } from "./screens";import { initialUiState, uiReducer, type TabName } from "./state";
 
 export interface AppServices {
@@ -57,7 +57,6 @@ const FOOTER_HINTS: Record<string, string> = {
   settings: "↑↓ choose · ←→/enter change · enter on directory: browse · e: edit path · K/J reorder shelves",
   details: "↑↓ episode · g/G first/last · enter play · space select · d/D download · w mark watched · r refresh · esc back",
   player: "space pause · ←→ seek · ↑↓ volume · n/N episode · s subs · a audio · esc back",
-  upnext: "enter play now · esc cancel · e episodes",
 };
 
 function HelpOverlay() {
@@ -88,11 +87,8 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
   const [snap, setSnap] = useState<PlaybackSnapshot>(() => props.services.playback.snapshot());
   const [appSettings, setAppSettings] = useState<Settings>(() => props.services.settings.get());
   const imageProtocol = protocolForMode(appSettings.imageMode);
-  const [upNextSeconds, setUpNextSeconds] = useState(8);
-  const endedForRef = useRef<number | null>(null);
   const prevDownloadStatus = useRef(new Map<number, string>());
   const healthStatusRef = useRef(new Map<string, ProviderHealthStatus>());
-  const upNextAttemptRef = useRef<string | null>(null);
   const screenName = state.screen.name;
   const inputFocused = searchFocused && screenName === "search";
   const playback = props.services.playback;
@@ -175,54 +171,6 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
     toastIfPlayFailed(ok);
     openPlayer();
   };
-  const handleUpNextPlayNow = () => {
-    const next = snap.nextPlayable;
-    if (!next || snap.titleId === null) return;
-    // Attempt each (current → next) pair at most once: a failing autoplay must toast
-    // once, not spin at 0s re-firing play attempts.
-    const attemptKey = `${snap.playableId}:${next.playableId}`;
-    if (upNextAttemptRef.current === attemptKey) return;
-    upNextAttemptRef.current = attemptKey;
-    void playback.playPlayable(snap.titleId, next.playableId).then((ok) => {
-      if (ok) dispatch({ type: "replace", screen: { name: "player" } });
-      else toastIfPlayFailed(ok);
-    });
-  };
-  const handleUpNextCancel = () => {
-    void playback.stop().catch(() => {});
-    // Land on the show's Details, discarding the stale player/upnext frames beneath it
-    // so the next esc leaves Details instead of flashing a dead Player (Phase 7 polish).
-    if (snap.titleId !== null) {
-      dispatch({ type: "popTo", screen: { name: "details", titleId: snap.titleId } });
-    } else {
-      dispatch({ type: "back" });
-    }
-    setSearchFocused(false);
-  };
-
-  // EOF with a next episode → Up Next overlay (once per ended playable; reset when leaving "ended"
-  // so replaying the same episode to EOF fires it again).
-  useEffect(() => {
-    if (snap.status === "ended" && snap.nextPlayable && screenName === "player" && endedForRef.current !== snap.playableId) {
-      endedForRef.current = snap.playableId;
-      setUpNextSeconds(8);
-      dispatch({ type: "open", screen: { name: "upnext" } });
-    } else if (snap.status !== "ended") {
-      endedForRef.current = null;
-    }
-  }, [snap.status, snap.nextPlayable, snap.playableId, screenName]);
-
-  // Up Next countdown → auto-play at zero.
-  useEffect(() => {
-    if (screenName !== "upnext") return;
-    if (upNextSeconds <= 0) {
-      handleUpNextPlayNow();
-      return;
-    }
-    const t = setTimeout(() => setUpNextSeconds((s) => Math.max(0, s - 0.25)), 250);
-    return () => clearTimeout(t);
-  }, [screenName, upNextSeconds]);
-
   // Player auto-exit: external mpv exit (idle) or caught-up EOF (ended, no next).
   useEffect(() => {
     if (screenName !== "player") return;
@@ -244,10 +192,6 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
     }
     if (state.helpOpen && key.name === "escape") {
       dispatch({ type: "closeHelp" });
-      return;
-    }
-    if (screenName === "upnext" && key.name === "escape") {
-      handleUpNextCancel();
       return;
     }
     const action = keyToAction(key, { searchFocused: inputFocused });
@@ -402,9 +346,6 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
             protocol={imageProtocol}
             inputLocked={quitPrompt}
           />
-        ) : null}
-        {screenName === "upnext" ? (
-          <UpNextScreen snap={snap} secondsLeft={upNextSeconds} inputLocked={quitPrompt} images={props.services.images} protocol={imageProtocol} onPlayNow={handleUpNextPlayNow} onCancel={handleUpNextCancel} onEpisodes={handleUpNextCancel} />
         ) : null}
         {quitPrompt ? (
           <box flexDirection="column" padding={1} border borderStyle="single">

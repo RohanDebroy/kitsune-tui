@@ -17,6 +17,9 @@ const snap = (over: Partial<PlaybackSnapshot> = {}): PlaybackSnapshot => ({
   audioTrack: "Japanese",
   error: null,
   nextPlayable: null,
+  queueLength: 0,
+  queueIndex: -1,
+  watchedNotice: null,
   introEndAt: null,
   ...over,
 });

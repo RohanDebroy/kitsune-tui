@@ -7,6 +7,7 @@ import {
   openDb,
   runMigrations,
   PlayableRepo,
+  PlayQueueRepo,
   ProgressRepo,
   ProviderRefRepo,
   SettingsRepo,
@@ -41,6 +42,7 @@ function setup(opts?: {
   const playables = new PlayableRepo(db);
   const progress = new ProgressRepo(db);
   const watched = new WatchedRepo(db);
+  const playQueue = new PlayQueueRepo(db);
   const settings = new SettingsRepo(db);
 
   const title = titles.upsertByProviderRef("lucifer-donghua", {
@@ -85,6 +87,7 @@ function setup(opts?: {
     playables,
     progress,
     watched,
+    playQueue,
     settings,
     launcher: fake.launcher,
     mpvAvailable: opts?.mpvAvailable ?? true,
@@ -92,7 +95,7 @@ function setup(opts?: {
     saveIntervalMs: 40,
     startupTimeoutMs: 2_000,
   });
-  return { service, fake, progress, watched, playablesRepo: playables, titleId: title.id, eps };
+  return { service, fake, progress, watched, playQueue, aggregator, titles, refs, playablesRepo: playables, settings, db, titleId: title.id, eps };
 }
 
 test("play launches mpv, confirms file-loaded, commands reach fake (pause/seek/volume/sub)", async () => {
@@ -178,20 +181,20 @@ test("external mpv exit mid-playback → progress saved, status idle", async () 
   }
 });
 
-test("EOF → ended with nextPlayable (current marked watched)", async () => {
+test("EOF auto-advances to the next queue entry (current marked watched)", async () => {
   const { service, fake, watched, titleId, eps } = setup();
   try {
     await service.playPlayable(titleId, eps[0]!.id);
     fake.lastServer().emitTimePos(1200);
     fake.lastServer().emitEof();
-    await waitFor(() => service.snapshot().status === "ended");
+    await waitFor(
+      () => service.snapshot().playableId === eps[1]!.id && service.snapshot().status === "playing",
+    );
     expect(watched.has(eps[0]!.id)).toBe(true);
-    expect(service.snapshot().nextPlayable?.playableId).toBe(eps[1]!.id);
-    expect(service.snapshot().nextPlayable?.label).toBe("2");
-    // Real mpv exits right after EOF: the ended snapshot (with nextPlayable) must survive process exit.
-    await sleep(150);
-    expect(service.snapshot().status).toBe("ended");
-    expect(service.snapshot().nextPlayable?.playableId).toBe(eps[1]!.id);
+    const snap = service.snapshot();
+    expect(snap.queueLength).toBe(3);
+    expect(snap.queueIndex).toBe(1);
+    expect(snap.nextPlayable?.playableId).toBe(eps[2]!.id);
   } finally {
     await service.stop().catch(() => {});
     await fake.closeAll();
@@ -452,12 +455,10 @@ test("chapter 2 starting after 120s (or single chapter) → not an intro", async
 
 // --- Phase 7 Task 3: Up Next posterUrl ---
 
-test("EOF snapshot nextPlayable carries the title poster (null without one)", async () => {
+test("snapshot nextPlayable derives from the queue and carries the title poster (null without one)", async () => {
   const withPoster = setup({ poster: "https://img.example/poster.webp" });
   try {
     expect(await withPoster.service.playPlayable(withPoster.titleId, withPoster.eps[0]!.id)).toBe(true);
-    withPoster.fake.lastServer().emitEof();
-    await waitFor(() => withPoster.service.snapshot().status === "ended");
     const next = withPoster.service.snapshot().nextPlayable;
     expect(next?.label).toBe("2");
     expect(next?.posterUrl).toBe("https://img.example/poster.webp");
@@ -468,8 +469,6 @@ test("EOF snapshot nextPlayable carries the title poster (null without one)", as
   const bare = setup();
   try {
     expect(await bare.service.playPlayable(bare.titleId, bare.eps[0]!.id)).toBe(true);
-    bare.fake.lastServer().emitEof();
-    await waitFor(() => bare.service.snapshot().status === "ended");
     expect(bare.service.snapshot().nextPlayable?.posterUrl).toBeNull();
   } finally {
     await bare.fake.closeAll();
@@ -552,6 +551,199 @@ test("malformed chapter-list payloads never activate Skip Intro (valid control d
     server.emitTimePos(10);
     await waitFor(() => service.snapshot().introEndAt === 90);
   } finally {
+    await fake.closeAll();
+  }
+});
+
+// --- Play queue (Spotify player) ---
+
+test("playing an unqueued episode builds the full-season queue with playhead on it", async () => {
+  const { service, fake, playQueue, titleId, eps } = setup();
+  try {
+    expect(await service.playPlayable(titleId, eps[1]!.id)).toBe(true);
+    const snap = service.snapshot();
+    expect(snap.queueLength).toBe(3);
+    expect(snap.queueIndex).toBe(1);
+    expect(snap.playableId).toBe(eps[1]!.id);
+    expect(playQueue.load()).toEqual({
+      entries: eps.map((e) => ({ titleId, playableId: e.id })),
+      currentIndex: 1,
+    });
+  } finally {
+    await service.stop().catch(() => {});
+    await fake.closeAll();
+  }
+});
+
+test("playing a queued episode jumps the playhead without rebuilding", async () => {
+  const { service, fake, playQueue, titleId, eps } = setup();
+  try {
+    expect(await service.playPlayable(titleId, eps[1]!.id)).toBe(true);
+    expect(await service.playPlayable(titleId, eps[2]!.id)).toBe(true);
+    const snap = service.snapshot();
+    expect(snap.queueIndex).toBe(2);
+    expect(snap.playableId).toBe(eps[2]!.id);
+    expect(playQueue.load().entries).toEqual(eps.map((e) => ({ titleId, playableId: e.id })));
+  } finally {
+    await service.stop().catch(() => {});
+    await fake.closeAll();
+  }
+});
+
+test("next/previous step through the queue including watched entries", async () => {
+  const { service, fake, watched, titleId, eps } = setup();
+  try {
+    watched.mark(titleId, eps[2]!.id);
+    expect(await service.playPlayable(titleId, eps[1]!.id)).toBe(true);
+    expect(await service.nextEpisode()).toBe(true); // watched ep3 plays anyway
+    expect(service.snapshot().playableId).toBe(eps[2]!.id);
+    expect(await service.previousEpisode()).toBe(true);
+    expect(service.snapshot().playableId).toBe(eps[1]!.id);
+    expect(await service.previousEpisode()).toBe(true);
+    expect(service.snapshot().playableId).toBe(eps[0]!.id);
+    expect(await service.previousEpisode()).toBe(false); // bounds
+    expect(service.snapshot().playableId).toBe(eps[0]!.id);
+  } finally {
+    await service.stop().catch(() => {});
+    await fake.closeAll();
+  }
+});
+
+test("auto-advance at EOF plays the next entry and stops at queue end", async () => {
+  const { service, fake, titleId, eps } = setup();
+  try {
+    expect(await service.playPlayable(titleId, eps[1]!.id)).toBe(true);
+    fake.lastServer().emitEof();
+    await waitFor(() => service.snapshot().playableId === eps[2]!.id && service.snapshot().status === "playing");
+    fake.lastServer().emitEof();
+    await waitFor(() => service.snapshot().status === "ended");
+    expect(service.snapshot().queueIndex).toBe(2);
+    expect(service.snapshot().queueLength).toBe(3);
+  } finally {
+    await service.stop().catch(() => {});
+    await fake.closeAll();
+  }
+});
+
+test("auto-advance into a watched entry sets watchedNotice; skipWatched jumps to next unwatched", async () => {
+  const { service, fake, watched, playablesRepo, titleId, eps } = setup();
+  try {
+    playablesRepo.replaceForTitle(titleId, "lucifer-donghua", [
+      { externalRef: "https://x/ep-1/", label: "1", number: 1 },
+      { externalRef: "https://x/ep-2/", label: "2", number: 2 },
+      { externalRef: "https://x/ep-3/", label: "3", number: 3 },
+      { externalRef: "https://x/ep-4/", label: "4", number: 4 },
+    ], new Date().toISOString());
+    const eps4 = playablesRepo.listForTitle(titleId);
+    watched.mark(titleId, eps4[2]!.id); // ep3 watched
+    expect(await service.playPlayable(titleId, eps4[1]!.id)).toBe(true);
+    fake.lastServer().emitEof();
+    await waitFor(
+      () => service.snapshot().playableId === eps4[2]!.id && service.snapshot().status === "playing",
+    );
+    expect(service.snapshot().watchedNotice).toEqual({ playableId: eps4[2]!.id, label: "3" });
+    expect(await service.skipWatched()).toBe(true);
+    await waitFor(() => service.snapshot().playableId === eps4[3]!.id && service.snapshot().status === "playing");
+    expect(service.snapshot().watchedNotice).toBeNull();
+  } finally {
+    await service.stop().catch(() => {});
+    await fake.closeAll();
+  }
+});
+
+test("skipWatched with no unwatched ahead just dismisses the notice", async () => {
+  const { service, fake, watched, titleId, eps } = setup();
+  try {
+    watched.mark(titleId, eps[2]!.id);
+    expect(await service.playPlayable(titleId, eps[1]!.id)).toBe(true);
+    fake.lastServer().emitEof();
+    await waitFor(
+      () => service.snapshot().playableId === eps[2]!.id && service.snapshot().status === "playing",
+    );
+    expect(service.snapshot().watchedNotice).not.toBeNull();
+    expect(await service.skipWatched()).toBe(false);
+    expect(service.snapshot().watchedNotice).toBeNull();
+    expect(service.snapshot().playableId).toBe(eps[2]!.id);
+  } finally {
+    await service.stop().catch(() => {});
+    await fake.closeAll();
+  }
+});
+
+test("addToQueue dedupes and persists; remove/move adjust playhead", async () => {
+  const { service, playQueue, titleId, eps } = setup();
+  try {
+    const entries = eps.map((e) => ({ titleId, playableId: e.id }));
+    expect(service.addToQueue([entries[0]!, entries[1]!])).toBe(2);
+    expect(service.addToQueue([entries[1]!, entries[2]!])).toBe(1); // ep2 deduped
+    expect(playQueue.load()).toEqual({ entries, currentIndex: 0 });
+    service.moveQueueEntry(2, 0); // ep3 to front; playhead follows ep1 to index 1
+    expect(playQueue.load().entries.map((e) => e.playableId)).toEqual([eps[2]!.id, eps[0]!.id, eps[1]!.id]);
+    expect(playQueue.load().currentIndex).toBe(1);
+    service.removeFromQueue(1); // remove ep1 (playhead) while idle
+    expect(playQueue.load().entries.map((e) => e.playableId)).toEqual([eps[2]!.id, eps[1]!.id]);
+    expect(playQueue.load().currentIndex).toBe(1);
+    expect(service.snapshot().queueLength).toBe(2);
+  } finally {
+    await service.stop().catch(() => {});
+  }
+});
+
+test("removing the playing entry stops playback", async () => {
+  const { service, fake, titleId, eps } = setup();
+  try {
+    expect(await service.playPlayable(titleId, eps[0]!.id)).toBe(true);
+    service.removeFromQueue(0);
+    await waitFor(() => service.snapshot().status === "idle");
+    expect(service.snapshot().queueLength).toBe(2);
+  } finally {
+    await service.stop().catch(() => {});
+    await fake.closeAll();
+  }
+});
+
+test("restored queue prunes entries with missing playables", async () => {
+  const w = setup();
+  const entries = w.eps.map((e) => ({ titleId: w.titleId, playableId: e.id }));
+  w.playQueue.save(entries, 1);
+  w.db.query("DELETE FROM playable WHERE id = ?").run(w.eps[1]!.id);
+  const fresh = new (await import("../src/services/playback")).PlaybackService({
+    aggregator: w.aggregator,
+    titles: w.titles,
+    refs: w.refs,
+    playables: w.playablesRepo,
+    progress: w.progress,
+    watched: w.watched,
+    playQueue: w.playQueue,
+    settings: w.settings,
+    launcher: w.fake.launcher,
+    mpvAvailable: true,
+    socketPath: () => join(tmpdir(), `tui-stream-prune-${Date.now()}.sock`),
+    saveIntervalMs: 40,
+    startupTimeoutMs: 2_000,
+  });
+  const snap = fresh.snapshot();
+  expect(snap.queueLength).toBe(2);
+  expect(snap.queueIndex).toBe(1); // clamped onto ep3
+  expect(snap.episodeLabel).toBe("3");
+  await fresh.stop().catch(() => {});
+  await w.fake.closeAll();
+});
+
+test("manual next racing auto-advance does not double-launch or skip", async () => {
+  const { service, fake, titleId, eps } = setup();
+  try {
+    expect(await service.playPlayable(titleId, eps[0]!.id)).toBe(true);
+    fake.lastServer().emitEof();
+    const raced = service.nextEpisode(); // same tick as EOF auto-advance
+    await raced;
+    await waitFor(() => service.snapshot().status === "playing");
+    await sleep(150); // let any serialized advance settle
+    expect(fake.maxLiveHandles).toBe(1); // never two mpvs at once
+    expect([eps[1]!.id, eps[2]!.id]).toContain(service.snapshot().playableId!); // landed ep2 or ep3
+    expect(fake.launches.length).toBeLessThanOrEqual(3);
+  } finally {
+    await service.stop().catch(() => {});
     await fake.closeAll();
   }
 });

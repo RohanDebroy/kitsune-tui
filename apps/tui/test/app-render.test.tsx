@@ -275,7 +275,7 @@ test("search flow: typing a query then Enter opens details with episode rows", a
   }
 });
 
-test("Up Next overlay fires again when the same episode is replayed to EOF", async () => {
+test("EOF does not open an Up Next overlay (queue auto-advance replaced it)", async () => {
   const ORIGIN = "https://luciferdonghua.in";
   const fixture = (name: string) => readFileSync(new URL(`../../../providers/lucifer/test/fixtures/${name}`, import.meta.url), "utf8");
   const page = (url: string, html: string): PageData => ({ status: 200, finalUrl: url, html, headers: {} });
@@ -302,7 +302,7 @@ test("Up Next overlay fires again when the same episode is replayed to EOF", asy
   const baseSnap: Snap = {
     status: "idle", titleId: null, playableId: null, titleName: null, episodeLabel: null,
     timePos: 0, duration: 0, paused: false, volume: 80, subTrack: null, audioTrack: null,
-    error: null, nextPlayable: null, introEndAt: null,
+    error: null, nextPlayable: null, queueLength: 0, queueIndex: -1, watchedNotice: null, introEndAt: null,
   };
   let current: Snap = { ...baseSnap, titleId: 1, playableId: 10, titleName: "Show", episodeLabel: "1" };
   let failPlay = false;
@@ -400,51 +400,22 @@ test("Up Next overlay fires again when the same episode is replayed to EOF", asy
     await setup.renderOnce();
     expect(setup.captureCharFrame()).toContain("Playing");
 
-    const ended: Snap = { ...current, status: "ended", nextPlayable: { playableId: 11, label: "2", posterUrl: "https://img.example/poster.webp" } };
+    const ended: Snap = { ...current, status: "ended", queueLength: 52, queueIndex: 0, nextPlayable: { playableId: 11, label: "2", posterUrl: "https://img.example/poster.webp" } };
     emit(ended);
     await new Promise((r) => setTimeout(r, 150));
     await setup.renderOnce();
-    expect(setup.captureCharFrame()).toContain("Up Next");
+    expect(setup.captureCharFrame()).not.toContain("Up Next"); // queue auto-advance replaces the countdown overlay
+    expect(setup.captureCharFrame()).toContain("Finished");
 
-    // Cancel via esc: lands on Details (replace), and Up Next must not reopen.
-    setup.mockInput.pressEscape();
-    await new Promise((r) => setTimeout(r, 300));
-    await setup.renderOnce();
-    expect(setup.captureCharFrame()).toContain("50 episodes"); // back at Details
-    expect(setup.captureCharFrame()).not.toContain("Up Next");
-    await new Promise((r) => setTimeout(r, 250));
-    await setup.renderOnce();
-    expect(setup.captureCharFrame()).not.toContain("Up Next"); // no reopen loop
-
-    // Replay the same episode to EOF again: Up Next must fire a second time.
-    setup.mockInput.pressEnter(); // Details Enter -> play (stub emits playing) -> Player
-    await new Promise((r) => setTimeout(r, 200));
-    await setup.renderOnce();
-    expect(setup.captureCharFrame()).toContain("Playing");
-    emit({ ...current, status: "ended", nextPlayable: { playableId: 11, label: "2", posterUrl: "https://img.example/poster.webp" } });
+    // Replay the same episode to EOF again: still no Up Next overlay.
+    emit({ ...ended, status: "playing" });
     await new Promise((r) => setTimeout(r, 150));
     await setup.renderOnce();
-    expect(setup.captureCharFrame()).toContain("Up Next");
-
-    // Play-now failure: error toast surfaces, screen stays on Up Next (not silently stuck).
-    failPlay = true;
-    setup.mockInput.pressEnter();
-    await new Promise((r) => setTimeout(r, 300));
+    expect(setup.captureCharFrame()).toContain("Playing");
+    emit({ ...ended, status: "ended" });
+    await new Promise((r) => setTimeout(r, 150));
     await setup.renderOnce();
-    expect(setup.captureCharFrame()).toContain("No playable sources found");
-    expect(setup.captureCharFrame()).toContain("Up Next");
-    expect(services.toasts.list().some((t) => t.kind === "error" && t.message.includes("No playable sources"))).toBe(true);
-
-    // Cancel again → Details; a further esc must reach Search (no stale Player frame).
-    setup.mockInput.pressEscape();
-    await new Promise((r) => setTimeout(r, 300));
-    await setup.renderOnce();
-    expect(setup.captureCharFrame()).toContain("50 episodes");
-    setup.mockInput.pressEscape();
-    await new Promise((r) => setTimeout(r, 300));
-    await setup.renderOnce();
-    expect(setup.captureCharFrame()).toContain("Start typing");
-    expect(setup.captureCharFrame()).not.toContain("50 episodes");
+    expect(setup.captureCharFrame()).not.toContain("Up Next");
   } finally {
     setup.renderer.destroy();
   }

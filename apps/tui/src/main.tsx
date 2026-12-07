@@ -15,6 +15,7 @@ import {
   openDb,
   PlayableRepo,
   ProgressRepo,
+  PlayQueueRepo,
   ProviderRefRepo,
   ProviderStateRepo,
   runMigrations,
@@ -106,6 +107,7 @@ export function buildServices(db: Database, fetcher: Fetcher = new ResilientFetc
     playables,
     progress,
     watched,
+    playQueue: new PlayQueueRepo(db),
     settings,
     localFileFor: (playableId) => downloads.localFileFor(playableId),
   });
