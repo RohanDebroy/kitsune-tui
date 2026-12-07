@@ -167,7 +167,7 @@ export function PlayerScreen(props: PlayerScreenProps): ReactNode {
   const visibleEntries = entries.slice(qStart, qStart + visibleQ);
   const seekPrefix = `${statusText} `;
   const seekSuffix = ` ${fmt(snap.timePos)} / ${fmt(snap.duration)}`;
-  const seekCells = Math.max(8, leftW - seekPrefix.length - seekSuffix.length);
+  const seekCells = Math.max(8, leftW - seekPrefix.length - seekSuffix.length - 1); // -1 safety, see MiniPlayer
 
   return (
     <box flexDirection="row" padding={1}>
@@ -239,7 +239,7 @@ export function MiniPlayer(props: MiniPlayerProps): ReactNode {
   if (snap.queueLength === 0) return null;
   const frac = snap.duration > 0 ? snap.timePos / snap.duration : 0;
   const times = `${fmt(snap.timePos)} / ${fmt(snap.duration)}`;
-  const cells = Math.max(8, width - 3 - times.length); // row padding 2 + space before times 1
+  const cells = Math.max(8, width - 4 - times.length); // row padding 2 + space before times 1 + 1 safety (exact-fit rows wrap on glyph-width variance)
   const title = `${snap.titleName ?? ""}${snap.episodeLabel ? ` EP${snap.episodeLabel}` : ""}`;
   const pos = `${snap.queueIndex + 1}/${snap.queueLength}`;
   const glyph = snap.status === "playing" ? "⏸" : snap.status === "starting" ? "…" : "▶";
