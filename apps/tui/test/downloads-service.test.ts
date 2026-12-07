@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { Aggregator, Registry, type Provider } from "@tui-stream/core";
 import {
   openDb,
@@ -25,7 +25,13 @@ async function waitFor(cond: () => boolean, timeoutMs = 4_000): Promise<void> {
   }
 }
 
-function setup(opts?: { behaviorFor?: (i: number) => FakeBehavior; candidates?: string[]; throwingSpawner?: boolean }) {
+function setup(opts?: {
+  behaviorFor?: (i: number) => FakeBehavior;
+  candidates?: string[];
+  throwingSpawner?: boolean;
+  trashFile?: (path: string) => Promise<string>;
+  onSignal?: (fake: FakeDownloader, pid: number, signal: string) => void;
+}) {
   const dir = mkdtempSync(join(tmpdir(), "tui-stream-dlsvc-"));
   const db = openDb(join(dir, "app.db"));
   runMigrations(db);
@@ -75,9 +81,13 @@ function setup(opts?: { behaviorFor?: (i: number) => FakeBehavior; candidates?: 
           },
         }
       : { spawn: (args) => fake.spawn(args) },
-    signalProcess: fake.signalProcess,
+    signalProcess: (pid, signal) => {
+      opts?.onSignal?.(fake, pid, signal);
+      fake.signalProcess(pid, signal);
+    },
     pidAlive: fake.pidAlive,
     pidCommand: fake.commandFor,
+    trashFile: opts?.trashFile,
     logDir: join(dir, "logs"),
     pollMs: 15,
   });
@@ -334,4 +344,116 @@ test("group signalling reaches postprocessor children (real process group)", asy
     signalProcessGroup(proc.pid, "SIGKILL");
     signalProcessGroup(sleeperPid, "SIGKILL");
   }
+});
+
+// --- removeDownload ---
+
+function fakeTrash() {
+  const root = mkdtempSync(join(tmpdir(), "tui-stream-trash-fake-"));
+  const calls: string[] = [];
+  const trashFile = async (p: string) => {
+    calls.push(p);
+    const dest = join(root, basename(p));
+    renameSync(p, dest);
+    return dest;
+  };
+  return { calls, trashFile, root };
+}
+
+function seedDone(w: ReturnType<typeof setup>, playableId: number) {
+  const row = w.downloads.enqueue(w.titleId, playableId);
+  const file = join(w.dir, "videos", "Download Show EP1.mp4");
+  mkdirSync(join(w.dir, "videos"), { recursive: true });
+  writeFileSync(file, "video-bytes");
+  w.downloads.update(row.id, { status: "done", path: file });
+  return { row, file };
+}
+
+test("removeDownload trashes a done file and deletes its entry", async () => {
+  const trash = fakeTrash();
+  const w = setup({ trashFile: trash.trashFile });
+  const { row, file } = seedDone(w, w.eps[0]!.id);
+  const outcome = await w.service.removeDownload(row.id);
+  expect(outcome).toEqual({ kind: "trashed", path: join(trash.root, basename(file)) });
+  expect(existsSync(file)).toBe(false);
+  expect(existsSync(join(trash.root, basename(file)))).toBe(true);
+  expect(w.service.list()).toEqual([]);
+  expect(w.service.localFileFor(w.eps[0]!.id)).toBeNull();
+});
+
+test("removeDownload deletes the entry when the done file is already missing", async () => {
+  const trash = fakeTrash();
+  const w = setup({ trashFile: trash.trashFile });
+  const row = w.downloads.enqueue(w.titleId, w.eps[0]!.id);
+  w.downloads.update(row.id, { status: "done", path: join(w.dir, "videos", "gone.mp4") });
+  const outcome = await w.service.removeDownload(row.id);
+  expect(outcome).toEqual({ kind: "removed" });
+  expect(trash.calls).toEqual([]);
+  expect(w.downloads.get(row.id)).toBeNull();
+});
+
+test("removeDownload keeps the entry when trashing fails", async () => {
+  const w = setup({
+    trashFile: async () => {
+      throw new Error("EXDEV: cross-device link not permitted");
+    },
+  });
+  const { row, file } = seedDone(w, w.eps[0]!.id);
+  await expect(w.service.removeDownload(row.id)).rejects.toThrow("EXDEV");
+  expect(w.downloads.get(row.id)).not.toBeNull();
+  expect(existsSync(file)).toBe(true);
+});
+
+test("removeDownload deletes a queued entry", async () => {
+  const trash = fakeTrash();
+  const w = setup({ trashFile: trash.trashFile });
+  const row = w.downloads.enqueue(w.titleId, w.eps[0]!.id);
+  const outcome = await w.service.removeDownload(row.id);
+  expect(outcome).toEqual({ kind: "removed" });
+  expect(w.downloads.get(row.id)).toBeNull();
+  expect(trash.calls).toEqual([]);
+});
+
+test("removeDownload deletes a failed entry", async () => {
+  const trash = fakeTrash();
+  const w = setup({ trashFile: trash.trashFile });
+  const row = w.downloads.enqueue(w.titleId, w.eps[0]!.id);
+  w.downloads.update(row.id, { status: "failed", error: "HTTP 403" });
+  const outcome = await w.service.removeDownload(row.id);
+  expect(outcome).toEqual({ kind: "removed" });
+  expect(w.downloads.get(row.id)).toBeNull();
+});
+
+test("removeDownload cancels a downloading job and deletes its entry", async () => {
+  const trash = fakeTrash();
+  const w = setup({ behaviorFor: () => ({ totalTicks: 100_000 }), trashFile: trash.trashFile });
+  const id = await w.service.enqueue(w.titleId, w.eps[0]!.id);
+  await waitFor(() => (w.service.liveProgress(id)?.pct ?? 0) > 0);
+  const pid = w.fake.spawns[0]!.pid;
+  const finalPath = w.fake.spawns[0]!.template.replace("%(ext)s", "mp4");
+  writeFileSync(`${finalPath}.part`, new Uint8Array(16));
+  const outcome = await w.service.removeDownload(id);
+  expect(outcome).toEqual({ kind: "removed" });
+  expect(w.fake.signalsFor(pid)).toContain("SIGTERM");
+  expect(w.downloads.get(id)).toBeNull();
+  expect(existsSync(`${finalPath}.part`)).toBe(false);
+});
+
+test("removeDownload trashes the file when the job completes during cancel", async () => {
+  const trash = fakeTrash();
+  const w = setup({
+    behaviorFor: () => ({ totalTicks: 100_000 }),
+    trashFile: trash.trashFile,
+    onSignal: (fake, pid, signal) => {
+      if (signal === "SIGTERM") fake.finishNow(pid);
+    },
+  });
+  const id = await w.service.enqueue(w.titleId, w.eps[0]!.id);
+  await waitFor(() => (w.service.liveProgress(id)?.pct ?? 0) > 0);
+  const outcome = await w.service.removeDownload(id);
+  expect(outcome.kind).toBe("trashed");
+  expect(w.downloads.get(id)).toBeNull();
+  expect(trash.calls).toHaveLength(1);
+  expect(existsSync(trash.calls[0]!)).toBe(false); // renamed into fake trash root
+  expect(existsSync(join(trash.root, basename(trash.calls[0]!)))).toBe(true);
 });

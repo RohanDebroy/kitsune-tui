@@ -14,6 +14,12 @@ import type {
   SettingsRepo,
   TitleRepo,
 } from "@tui-stream/storage";
+import { moveToTrash } from "./trash";
+
+export type RemoveDownloadOutcome =
+  | { kind: "trashed"; path: string }
+  | { kind: "removed" }
+  | { kind: "not-found" };
 import { expandHome } from "./downloadDir";
 
 export interface DownloadLiveProgress {
@@ -124,6 +130,7 @@ export class DownloadService {
   readonly #logDir: string;
   readonly #pollMs: number;
   readonly #concurrency: number;
+  readonly #trashFile: (path: string) => Promise<string>;
 
   readonly #jobs = new Map<number, Job>();
   readonly #live = new Map<number, DownloadLiveProgress>();
@@ -148,6 +155,7 @@ export class DownloadService {
     logDir?: string;
     pollMs?: number;
     concurrency?: number;
+    trashFile?: (path: string) => Promise<string>;
   }) {
     this.#aggregator = deps.aggregator;
     this.#titles = deps.titles;
@@ -180,6 +188,7 @@ export class DownloadService {
     this.#logDir = deps.logDir ?? join(homedir(), ".cache", "tui-stream", "download-logs");
     this.#pollMs = deps.pollMs ?? 250;
     this.#concurrency = deps.concurrency ?? 2;
+    this.#trashFile = deps.trashFile ?? ((p) => moveToTrash(p));
   }
 
   subscribe(cb: Listener): () => void {
@@ -275,6 +284,50 @@ export class DownloadService {
   clearDone(): void {
     this.#downloads.clearDone();
     this.#emit();
+  }
+
+  /**
+   * Remove one download entirely (spec §5): done files go to Trash, in-progress
+   * jobs are cancelled first (a job completing during cancel is then treated as
+   * done), and the DB entry is deleted. Trash failure throws with the entry kept.
+   */
+  async removeDownload(id: number): Promise<RemoveDownloadOutcome> {
+    let row = this.#downloads.get(id);
+    if (!row) return { kind: "not-found" };
+    const job = this.#jobs.get(id);
+    const templateBase = job?.templateBase;
+    if (row.status === "downloading" || row.status === "paused" || (row.status === "queued" && job)) {
+      await this.cancel(id);
+      row = this.#downloads.get(id);
+      if (!row) return { kind: "not-found" };
+      // The monitor returns "cancelled" before its finalize check when the job
+      // was cancelled, so a file completed during cancel never lands as done.
+      // Resolve it directly and treat it as done.
+      if (row.status !== "done" && job) {
+        const dest = this.#resolveFinalFile(job);
+        if (dest && existsSync(dest)) {
+          const trashed = await this.#trashFile(dest);
+          this.#downloads.deleteById(id);
+          this.#emit();
+          return { kind: "trashed", path: trashed };
+        }
+      }
+    }
+    if (row.status === "done") {
+      if (row.path && existsSync(row.path)) {
+        const dest = await this.#trashFile(row.path);
+        this.#downloads.deleteById(id);
+        this.#emit();
+        return { kind: "trashed", path: dest };
+      }
+      this.#downloads.deleteById(id);
+      this.#emit();
+      return { kind: "removed" };
+    }
+    if (templateBase) this.#cleanupPartials(templateBase);
+    this.#downloads.deleteById(id);
+    this.#emit();
+    return { kind: "removed" };
   }
 
   localFileFor(playableId: number): string | null {

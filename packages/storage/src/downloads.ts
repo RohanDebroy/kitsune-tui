@@ -144,6 +144,10 @@ export class DownloadRepo {
     this.db.query("DELETE FROM downloads WHERE status IN ('done', 'cancelled')").run();
   }
 
+  deleteById(id: number): void {
+    this.db.query("DELETE FROM downloads WHERE id = ?").run(id);
+  }
+
   /** Latest row for a playable (any status), or null. */
   activeForPlayable(playableId: number): DownloadRow | null {
     const row = this.db
