@@ -487,6 +487,8 @@ export function HomeScreen(props: {
 export function SearchScreen(props: {
   service: SearchService;
   focused: boolean;
+  /** Clicking the input box re-focuses it (after Esc/drawer blur). */
+  onFocusInput?: () => void;
   onOpen: (titleId: number) => void;
   onPlayNext?: (titleId: number) => void;
   images?: ImageService;
@@ -510,6 +512,11 @@ export function SearchScreen(props: {
     else if (key.name === "down") setSelected((s) => clampSel(s + 1));
     else if (key.name === "pageup") setSelected((s) => clampSel(s - 10));
     else if (key.name === "pagedown") setSelected((s) => clampSel(s + 10));
+    else if ((key.name === "enter" || key.name === "return") && !props.focused) {
+      // Input unfocused (Esc/drawer blur): Enter still opens the selected row.
+      const row = results[selected];
+      if (row) props.onOpen(row.id);
+    }
     else if (key.name === "p" && key.ctrl) {
       const row = results[selected];
       if (row) props.onPlayNext?.(row.id);
@@ -581,6 +588,9 @@ export function SearchScreen(props: {
         borderColor={props.focused ? "#4f8ff7" : "#2a3648"}
         paddingLeft={1}
         paddingRight={1}
+        onMouseDown={(e) => {
+          if (e.button === 0) props.onFocusInput?.();
+        }}
       >
         <text>Search: </text>
         <input

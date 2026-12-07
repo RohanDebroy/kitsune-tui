@@ -1596,3 +1596,135 @@ test("ctrl+c quits while the queue drawer is open", async () => {
     setup.renderer.destroy();
   }
 });
+
+function searchStubServices() {
+  let titles!: TitleRepo;
+  const services = makeServices((db) => {
+    titles = new TitleRepo(db);
+    const playables = new PlayableRepo(db);
+    const t = titles.upsertByProviderRef("lucifer-donghua", { kind: "anime", name: "Queue Head Show", externalId: "https://x/qh/" });
+    playables.replaceForTitle(t.id, "lucifer-donghua", [1, 2, 3].map((n) => ({ externalRef: `https://x/qh/ep-${n}/`, label: String(n), number: n })));
+    const eps = playables.listForTitle(t.id);
+    new PlayQueueRepo(db).save(eps.map((e) => ({ titleId: t.id, playableId: e.id })), 0);
+  });
+  (services as { search: unknown }).search = {
+    search: async () => titles.list(),
+    lastErrors: () => [],
+  };
+  return services;
+}
+
+async function waitSearchResults(setup: Awaited<ReturnType<typeof testRender>>): Promise<string> {
+  const start = Date.now();
+  let frame = "";
+  while (Date.now() - start < 6_000) {
+    await setup.renderOnce();
+    frame = setup.captureCharFrame();
+    if (frame.includes("▶ Queue Head Show")) return frame;
+    await new Promise((r) => setTimeout(r, 120));
+  }
+  return frame;
+}
+
+test("Enter opens result after drawer open/close blurred the search input", async () => {
+  const setup = await testRender(<App services={searchStubServices()} onQuit={() => {}} />, { width: 100, height: 40 });
+  try {
+    await setup.renderOnce();
+    await new Promise((r) => setTimeout(r, 250));
+    setup.mockInput.pressKey("2");
+    await setup.renderOnce();
+    await setup.mockInput.typeText("head");
+    await waitSearchResults(setup);
+    const lines = setup.captureCharFrame().split("\n");
+    const row = lines.findIndex((l) => l.includes("☰ Queue"));
+    setup.mockMouse.click((lines[row] ?? "").indexOf("☰ Queue") + 1, row);
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("✕ Close"); // drawer opened (blurs search)
+    setup.mockInput.pressEscape();
+    await new Promise((r) => setTimeout(r, 80));
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).not.toContain("✕ Close"); // drawer closed
+    setup.mockInput.pressEnter();
+    await new Promise((r) => setTimeout(r, 300));
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("g/G first/last"); // Details opened
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("Enter opens result after Esc blurred the search input", async () => {
+  const setup = await testRender(<App services={searchStubServices()} onQuit={() => {}} />, { width: 100, height: 40 });
+  try {
+    await setup.renderOnce();
+    await new Promise((r) => setTimeout(r, 250));
+    setup.mockInput.pressKey("2");
+    await setup.renderOnce();
+    await setup.mockInput.typeText("head");
+    await waitSearchResults(setup);
+    setup.mockInput.pressEscape(); // back action blurs input (stays on Search: stack empty)
+    await new Promise((r) => setTimeout(r, 80));
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("Search:");
+    setup.mockInput.pressEnter();
+    await new Promise((r) => setTimeout(r, 300));
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("g/G first/last");
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("returning from Details via Esc refocuses the search input (typing resumes)", async () => {
+  const setup = await testRender(<App services={searchStubServices()} onQuit={() => {}} />, { width: 100, height: 40 });
+  try {
+    await setup.renderOnce();
+    await new Promise((r) => setTimeout(r, 250));
+    setup.mockInput.pressKey("2");
+    await setup.renderOnce();
+    await setup.mockInput.typeText("head");
+    await waitSearchResults(setup);
+    setup.mockInput.pressEnter(); // focused submit -> Details
+    await new Promise((r) => setTimeout(r, 300));
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("g/G first/last");
+    setup.mockInput.pressEscape(); // back to Search
+    await new Promise((r) => setTimeout(r, 80));
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("Search:");
+    await setup.mockInput.typeText("x");
+    await new Promise((r) => setTimeout(r, 600));
+    await setup.renderOnce();
+    const searchLine = setup.captureCharFrame().split("\n").find((l) => l.includes("Search:")) ?? "";
+    // Typing resumes (query itself resets on remount — pre-existing behavior).
+    expect(searchLine).toContain("Search: x");
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("clicking the search input re-focuses it after Esc blur", async () => {
+  const setup = await testRender(<App services={searchStubServices()} onQuit={() => {}} />, { width: 100, height: 40 });
+  try {
+    await setup.renderOnce();
+    await new Promise((r) => setTimeout(r, 250));
+    setup.mockInput.pressKey("2");
+    await setup.renderOnce();
+    await setup.mockInput.typeText("head");
+    await waitSearchResults(setup);
+    setup.mockInput.pressEscape();
+    await new Promise((r) => setTimeout(r, 80));
+    await setup.renderOnce();
+    const lines = setup.captureCharFrame().split("\n");
+    const row = lines.findIndex((l) => l.includes("Search:"));
+    setup.mockMouse.click((lines[row] ?? "").indexOf("Search:") + 2, row);
+    await setup.renderOnce();
+    await setup.mockInput.typeText("z");
+    await new Promise((r) => setTimeout(r, 600));
+    await setup.renderOnce();
+    const searchLine = setup.captureCharFrame().split("\n").find((l) => l.includes("Search:")) ?? "";
+    expect(searchLine).toContain("headz");
+  } finally {
+    setup.renderer.destroy();
+  }
+});

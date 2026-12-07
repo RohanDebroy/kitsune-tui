@@ -94,7 +94,8 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
   const closeQueueDrawer = useCallback(() => {
     queueDrawerOpenRef.current = false;
     setQueueDrawerOpen(false);
-  }, []);
+    if (state.screen.name === "search") setSearchFocused(true); // opening blurred search; restore it on close
+  }, [state.screen.name]);
   const handleEditorLockChange = useCallback((locked: boolean) => {
     editorLockedRef.current = locked;
   }, []);
@@ -280,10 +281,13 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
         dispatch({ type: "tab", tab: "search" });
         setSearchFocused(true);
         break;
-      case "back":
+      case "back": {
+        const previous = state.backStack[state.backStack.length - 1];
         dispatch({ type: "back" });
-        setSearchFocused(false);
+        if (previous?.name === "search") setSearchFocused(true); // returning to Search: refocus input
+        else if (screenName === "search") setSearchFocused(false); // leaving Search: blur
         break;
+      }
       case "toggleHelp":
         dispatch({ type: "toggleHelp" });
         break;
@@ -367,6 +371,7 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
           <SearchScreen
             service={props.services.search}
             focused={inputFocused}
+            onFocusInput={() => setSearchFocused(true)}
             onOpen={(titleId) => {
               dispatch({ type: "open", screen: { name: "details", titleId } });
               setSearchFocused(false);
