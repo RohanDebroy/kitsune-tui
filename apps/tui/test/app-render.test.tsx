@@ -1545,3 +1545,54 @@ test("player queue cursor clamps in place when an entry is removed", async () =>
     setup.renderer.destroy();
   }
 });
+
+test("q quits while the queue drawer is open", async () => {
+  const modes: string[] = [];
+  const services = queueSeededServices();
+  const setup = await testRender(<App services={services} onQuit={(m) => modes.push(m)} />, { width: 80, height: 40 });
+  try {
+    await setup.renderOnce();
+    await new Promise((r) => setTimeout(r, 250));
+    setup.mockInput.pressKey("v");
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("✕ Close"); // drawer open
+    setup.mockInput.pressKey("q");
+    await setup.renderOnce();
+    expect(modes).toEqual(["stop"]);
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("ctrl+c quits from Home", async () => {
+  const modes: string[] = [];
+  const services = queueSeededServices();
+  const setup = await testRender(<App services={services} onQuit={(m) => modes.push(m)} />, { width: 80, height: 40 });
+  try {
+    await setup.renderOnce();
+    await new Promise((r) => setTimeout(r, 250));
+    setup.mockInput.pressKey("c", { ctrl: true });
+    await setup.renderOnce();
+    expect(modes).toEqual(["stop"]);
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("ctrl+c quits while the queue drawer is open", async () => {
+  const modes: string[] = [];
+  const services = queueSeededServices();
+  const setup = await testRender(<App services={services} onQuit={(m) => modes.push(m)} />, { width: 80, height: 40 });
+  try {
+    await setup.renderOnce();
+    await new Promise((r) => setTimeout(r, 250));
+    setup.mockInput.pressKey("v");
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("✕ Close");
+    setup.mockInput.pressKey("c", { ctrl: true });
+    await setup.renderOnce();
+    expect(modes).toEqual(["stop"]);
+  } finally {
+    setup.renderer.destroy();
+  }
+});
