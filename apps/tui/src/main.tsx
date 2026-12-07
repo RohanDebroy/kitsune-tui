@@ -142,24 +142,42 @@ export async function runTui(): Promise<void> {
 
     renderer = await createCliRenderer();
     await downloads.reconcileOnStartup().catch(() => {});
+    // One graceful shutdown path for q / ctrl+c (App onQuit) and SIGINT/SIGTERM:
+    // stop downloads + playback (all DB writes) BEFORE the finally-block closes
+    // the DB. A renderer-side SIGINT destroy can land first; awaiting
+    // shutdownPromise after renderer.closed keeps that race safe (no writes
+    // to a closed DB, no orphaned mpv/downloads).
+    let shutdownPromise: Promise<void> | null = null;
+    const gracefulShutdown = (mode: "detach" | "stop"): Promise<void> => {
+      shutdownPromise ??= (async () => {
+        if (mode === "stop") {
+          await downloads.stopAll().catch(() => {});
+        } else {
+          downloads.detachAll();
+        }
+        await playback.stop().catch(() => {});
+        renderer?.destroy();
+      })();
+      return shutdownPromise;
+    };
+    const onSignal = () => {
+      void gracefulShutdown("stop");
+    };
+    process.on("SIGINT", onSignal);
+    process.on("SIGTERM", onSignal);
     const root = createRoot(renderer);
     root.render(
       <App
         services={{ search, settings, shelves, details, playback, downloads, images, home, queueCount: 0, toasts, providerStates, providers, feedCache, pickDirectory }}
         onQuit={(mode) => {
-          void (async () => {
-            if (mode === "stop") {
-              await downloads.stopAll().catch(() => {});
-            } else {
-              downloads.detachAll();
-            }
-            await playback.stop().catch(() => {});
-            renderer?.destroy();
-          })();
+          void gracefulShutdown(mode);
         }}
       />,
     );
     await renderer.closed;
+    await shutdownPromise;
+    process.off("SIGINT", onSignal);
+    process.off("SIGTERM", onSignal);
     await built.fetcher.close?.().catch(() => {});
   } catch (cause) {
     // Startup failures (unopenable DB, unsupported schema, no TTY) get one clean line, not a stack trace.

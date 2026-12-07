@@ -215,6 +215,7 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
 
   useKeyboard((key) => {
     if (editorLockedRef.current) return;
+    if (key.ctrl && key.name === "c") { props.onQuit("stop"); return; }
     if (quitPrompt) {
       if (key.name === "c") props.onQuit("detach");
       else if (key.name === "s") props.onQuit("stop");
@@ -225,7 +226,11 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
       if (key.name === "escape" || key.name === "v") { closeQueueDrawer(); return; }
       if (key.name === "s" && snap.watchedNotice) { void playback.skipWatched(); return; }
       if (key.name === "p" && screenName !== "queue") { void playback.pauseToggle(); return; }
-      return; // freeze App nav; the drawer handles its own keys
+      if (key.name === "q" && !key.ctrl && !key.meta) {
+        // fall through: q quits via keyToAction below (drawer must not trap quit)
+      } else {
+        return; // freeze App nav; the drawer handles its own keys
+      }
     }
     if (state.helpOpen && key.name === "escape") {
       dispatch({ type: "closeHelp" });

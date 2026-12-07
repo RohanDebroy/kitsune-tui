@@ -243,7 +243,7 @@ test("s yields to the watched banner while present (no sub cycle)", async () => 
   }
 });
 
-test("mixed queue header shows Mixed", async () => {
+test("mixed queue shows per-title groups in first-added order", async () => {
   const { props } = spies();
   const setup = await testRender(
     <PlayerScreen
@@ -261,7 +261,11 @@ test("mixed queue header shows Mixed", async () => {
   );
   try {
     await setup.renderOnce();
-    expect(setup.captureCharFrame()).toContain("Mixed");
+    const frame = setup.captureCharFrame();
+    expect(frame).toContain("QUEUE");
+    expect(frame).toContain("The Great Ruler [Da Zhuzai]"); // first-added group…
+    expect(frame).toContain("Renegade Immortal"); // …then the next group
+    expect(frame.indexOf("Renegade Immortal")).toBeGreaterThan(frame.indexOf("The Great Ruler [Da Zhuzai]"));
   } finally {
     setup.renderer.destroy();
   }
@@ -292,18 +296,21 @@ test("QueuePanel renders windowed rows with current/cursor/watched markers", asy
   const entries = [1, 2, 3, 4, 5].map((n) => ({
     playableId: n, titleId: 1, titleName: "Queue Show", label: String(n), watched: n === 5,
   }));
-  const { start, visible } = queueWindow(entries, 4, 3);
-  expect(start).toBe(2);
-  expect(visible.map((e) => e.label)).toEqual(["3", "4", "5"]);
+  const win = queueWindow([0, 1, 2, 3, 4, 5], 4, 3);
+  expect(win.start).toBe(3);
+  expect(win.visible).toEqual([3, 4, 5]);
   const setup = await testRender(
-    <QueuePanel entries={visible} startIndex={start} currentIndex={2} cursor={3} focused
-      mixed={false} title="Queue Show" position="3/5" width={48} showHint />,
+    <QueuePanel entries={entries} currentIndex={2} cursor={3} focused
+      visibleRows={6} width={48} showHint />,
     { width: 60, height: 10 },
   );
   try {
     await setup.renderOnce();
     const frame = setup.captureCharFrame();
-    expect(frame).toContain("QUEUE — Queue Show · 3/5");
+    const header = frame.split("\n").find((l) => l.includes("QUEUE")) ?? "";
+    expect(header).toContain("QUEUE");
+    expect(header).toContain("3/5");
+    expect(frame).toContain("Queue Show"); // group title row
     expect(frame).toContain("▶ EP3"); // current
     expect(frame).toContain("▸ EP4"); // cursor
     expect(frame).toContain("EP5");
@@ -328,7 +335,7 @@ test("QueueDrawer renders header/close chip and cursor starts on current entry",
   try {
     await setup.renderOnce();
     const frame = setup.captureCharFrame();
-    expect(frame).toContain("QUEUE — Queue Show · 2/5");
+    expect(frame).toContain("QUEUE");
     expect(frame).toContain("✕ Close");
     expect(frame).toContain("▶ EP2");
   } finally {
@@ -439,15 +446,39 @@ test("QueueDrawer header keeps the position suffix for long titles", async () =>
   }));
   const { props } = spies();
   const setup = await testRender(
-    <QueueDrawer snap={snap({ queueLength: 52, queueIndex: 4, queueEntries: longEntries })} onClose={() => {}} {...props} />,
+    <QueueDrawer snap={snap({ queueLength: 5, queueIndex: 4, queueEntries: longEntries })} onClose={() => {}} {...props} />,
     { width: 100, height: 20 },
   );
   try {
     await setup.renderOnce();
     const frame = setup.captureCharFrame();
-    const header = frame.split("\n").find((l) => l.includes("QUEUE —")) ?? "";
-    expect(header).toContain("· 5/52");
+    const header = frame.split("\n").find((l) => l.includes("QUEUE")) ?? "";
+    expect(header).toContain("5/5");
     expect(frame).toContain("✕ Close");
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("QueuePanel groups by title in first-added order (interleaved adds regroup)", async () => {
+  const entries = [
+    { playableId: 1, titleId: 1, titleName: "Alpha Show", label: "1", watched: false },
+    { playableId: 2, titleId: 2, titleName: "Beta Show", label: "1", watched: false },
+    { playableId: 3, titleId: 1, titleName: "Alpha Show", label: "2", watched: false },
+  ];
+  const setup = await testRender(
+    <QueuePanel entries={entries} currentIndex={0} cursor={0} focused visibleRows={10} width={44} showHint={false} />,
+    { width: 60, height: 14 },
+  );
+  try {
+    await setup.renderOnce();
+    const frame = setup.captureCharFrame();
+    const alpha = frame.indexOf("Alpha Show");
+    const beta = frame.indexOf("Beta Show");
+    const ep2 = frame.indexOf("EP2");
+    expect(alpha).toBeGreaterThanOrEqual(0);
+    expect(ep2).toBeGreaterThan(alpha); // Alpha's EP2 sits inside the Alpha group…
+    expect(beta).toBeGreaterThan(ep2); // …before the Beta group (first-added order)
   } finally {
     setup.renderer.destroy();
   }

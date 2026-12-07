@@ -50,42 +50,66 @@ export interface QueuePanelEntry {
 }
 
 export interface QueuePanelProps {
+  /** Full queue in playback order; grouping/windowing happen inside. */
   entries: QueuePanelEntry[];
-  startIndex: number;
   currentIndex: number;
   cursor: number;
   focused: boolean;
-  mixed: boolean;
-  title: string;
-  position: string;
+  /** Max display rows (group headers + entries) to show. */
+  visibleRows: number;
   width: number;
   borderColor?: string;
   showHint: boolean;
   headerRight?: ReactNode;
 }
 
+type QueueDisplayRow =
+  | { kind: "header"; title: string }
+  | { kind: "entry"; entry: QueuePanelEntry; queueIndex: number };
+
 export function QueuePanel(props: QueuePanelProps): ReactNode {
-  const headerText = `QUEUE — ${props.title} · ${props.position}`;
-  // With a header chip (drawer), keep the header on one line without losing
-  // the position suffix: truncate the title only (inner width minus chip 9,
-  // spacer 1, and the fixed prefix/suffix).
-  const suffix = ` · ${props.position}`;
-  const displayHeader = props.headerRight
-    ? `QUEUE — ${truncate(props.title, Math.max(2, props.width - 13 - "QUEUE — ".length - suffix.length))}${suffix}`
-    : headerText;
+  // Group by series title in first-added order; entries keep queue order
+  // within their group. Playback order/cursor stay by queue index.
+  const groups = new Map<string, { entry: QueuePanelEntry; queueIndex: number }[]>();
+  props.entries.forEach((entry, idx) => {
+    const group = groups.get(entry.titleName);
+    if (group) group.push({ entry, queueIndex: idx });
+    else groups.set(entry.titleName, [{ entry, queueIndex: idx }]);
+  });
+  const rows: QueueDisplayRow[] = [];
+  for (const [title, groupEntries] of groups) {
+    rows.push({ kind: "header", title });
+    for (const item of groupEntries) {
+      rows.push({ kind: "entry", entry: item.entry, queueIndex: item.queueIndex });
+    }
+  }
+  const cursorRow = Math.max(0, rows.findIndex((r) => r.kind === "entry" && r.queueIndex === props.cursor));
+  const { visible } = queueWindow(rows, cursorRow, Math.max(1, props.visibleRows));
+  const position = props.entries.length > 0 ? `${props.currentIndex + 1}/${props.entries.length}` : "";
   return (
     <box flexDirection="column" width={props.width} border={["left"]} borderStyle="single" borderColor={props.borderColor ?? "#1c2735"} paddingLeft={2}>
       <box flexDirection="row">
-        <text fg="#5b6a7a">{displayHeader}</text>
+        <text fg="#5b6a7a">QUEUE</text>
         <box flexGrow={1} />
+        {position ? <text fg="#5b6a7a">{position} </text> : null}
         {props.headerRight}
       </box>
       <box height={1} />
-      {props.entries.map((e, vi) => {
-        const idx = props.startIndex + vi;
+      {visible.map((row, vi) => {
+        if (row.kind === "header") {
+          return (
+            <box key={`h:${row.title}`} flexDirection="row" width={props.width - 3}>
+              <text fg="#9fb2c8" attributes={createTextAttributes({ bold: true })} wrapMode="none">
+                {truncate(row.title, props.width - 8)}
+              </text>
+            </box>
+          );
+        }
+        const e = row.entry;
+        const idx = row.queueIndex;
         const isCurrent = idx === props.currentIndex;
         const isCursor = props.focused && idx === props.cursor;
-        const label = props.mixed ? `${e.titleName} EP${e.label}` : `EP${e.label}`;
+        const label = `EP${e.label}`;
         return (
           <box key={e.playableId} flexDirection="row" width={props.width - 3} {...(isCurrent ? { backgroundColor: "#1d3350" } : {})}>
             <text fg={isCurrent || isCursor ? "#ffffff" : "#4f8ff7"}>{isCurrent ? "▶ " : isCursor ? "▸ " : "  "}</text>
@@ -131,11 +155,6 @@ export function QueueDrawer(props: QueueDrawerProps): ReactNode {
     setCursor((c) => Math.min(c, Math.max(0, entries.length - 1)));
   }, [entries.length]);
   const drawerW = Math.min(44, Math.max(28, Math.floor(width * 0.38)));
-  const titles = new Set(entries.map((e) => e.titleName));
-  const mixed = titles.size > 1;
-  const queueTitle = mixed ? "Mixed" : (entries[0]?.titleName ?? "");
-  const visibleCount = Math.max(1, height - 12 - extraChrome);
-  const { start, visible } = queueWindow(entries, cursor, visibleCount);
 
   useKeyboard((key) => {
     const name =
@@ -185,9 +204,9 @@ export function QueueDrawer(props: QueueDrawerProps): ReactNode {
   return (
     <box position="absolute" top={0} right={0} bottom={0} width={drawerW} backgroundColor="#0d1420">
       <QueuePanel
-        entries={visible} startIndex={start} currentIndex={snap.queueIndex}
-        cursor={cursor} focused mixed={mixed} title={queueTitle}
-        position={`${snap.queueIndex + 1}/${snap.queueLength}`} width={drawerW}
+        entries={entries} currentIndex={snap.queueIndex}
+        cursor={cursor} focused visibleRows={Math.max(1, height - 12 - extraChrome)}
+        width={drawerW}
         borderColor="#264f78" showHint
         headerRight={
           <box
@@ -340,11 +359,6 @@ export function PlayerScreen(props: PlayerScreenProps): ReactNode {
 
   const queueW = Math.min(44, Math.max(28, Math.floor(width * 0.38)));
   const leftW = Math.max(20, width - 4 - queueW - 1);
-  const titles = new Set(entries.map((e) => e.titleName));
-  const mixed = titles.size > 1;
-  const queueTitle = mixed ? "Mixed" : (entries[0]?.titleName ?? "");
-  const visibleQ = Math.max(1, height - 12 - extraChrome);
-  const { start: qStart, visible: visibleEntries } = queueWindow(entries, queueCursor, visibleQ);
   const seekPrefix = `${statusText} `;
   const seekSuffix = ` ${fmt(snap.timePos)} / ${fmt(snap.duration)}`;
   const seekCells = Math.max(8, leftW - seekPrefix.length - seekSuffix.length - 1); // -1 safety, see MiniPlayer
@@ -376,9 +390,9 @@ export function PlayerScreen(props: PlayerScreenProps): ReactNode {
       </box>
       {showQueue ? (
         <QueuePanel
-          entries={visibleEntries} startIndex={qStart} currentIndex={snap.queueIndex}
-          cursor={queueCursor} focused={queueFocus} mixed={mixed} title={queueTitle}
-          position={`${snap.queueIndex + 1}/${snap.queueLength}`} width={queueW} showHint={queueFocus}
+          entries={entries} currentIndex={snap.queueIndex}
+          cursor={queueCursor} focused={queueFocus} visibleRows={Math.max(1, height - 12 - extraChrome)}
+          width={queueW} showHint={queueFocus}
         />
       ) : null}
     </box>
