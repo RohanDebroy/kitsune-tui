@@ -34,6 +34,67 @@ function seekTrack(frac: number, cells: number): ReactNode {
   );
 }
 
+export function queueWindow<T>(entries: T[], cursor: number, visibleCount: number): { start: number; visible: T[] } {
+  const start = Math.min(
+    Math.max(0, cursor - Math.floor(visibleCount / 2)),
+    Math.max(0, entries.length - visibleCount),
+  );
+  return { start, visible: entries.slice(start, start + visibleCount) };
+}
+
+export interface QueuePanelEntry {
+  playableId: number;
+  titleName: string;
+  label: string;
+  watched: boolean;
+}
+
+export interface QueuePanelProps {
+  entries: QueuePanelEntry[];
+  startIndex: number;
+  currentIndex: number;
+  cursor: number;
+  focused: boolean;
+  mixed: boolean;
+  title: string;
+  position: string;
+  width: number;
+  borderColor?: string;
+  showHint: boolean;
+  headerRight?: ReactNode;
+}
+
+export function QueuePanel(props: QueuePanelProps): ReactNode {
+  return (
+    <box flexDirection="column" width={props.width} border={["left"]} borderStyle="single" borderColor={props.borderColor ?? "#1c2735"} paddingLeft={2}>
+      <box flexDirection="row">
+        <text fg="#5b6a7a">
+          QUEUE — {props.title} · {props.position}
+        </text>
+        <box flexGrow={1} />
+        {props.headerRight}
+      </box>
+      <box height={1} />
+      {props.entries.map((e, vi) => {
+        const idx = props.startIndex + vi;
+        const isCurrent = idx === props.currentIndex;
+        const isCursor = props.focused && idx === props.cursor;
+        const label = props.mixed ? `${e.titleName} EP${e.label}` : `EP${e.label}`;
+        return (
+          <box key={e.playableId} flexDirection="row" width={props.width - 3} {...(isCurrent ? { backgroundColor: "#1d3350" } : {})}>
+            <text fg={isCurrent || isCursor ? "#ffffff" : "#4f8ff7"}>{isCurrent ? "▶ " : isCursor ? "▸ " : "  "}</text>
+            <text wrapMode="none" fg={isCurrent ? "#ffffff" : e.watched ? "#5b6a7a" : "#d6deeb"}>
+              {truncate(label, props.width - 8)}
+            </text>
+            {e.watched ? <text fg="#3fb68b"> ✓</text> : null}
+          </box>
+        );
+      })}
+      {props.showHint ? <text fg="#5b6a7a">enter play · x remove · K/J move · esc back</text> : null}
+    </box>
+  );
+}
+
 export interface PlayerScreenProps {
   snap: PlaybackSnapshot;
   onPause(): void;
@@ -160,11 +221,7 @@ export function PlayerScreen(props: PlayerScreenProps): ReactNode {
   const mixed = titles.size > 1;
   const queueTitle = mixed ? "Mixed" : (entries[0]?.titleName ?? "");
   const visibleQ = Math.max(1, height - 12 - extraChrome);
-  const qStart = Math.min(
-    Math.max(0, queueCursor - Math.floor(visibleQ / 2)),
-    Math.max(0, entries.length - visibleQ),
-  );
-  const visibleEntries = entries.slice(qStart, qStart + visibleQ);
+  const { start: qStart, visible: visibleEntries } = queueWindow(entries, queueCursor, visibleQ);
   const seekPrefix = `${statusText} `;
   const seekSuffix = ` ${fmt(snap.timePos)} / ${fmt(snap.duration)}`;
   const seekCells = Math.max(8, leftW - seekPrefix.length - seekSuffix.length - 1); // -1 safety, see MiniPlayer
@@ -195,28 +252,11 @@ export function PlayerScreen(props: PlayerScreenProps): ReactNode {
         </box>
       </box>
       {showQueue ? (
-        <box flexDirection="column" width={queueW} border={["left"]} borderStyle="single" borderColor="#1c2735" paddingLeft={2}>
-          <text fg="#5b6a7a">
-            QUEUE — {queueTitle} · {snap.queueIndex + 1}/{snap.queueLength}
-          </text>
-          <box height={1} />
-          {visibleEntries.map((e, vi) => {
-            const idx = qStart + vi;
-            const isCurrent = idx === snap.queueIndex;
-            const isCursor = queueFocus && idx === queueCursor;
-            const label = mixed ? `${e.titleName} EP${e.label}` : `EP${e.label}`;
-            return (
-              <box key={e.playableId} flexDirection="row" width={queueW - 3} {...(isCurrent ? { backgroundColor: "#1d3350" } : {})}>
-                <text fg={isCurrent || isCursor ? "#ffffff" : "#4f8ff7"}>{isCurrent ? "▶ " : isCursor ? "▸ " : "  "}</text>
-                <text wrapMode="none" fg={isCurrent ? "#ffffff" : e.watched ? "#5b6a7a" : "#d6deeb"}>
-                  {truncate(label, queueW - 8)}
-                </text>
-                {e.watched ? <text fg="#3fb68b"> ✓</text> : null}
-              </box>
-            );
-          })}
-          {queueFocus ? <text fg="#5b6a7a">enter play · x remove · K/J move · esc back</text> : null}
-        </box>
+        <QueuePanel
+          entries={visibleEntries} startIndex={qStart} currentIndex={snap.queueIndex}
+          cursor={queueCursor} focused={queueFocus} mixed={mixed} title={queueTitle}
+          position={`${snap.queueIndex + 1}/${snap.queueLength}`} width={queueW} showHint={queueFocus}
+        />
       ) : null}
     </box>
   );

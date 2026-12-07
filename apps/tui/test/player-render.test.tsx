@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { testRender } from "@opentui/react/test-utils";
 import type { PlaybackSnapshot } from "../src/services/playback";
-import { MiniPlayer, PlayerScreen, WatchedBanner } from "../src/ui/player";
+import { MiniPlayer, PlayerScreen, QueuePanel, queueWindow, WatchedBanner } from "../src/ui/player";
 
 const snap = (over: Partial<PlaybackSnapshot> = {}): PlaybackSnapshot => ({
   status: "playing",
@@ -283,6 +283,32 @@ test("MiniPlayer ended state shows the play glyph", async () => {
     const frame = setup.captureCharFrame();
     expect(frame).toContain("▶");
     expect(frame).not.toContain("⏸");
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("QueuePanel renders windowed rows with current/cursor/watched markers", async () => {
+  const entries = [1, 2, 3, 4, 5].map((n) => ({
+    playableId: n, titleId: 1, titleName: "Queue Show", label: String(n), watched: n === 5,
+  }));
+  const { start, visible } = queueWindow(entries, 4, 3);
+  expect(start).toBe(2);
+  expect(visible.map((e) => e.label)).toEqual(["3", "4", "5"]);
+  const setup = await testRender(
+    <QueuePanel entries={visible} startIndex={start} currentIndex={2} cursor={3} focused
+      mixed={false} title="Queue Show" position="3/5" width={48} showHint />,
+    { width: 60, height: 10 },
+  );
+  try {
+    await setup.renderOnce();
+    const frame = setup.captureCharFrame();
+    expect(frame).toContain("QUEUE — Queue Show · 3/5");
+    expect(frame).toContain("▶ EP3"); // current
+    expect(frame).toContain("▸ EP4"); // cursor
+    expect(frame).toContain("EP5");
+    expect(frame).toContain("✓"); // watched
+    expect(frame).toContain("enter play · x remove · K/J move · esc back");
   } finally {
     setup.renderer.destroy();
   }
