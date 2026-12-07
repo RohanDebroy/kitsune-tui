@@ -143,6 +143,7 @@ test("MiniPlayer renders title, position, progress and transport glyphs", async 
     expect(rows).toHaveLength(3); // title / transport / seek — poster spans all three
     const seekRow = rows.find((l) => l.includes("●")) ?? "";
     expect(seekRow.indexOf("●")).toBeGreaterThan(6); // seek contained right of the poster, not full-width
+    expect(rows[0]!.indexOf("The Great Ruler")).toBe(10); // left padding 2 + poster 6 + gap 2
   } finally {
     setup.renderer.destroy();
   }

@@ -240,14 +240,15 @@ export function MiniPlayer(props: MiniPlayerProps): ReactNode {
   const frac = snap.duration > 0 ? snap.timePos / snap.duration : 0;
   const times = `${fmt(snap.timePos)} / ${fmt(snap.duration)}`;
   // Seek lives in the right column (row 3 of content): inner width = width -
-  // poster 6 - column paddingLeft 2 - root paddingRight 2; then space + times + 1 safety.
-  const cells = Math.max(8, width - 12 - times.length);
+  // root paddingLeft 2 - poster 6 - column paddingLeft 2 - root paddingRight 2;
+  // then space + times + 1 safety.
+  const cells = Math.max(8, width - 14 - times.length);
   const title = `${snap.titleName ?? ""}${snap.episodeLabel ? ` EP${snap.episodeLabel}` : ""}`;
   const pos = `${snap.queueIndex + 1}/${snap.queueLength}`;
   const glyph = snap.status === "playing" ? "⏸" : snap.status === "starting" ? "…" : "▶";
-  const titleBudget = Math.max(8, width - 21 - pos.length); // poster 6 + pads (2+2) + space 1 + Queue button 9 + 1 safety
+  const titleBudget = Math.max(8, width - 23 - pos.length); // pads (2+2+2) + poster 6 + space 1 + Queue button 9 + 1 safety
   return (
-    <box flexDirection="row" paddingTop={1} paddingBottom={1} paddingRight={2} backgroundColor="#131c29">
+    <box flexDirection="row" paddingTop={1} paddingBottom={1} paddingLeft={2} paddingRight={2} backgroundColor="#131c29">
       {props.images && snap.posterUrl ? (
         <Poster service={props.images} url={snap.posterUrl} width={6} height={3} protocol={props.protocol ?? null} label={snap.episodeLabel ?? ""} />
       ) : (
