@@ -960,3 +960,62 @@ test("settings download directory enter uses the wired native picker", async () 
     setup.renderer.destroy();
   }
 });
+
+test("typing in the settings path editor does not leak App-level keys", async () => {
+  const services = makeServices();
+  const start = join(mkdtempSync(join(tmpdir(), "tui-stream-editor-")), "anime");
+  services.settings.set({ downloadDir: start });
+  const setup = await testRender(<App services={services} onQuit={() => {}} />, { width: 80, height: 40 });
+  try {
+    await setup.renderOnce();
+    await new Promise((r) => setTimeout(r, 250));
+    setup.mockInput.pressKey("4");
+    await setup.renderOnce();
+    for (let i = 0; i < 4; i++) setup.mockInput.pressArrow("down");
+    await setup.renderOnce();
+    setup.mockInput.pressKey("e");
+    await setup.renderOnce();
+    setup.mockInput.typeText("/q1?");
+    await setup.renderOnce();
+    let frame = setup.captureCharFrame();
+    expect(frame).toContain("/q1?"); // typed into the editor draft
+    expect(frame).toContain("PLAYBACK"); // still on Settings (no tab switch / help / quit)
+    expect(frame).not.toContain("Search:");
+    setup.mockInput.pressEnter();
+    await new Promise((r) => setTimeout(r, 80));
+    await setup.renderOnce();
+    expect(services.settings.get().downloadDir).toBe(`${start}/q1?`);
+    frame = setup.captureCharFrame();
+    expect(frame).toContain("PLAYBACK");
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("esc in the settings path editor cancels the edit without leaving Settings", async () => {
+  const services = makeServices();
+  const start = join(mkdtempSync(join(tmpdir(), "tui-stream-editor-")), "anime");
+  services.settings.set({ downloadDir: start });
+  const setup = await testRender(<App services={services} onQuit={() => {}} />, { width: 80, height: 40 });
+  try {
+    await setup.renderOnce();
+    await new Promise((r) => setTimeout(r, 250));
+    setup.mockInput.pressKey("4");
+    await setup.renderOnce();
+    for (let i = 0; i < 4; i++) setup.mockInput.pressArrow("down");
+    await setup.renderOnce();
+    setup.mockInput.pressKey("e");
+    await setup.renderOnce();
+    setup.mockInput.typeText("junk");
+    await setup.renderOnce();
+    setup.mockInput.pressEscape();
+    await new Promise((r) => setTimeout(r, 80)); // lone ESC parses after a short delay
+    await setup.renderOnce();
+    const frame = setup.captureCharFrame();
+    expect(frame).toContain("DOWNLOADS"); // still on Settings
+    expect(frame).not.toContain("folder is created if missing"); // overlay closed
+    expect(services.settings.get().downloadDir).toBe(start);
+  } finally {
+    setup.renderer.destroy();
+  }
+});

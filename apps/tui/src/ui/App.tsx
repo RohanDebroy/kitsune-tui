@@ -1,6 +1,6 @@
 import { createTextAttributes } from "@opentui/core";
 import { useKeyboard } from "@opentui/react";
-import { useEffect, useReducer, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import type { FeedCacheRepo, ProviderStateRepo, Settings, SettingsRepo, ShelfLayoutRepo } from "@tui-stream/storage";
 import { SearchService } from "../services/search";
 import { DetailsService } from "../services/details";
@@ -79,6 +79,12 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
   const [dlRows, setDlRows] = useState<DownloadRow[]>([]);
   const [queueCount, setQueueCount] = useState(props.services.queueCount);
   const [quitPrompt, setQuitPrompt] = useState(false);
+  // Settings path editor / native picker owns the keyboard while open: App-level
+  // keys (tabs, search, help, quit) must not leak through the editor.
+  const editorLockedRef = useRef(false);
+  const handleEditorLockChange = useCallback((locked: boolean) => {
+    editorLockedRef.current = locked;
+  }, []);
   const [snap, setSnap] = useState<PlaybackSnapshot>(() => props.services.playback.snapshot());
   const [appSettings, setAppSettings] = useState<Settings>(() => props.services.settings.get());
   const imageProtocol = protocolForMode(appSettings.imageMode);
@@ -229,6 +235,7 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
   }, [screenName, snap.status, snap.nextPlayable, playback]);
 
   useKeyboard((key) => {
+    if (editorLockedRef.current) return;
     if (quitPrompt) {
       if (key.name === "c") props.onQuit("detach");
       else if (key.name === "s") props.onQuit("stop");
@@ -362,6 +369,7 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
             images={props.services.images}
             feedCache={props.services.feedCache}
             pickDirectory={props.services.pickDirectory}
+            onEditorLockChange={handleEditorLockChange}
             inputLocked={quitPrompt}
             onChanged={(s) => setAppSettings(s)}
           />

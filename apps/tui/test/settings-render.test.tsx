@@ -387,3 +387,57 @@ test("keys are ignored while the native picker is open", async () => {
     setup.renderer.destroy();
   }
 });
+
+test("keys in the same tick as e are gated by the editor", async () => {
+  const s = seeded();
+  const start = join(s.base, "anime");
+  s.settings.set({ downloadDir: start });
+  const setup = await testRender(screen(s), { width: 100, height: 40 });
+  try {
+    await setup.renderOnce();
+    await new Promise((r) => setTimeout(r, 50));
+    await setup.renderOnce();
+    await focusDownloadDir(setup);
+    setup.mockInput.pressKey("e");
+    setup.mockInput.pressArrow("down"); // same tick: must not move focus behind the editor
+    await setup.renderOnce();
+    const frame = setup.captureCharFrame();
+    expect(frame).toContain("folder is created if missing");
+    expect(frame).toContain("▶ Download directory");
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("double-enter in the same tick launches the picker once", async () => {
+  const s = seeded();
+  const start = join(s.base, "anime");
+  s.settings.set({ downloadDir: start });
+  let calls = 0;
+  const setup = await testRender(
+    <SettingsScreen
+      settings={s.settings}
+      shelves={s.shelves}
+      images={s.images}
+      feedCache={s.feedCache}
+      pickDirectory={() => {
+        calls++;
+        return new Promise<null>(() => {});
+      }}
+    />,
+    { width: 100, height: 40 },
+  );
+  try {
+    await setup.renderOnce();
+    await new Promise((r) => setTimeout(r, 50));
+    await setup.renderOnce();
+    await focusDownloadDir(setup);
+    setup.mockInput.pressEnter();
+    setup.mockInput.pressEnter(); // same tick: second enter must hit the picker gate
+    await new Promise((r) => setTimeout(r, 30));
+    await setup.renderOnce();
+    expect(calls).toBe(1);
+  } finally {
+    setup.renderer.destroy();
+  }
+});

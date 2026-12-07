@@ -1020,6 +1020,8 @@ export function SettingsScreen(props: {
   onChanged?: (s: Settings) => void;
   /** Native folder picker (macOS wiring in App); absent = text editor only. */
   pickDirectory?: DirectoryPicker | undefined;
+  /** Fired synchronously when the path editor / native picker opens or closes; App swallows global keys meanwhile. */
+  onEditorLockChange?: (locked: boolean) => void;
   /** True while a modal (quit prompt) owns the keyboard — screen keys are gated off. */
   inputLocked?: boolean;
 }) {
@@ -1038,7 +1040,13 @@ export function SettingsScreen(props: {
     editingRef.current = value;
     setEditingState(value);
   };
-  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerOpen, setPickerOpenState] = useState(false);
+  const pickerOpenRef = useRef(false);
+  const setPickerOpen = (v: boolean) => {
+    pickerOpenRef.current = v;
+    setPickerOpenState(v);
+  };
+  useEffect(() => () => props.onEditorLockChange?.(false), []);
   const { width, height } = useTerminalDimensions();
   const contentW = Math.min(Math.max(20, width - 2), 76);
 
@@ -1105,8 +1113,10 @@ export function SettingsScreen(props: {
     }
   };
 
-  const openEditor = () =>
+  const openEditor = () => {
     setEditing({ draft: values.downloadDir, cursor: values.downloadDir.length, error: null });
+    props.onEditorLockChange?.(true);
+  };
   const persistDir = (path: string) => {
     const next = props.settings.set({ downloadDir: path });
     setValues(next);
@@ -1123,6 +1133,7 @@ export function SettingsScreen(props: {
       openEditor();
       return;
     }
+    props.onEditorLockChange?.(true);
     setPickerOpen(true);
     try {
       const picked = await props.pickDirectory(expandHome(values.downloadDir));
@@ -1130,24 +1141,27 @@ export function SettingsScreen(props: {
       const result = trySaveDir(picked);
       if (!result.ok) setCacheStatus(result.error);
     } catch {
-      openEditor(); // picker unavailable -> text overlay fallback
+      openEditor(); // picker unavailable -> text overlay fallback (re-locks)
     } finally {
       setPickerOpen(false);
+      if (!editingRef.current) props.onEditorLockChange?.(false);
     }
   };
 
   useKeyboard((key) => {
     if (props.inputLocked) return;
-    if (pickerOpen) return; // native dialog owns the keyboard/mouse right now
-    if (editing) {
-      const cur = editingRef.current ?? editing;
+    if (pickerOpenRef.current) return; // native dialog owns the keyboard/mouse right now
+    if (editingRef.current) {
+      const cur = editingRef.current;
       if (key.name === "escape") {
         setEditing(null);
+        props.onEditorLockChange?.(false);
       } else if (key.name === "enter" || key.name === "return") {
         const result = validateDownloadDir(cur.draft);
         if (result.ok) {
           persistDir(result.path);
           setEditing(null);
+          props.onEditorLockChange?.(false);
         } else {
           setEditing({ ...cur, error: result.error });
         }
