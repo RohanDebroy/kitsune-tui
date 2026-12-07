@@ -923,10 +923,13 @@ export function QueueScreen(props: {
           padding={1}
           border
           borderStyle="single"
-          borderColor="#4f8ff7"
-          backgroundColor="#101c2b"
+          borderColor="#e5484d"
+          backgroundColor="#1d1216"
         >
-          <text fg="#ffffff" attributes={createTextAttributes({ bold: true })}>{promptTitle}</text>
+          <box flexDirection="row">
+            <text fg="#ff6b6b">⚠ </text>
+            <text fg="#ffffff" attributes={createTextAttributes({ bold: true })}>{promptTitle}</text>
+          </box>
           {confirmRow.status === "done" && confirmRow.path ? (
             <text wrapMode="none" fg="#d6deeb">
               {truncate(confirmRow.path, confirmW - 4)}
@@ -934,8 +937,8 @@ export function QueueScreen(props: {
           ) : null}
           <box height={1} />
           <box flexDirection="row">
-            <text fg="#7ab3ff" attributes={createTextAttributes({ bold: true })}>[enter]</text>
-            <text fg="#ffffff"> {confirmLabel}</text>
+            <text fg="#ff6b6b" attributes={createTextAttributes({ bold: true })}>[enter]</text>
+            <text fg="#ffd7d7"> {confirmLabel}</text>
             <text>{"   "}</text>
             <text fg="#7ab3ff" attributes={createTextAttributes({ bold: true })}>[esc]</text>
             <text fg="#ffffff"> Cancel</text>
