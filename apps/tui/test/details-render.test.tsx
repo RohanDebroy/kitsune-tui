@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { testRender } from "@opentui/react/test-utils";
 import { Aggregator, Registry, type Provider } from "@tui-stream/core";
-import { openDb, runMigrations, DownloadRepo, PlayableRepo, ProviderRefRepo, TitleRepo, WatchedRepo, } from "@tui-stream/storage";
+import { openDb, runMigrations, DownloadRepo, PlayableRepo, ProgressRepo, ProviderRefRepo, TitleRepo, WatchedRepo, } from "@tui-stream/storage";
 import { DetailsService } from "../src/services/details";
 import { DetailsScreen } from "../src/ui/screens";
 
@@ -50,6 +50,7 @@ function seededService(provider?: Provider): { service: DetailsService; titleId:
     refs,
     playables,
     watched: new WatchedRepo(db),
+    progress: new ProgressRepo(db),
     downloads: new DownloadRepo(db),
   });
   return { service, titleId: title.id, db, playables };
@@ -642,6 +643,54 @@ test("mouse: click focuses chip, click again plays, wheel moves focus", async ()
     await setup.mockMouse.scroll(10, 16, "up"); // wheel up -> ep51
     await setup.renderOnce();
     expect(setup.captureCharFrame()).toContain("▶ 51");
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("w toggles the focused episode watched state", async () => {
+  const { service, titleId } = seededService();
+  const setup = await testRender(<DetailsScreen service={service} titleId={titleId} />, { width: 100, height: 40 });
+  try {
+    await setup.renderOnce();
+    await new Promise((r) => setTimeout(r, 50));
+    await setup.renderOnce();
+    setup.mockInput.pressKey("w");
+    await new Promise((r) => setTimeout(r, 50));
+    await setup.renderOnce();
+    let frame = setup.captureCharFrame();
+    expect(frame).toContain("Marked EP51 watched");
+    expect(frame).toContain("2 episodes · 1 watched · 0 downloaded");
+    setup.mockInput.pressKey("w");
+    await new Promise((r) => setTimeout(r, 50));
+    await setup.renderOnce();
+    frame = setup.captureCharFrame();
+    expect(frame).toContain("Unmarked EP51");
+    expect(frame).toContain("2 episodes · 0 watched · 0 downloaded");
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("w toggles the whole selected set", async () => {
+  const { service, titleId } = seededService();
+  const setup = await testRender(<DetailsScreen service={service} titleId={titleId} />, { width: 100, height: 40 });
+  try {
+    await setup.renderOnce();
+    await new Promise((r) => setTimeout(r, 50));
+    await setup.renderOnce();
+    setup.mockInput.pressKey(" ");
+    await setup.renderOnce();
+    setup.mockInput.pressArrow("right");
+    await setup.renderOnce();
+    setup.mockInput.pressKey(" ");
+    await setup.renderOnce();
+    setup.mockInput.pressKey("w");
+    await new Promise((r) => setTimeout(r, 50));
+    await setup.renderOnce();
+    const frame = setup.captureCharFrame();
+    expect(frame).toContain("Marked 2 episodes watched");
+    expect(frame).toContain("2 episodes · 2 watched · 0 downloaded");
   } finally {
     setup.renderer.destroy();
   }

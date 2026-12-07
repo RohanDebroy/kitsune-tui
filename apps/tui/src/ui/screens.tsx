@@ -1412,6 +1412,37 @@ export function DetailsScreen(props: {
           .catch(() => setToast("Failed to queue downloads"));
       }
     }
+    else if (name === "w") {
+      const targets =
+        activeSelectedIds.length > 0
+          ? activeSelectedIds
+          : playables[effCursor]
+            ? [playables[effCursor]!.id]
+            : [];
+      if (targets.length > 0) {
+        try {
+          const result = props.service.toggleWatched(props.titleId, targets);
+          if (result.count > 0) {
+            const firstLabel = playables.find((e) => e.id === targets[0])?.label ?? "";
+            setToast(
+              result.watched
+                ? result.count === 1
+                  ? `Marked EP${firstLabel} watched`
+                  : `Marked ${result.count} episodes watched`
+                : result.count === 1
+                  ? `Unmarked EP${firstLabel}`
+                  : `Unmarked ${result.count} episodes`,
+            );
+            void props.service
+              .getDetails(props.titleId)
+              .then((v) => setView(v))
+              .catch(() => {});
+          }
+        } catch {
+          setToast("Failed to update watched state");
+        }
+      }
+    }
     else if (key.name === "r") {
       setToast("Refreshing…");
       void (async () => {
