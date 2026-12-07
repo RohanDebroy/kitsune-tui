@@ -46,7 +46,22 @@ export interface MpvHandle {
 }
 
 export interface MpvLauncher {
-  launch(args: { ipcSocket: string; url: string; startSec?: number; title?: string }): Promise<MpvHandle>;
+  launch(args: { ipcSocket: string; url: string; audioUrl?: string; startSec?: number; title?: string }): Promise<MpvHandle>;
+}
+
+/** One playable stream target: a direct media url, optionally with a separate audio url (split bestvideo+bestaudio extractions). */
+export interface ResolvedCandidate {
+  url: string;
+  audioUrl?: string;
+}
+
+interface ResolveCacheEntry {
+  candidates: ResolvedCandidate[];
+  /** True when candidates are yt-dlp-extracted direct urls (mpv needs no extraction). */
+  extracted: boolean;
+  /** Extraction already attempted (and failed) for this cache entry; embed fallback stays. */
+  extractionTried: boolean;
+  resolvedAt: number;
 }
 
 const idleSnapshot = (volume = 100): PlaybackSnapshot => ({
@@ -199,6 +214,8 @@ export interface PlaybackServiceDeps {
   saveIntervalMs?: number;
   startupTimeoutMs?: number;
   localFileFor?: (playableId: number) => string | null;
+  /** Extract direct media urls from a resolved embed url (prefetch path only). Defaults to yt-dlp. */
+  extractDirectUrls?: (url: string) => Promise<ResolvedCandidate[] | null>;
   playQueue?: PlayQueueRepo;
 }
 
@@ -219,8 +236,10 @@ export class PlaybackService {
   readonly #playQueue: PlayQueueRepo | undefined;
   #queue: PlayQueueEntry[] = [];
   #queueIndex = -1;
-  readonly #resolveCache = new Map<number, { urls: string[]; resolvedAt: number }>();
-  readonly #resolveInflight = new Map<number, Promise<string[]>>();
+  readonly #resolveCache = new Map<number, ResolveCacheEntry>();
+  readonly #resolveInflight = new Map<number, Promise<ResolvedCandidate[]>>();
+  readonly #extractInflight = new Set<number>();
+  readonly #extractDirectUrls: (url: string) => Promise<ResolvedCandidate[] | null>;
   /** Opt-in diagnostics file (`TUI_STREAM_DEBUG_LOG`): resolve/prefetch/launch timings. Null = off. */
   readonly #debugLogPath: string | null;
   #navToken = 0;
@@ -257,6 +276,7 @@ export class PlaybackService {
     this.#startupTimeoutMs = deps.startupTimeoutMs ?? 20_000;
     this.#debugLogPath = process.env.TUI_STREAM_DEBUG_LOG || null;
     this.#localFileFor = deps.localFileFor;
+    this.#extractDirectUrls = deps.extractDirectUrls ?? defaultExtractDirectUrls;
     this.#playQueue = deps.playQueue;
     this.#loadQueue();
   }
@@ -637,8 +657,8 @@ export class PlaybackService {
 
     await this.#stopLocked();
 
-    const wasCached = !this.#localFileFor?.(playable.id) && this.#freshCacheUrls(playable.id) !== null;
-    let candidates = await this.#resolveCandidates(titleId, playable).catch(() => [] as string[]);
+    const wasCached = !this.#localFileFor?.(playable.id) && this.#freshCacheEntry(playable.id) !== null;
+    let candidates = await this.#resolveCandidates(titleId, playable).catch(() => [] as ResolvedCandidate[]);
     if (candidates.length === 0) {
       this.#setSnap({ status: "error", error: "No playable sources found", titleId, playableId: playable.id, titleName: title.name, episodeLabel: playable.label });
       return false;
@@ -658,9 +678,9 @@ export class PlaybackService {
     });
 
     for (let attempt = 0; attempt < 2; attempt++) {
-      for (const url of candidates) {
+      for (const cand of candidates) {
         if (gen !== this.#generation) return false;
-        const ok = await this.#tryLaunch(titleId, playable, url, resumeSec, title.name, gen);
+        const ok = await this.#tryLaunch(titleId, playable, cand.url, cand.audioUrl, resumeSec, title.name, gen);
         if (ok) {
           this.#prefetchNeighbors();
           return true;
@@ -668,7 +688,7 @@ export class PlaybackService {
       }
       // Cached signed URLs may have expired: one fresh re-resolve + retry.
       if (attempt === 0 && wasCached) {
-        candidates = await this.#resolveStreamUrls(titleId, playable, true).catch(() => [] as string[]);
+        candidates = await this.#resolveStreamUrls(titleId, playable, true).catch(() => [] as ResolvedCandidate[]);
         if (candidates.length === 0) break;
         continue;
       }
@@ -683,6 +703,7 @@ export class PlaybackService {
     titleId: number,
     playable: PlayableRow,
     url: string,
+    audioUrl: string | undefined,
     resumeSec: number,
     titleName: string,
     gen: number,
@@ -701,6 +722,7 @@ export class PlaybackService {
       handle = await this.#launcher.launch({
         ipcSocket,
         url,
+        ...(audioUrl ? { audioUrl } : {}),
         ...(resumeSec > 0 ? { startSec: resumeSec } : {}),
         title: `${titleName} EP${playable.label}`,
       });
@@ -965,23 +987,23 @@ export class PlaybackService {
     return this.#playables.listForTitle(titleId);
   }
 
-  async #resolveCandidates(titleId: number, playable: PlayableRow): Promise<string[]> {
+  async #resolveCandidates(titleId: number, playable: PlayableRow): Promise<ResolvedCandidate[]> {
     return this.#resolveStreamUrls(titleId, playable, false);
   }
 
-  #freshCacheUrls(playableId: number): string[] | null {
+  #freshCacheEntry(playableId: number): ResolveCacheEntry | null {
     const hit = this.#resolveCache.get(playableId);
     if (!hit) return null;
     if (Date.now() - hit.resolvedAt >= 45 * 60_000) return null;
     // LRU touch
     this.#resolveCache.delete(playableId);
     this.#resolveCache.set(playableId, hit);
-    return hit.urls;
+    return hit;
   }
 
-  #storeResolved(playableId: number, urls: string[]): void {
+  #storeResolved(playableId: number, candidates: ResolvedCandidate[], extracted: boolean): void {
     this.#resolveCache.delete(playableId);
-    this.#resolveCache.set(playableId, { urls, resolvedAt: Date.now() });
+    this.#resolveCache.set(playableId, { candidates, extracted, extractionTried: extracted, resolvedAt: Date.now() });
     while (this.#resolveCache.size > 5) {
       const oldest = this.#resolveCache.keys().next().value!;
       this.#resolveCache.delete(oldest);
@@ -995,14 +1017,14 @@ export class PlaybackService {
     } catch {}
   }
 
-  async #resolveStreamUrls(titleId: number, playable: PlayableRow, forceFresh: boolean): Promise<string[]> {
+  async #resolveStreamUrls(titleId: number, playable: PlayableRow, forceFresh: boolean): Promise<ResolvedCandidate[]> {
     const local = this.#localFileFor?.(playable.id);
-    if (local) return [local];
+    if (local) return [{ url: local }];
     if (!forceFresh) {
-      const cached = this.#freshCacheUrls(playable.id);
+      const cached = this.#freshCacheEntry(playable.id);
       if (cached) {
-        this.#debugLog(`resolve cache-hit playable=${playable.id} urls=${cached.length}`);
-        return cached;
+        this.#debugLog(`resolve cache-hit playable=${playable.id} urls=${cached.candidates.length} extracted=${cached.extracted}`);
+        return cached.candidates;
       }
       const inflight = this.#resolveInflight.get(playable.id);
       if (inflight) {
@@ -1020,14 +1042,14 @@ export class PlaybackService {
     this.#debugLog(`resolve start playable=${playable.id} forceFresh=${forceFresh}`);
     const task = (async () => {
       const streams = await this.#aggregator.resolveFor(ref.provider, playable.externalRef);
-      return streams.map((s) => s.url).filter((u) => u.length > 0);
+      return streams.map((s) => ({ url: s.url })).filter((c) => c.url.length > 0);
     })();
     this.#resolveInflight.set(playable.id, task);
     try {
-      const urls = await task;
-      if (urls.length > 0) this.#storeResolved(playable.id, urls);
-      this.#debugLog(`resolve ok playable=${playable.id} urls=${urls.length} ms=${Date.now() - startedAt}`);
-      return urls;
+      const candidates = await task;
+      if (candidates.length > 0) this.#storeResolved(playable.id, candidates, false);
+      this.#debugLog(`resolve ok playable=${playable.id} urls=${candidates.length} ms=${Date.now() - startedAt}`);
+      return candidates;
     } catch (cause) {
       this.#debugLog(`resolve error playable=${playable.id} ms=${Date.now() - startedAt} ${cause instanceof Error ? cause.message : String(cause)}`);
       throw cause;
@@ -1036,11 +1058,45 @@ export class PlaybackService {
     }
   }
 
-  #prefetchIdle(titleId: number, playable: PlayableRow): void {
-    if (this.#localFileFor?.(playable.id)) return;
-    if (this.#freshCacheUrls(playable.id) || this.#resolveInflight.has(playable.id)) return;
-    this.#debugLog(`prefetch start playable=${playable.id}`);
-    void this.#resolveStreamUrls(titleId, playable, false).catch(() => {});
+  /**
+   * Background warm-up for a queue neighbor. Always page-resolves (cheap,
+   * long-lived embed urls); with `extract`, also runs yt-dlp extraction so
+   * the launch needs no mpv-side extraction. Extraction is only requested
+   * near the need point (≥80% tick) because extracted signed urls expire.
+   * Any failure leaves the embed candidates cached as the fallback.
+   */
+  async #prefetchIdle(titleId: number, playable: PlayableRow, extract: boolean): Promise<void> {
+    try {
+      if (this.#localFileFor?.(playable.id)) return;
+      const entry = this.#freshCacheEntry(playable.id);
+      if (entry?.extracted) return;
+      if (this.#resolveInflight.has(playable.id) || this.#extractInflight.has(playable.id)) return;
+      this.#debugLog(`prefetch start playable=${playable.id} extract=${extract}`);
+      const candidates = await this.#resolveStreamUrls(titleId, playable, false).catch(() => null);
+      if (!candidates?.length || !extract) return;
+      const stored = this.#freshCacheEntry(playable.id);
+      if (!stored || stored.extracted || stored.extractionTried) return;
+      this.#extractInflight.add(playable.id);
+      try {
+        for (const cand of candidates.slice(0, 2)) {
+          const startedAt = Date.now();
+          const direct = await this.#extractDirectUrls(cand.url).catch(() => null);
+          if (direct?.length) {
+            this.#storeResolved(playable.id, direct, true);
+            this.#debugLog(`extract ok playable=${playable.id} ms=${Date.now() - startedAt} audio=${direct[0]?.audioUrl ? "yes" : "no"}`);
+            return;
+          }
+          this.#debugLog(`extract miss playable=${playable.id} ms=${Date.now() - startedAt}`);
+        }
+        const current = this.#resolveCache.get(playable.id);
+        if (current) current.extractionTried = true;
+        this.#debugLog(`extract failed playable=${playable.id} (embed fallback)`);
+      } finally {
+        this.#extractInflight.delete(playable.id);
+      }
+    } catch {
+      // Prefetch is best-effort background work; never surface failures here.
+    }
   }
 
   #prefetchNeighbors(): void {
@@ -1048,16 +1104,16 @@ export class PlaybackService {
       const entry = this.#queue[idx];
       if (!entry) continue;
       const playable = this.#playables.listForTitle(entry.titleId).find((p) => p.id === entry.playableId);
-      if (playable) this.#prefetchIdle(entry.titleId, playable);
+      if (playable) void this.#prefetchIdle(entry.titleId, playable, false);
     }
   }
 
-  #prefetchNextEntry(): void {
+  #prefetchNextEntry(extract = false): void {
     if (!this.#current) return;
     const entry = this.#queue[this.#queueIndex + 1];
     if (!entry) return;
     const playable = this.#playables.listForTitle(entry.titleId).find((p) => p.id === entry.playableId);
-    if (playable) this.#prefetchIdle(entry.titleId, playable);
+    if (playable) void this.#prefetchIdle(entry.titleId, playable, extract);
   }
 
   #resumeSecFor(titleId: number, playableId: number): number {
@@ -1084,11 +1140,13 @@ export class PlaybackService {
       const { duration, timePos } = this.#snap;
       if (duration <= 0) return;
       const pct = (timePos / duration) * 100;
-      if (pct >= 90) {
-        // Retry until cached: #prefetchIdle no-ops while a resolve is fresh or
-        // in flight, so failed attempts retry on the next save tick instead of
-        // being marked done forever (transient challenge/timeout failures).
-        this.#prefetchNextEntry();
+      if (pct >= 80) {
+        // Retry until extracted/cached: #prefetchIdle no-ops while a resolve
+        // is fresh or in flight, so failed attempts retry on the next save
+        // tick instead of being marked done forever (transient challenge /
+        // timeout failures). Extraction (yt-dlp) runs only from this ≥80%
+        // path, close enough to the need point that signed urls stay valid.
+        this.#prefetchNextEntry(true);
       }
       if (pct >= this.#settings.get().watchedAtPct) {
         this.#watched.mark(current.titleId, current.playableId);
@@ -1113,12 +1171,31 @@ export class PlaybackService {
   }
 }
 
+/** Extract direct media urls via yt-dlp (`bv*+ba/b`): one muxed line, or video+audio lines for split formats. */
+async function defaultExtractDirectUrls(url: string): Promise<ResolvedCandidate[] | null> {
+  try {
+    const proc = Bun.spawn(["yt-dlp", "-g", "-f", "bv*+ba/b", "--no-warnings", "--", url], {
+      stdout: "pipe",
+      stderr: "ignore",
+      timeout: 25_000,
+    });
+    const text = await new Response(proc.stdout).text();
+    if ((await proc.exited) !== 0) return null;
+    const lines = text.split("\n").map((s) => s.trim()).filter((s) => s.length > 0);
+    if (lines.length === 0) return null;
+    return lines.length === 1 ? [{ url: lines[0]! }] : [{ url: lines[0]!, audioUrl: lines[1]! }];
+  } catch {
+    return null;
+  }
+}
+
 function defaultLauncher(mpvPath: string): MpvLauncher {
   return {
     async launch(args) {
       const argv = [
         mpvPath,
         `--input-ipc-server=${args.ipcSocket}`,
+        ...(args.audioUrl ? [`--audio-files=${args.audioUrl}`] : []),
         ...(args.startSec !== undefined && args.startSec > 0 ? [`--start=${args.startSec}`] : []),
         ...(args.title ? [`--title=${args.title}`] : []),
         args.url,
