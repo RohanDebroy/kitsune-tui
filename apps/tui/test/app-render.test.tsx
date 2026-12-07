@@ -1280,3 +1280,117 @@ test("queue drawer at 80x24 in-App shows the last entry when browsed to it", asy
     setup.renderer.destroy();
   }
 });
+
+test("same-tick v burst starting from open toggles once per press", async () => {
+  const services = queueSeededServices();
+  const setup = await testRender(<App services={services} onQuit={() => {}} />, { width: 80, height: 40 });
+  try {
+    await setup.renderOnce();
+    await new Promise((r) => setTimeout(r, 250));
+    setup.mockInput.pressKey("v");
+    await new Promise((r) => setTimeout(r, 80));
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("✕ Close"); // open
+    setup.mockInput.pressKey("v");
+    setup.mockInput.pressKey("v");
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("✕ Close"); // close + reopen = open
+    setup.mockInput.pressKey("v");
+    setup.mockInput.pressKey("v");
+    setup.mockInput.pressKey("v");
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).not.toContain("✕ Close"); // odd burst from open = closed
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("clicking Queue chip while settings path editor is open does not open the drawer", async () => {
+  const services = queueSeededServices();
+  const setup = await testRender(<App services={services} onQuit={() => {}} />, { width: 100, height: 40 });
+  try {
+    await setup.renderOnce();
+    await new Promise((r) => setTimeout(r, 250));
+    setup.mockInput.pressKey("4"); // Settings tab
+    await setup.renderOnce();
+    for (let i = 0; i < 4; i++) setup.mockInput.pressArrow("down"); // download-dir row
+    await setup.renderOnce();
+    setup.mockInput.pressKey("e"); // open path editor overlay
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("folder is created if missing"); // editor open
+    const lines = setup.captureCharFrame().split("\n");
+    const row = lines.findIndex((l) => l.includes("☰ Queue"));
+    expect(row).toBeGreaterThanOrEqual(0);
+    setup.mockMouse.click((lines[row] ?? "").indexOf("☰ Queue") + 1, row);
+    await setup.renderOnce();
+    const frame = setup.captureCharFrame();
+    expect(frame).not.toContain("✕ Close"); // drawer did not open
+    expect(frame).toContain("folder is created if missing"); // editor still owns input
+    setup.mockInput.pressEnter(); // editor still responsive: Enter saves/closes overlay
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).not.toContain("folder is created if missing");
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("drawer cursor clamps in place when an earlier entry is removed (no teleport to current)", async () => {
+  type Snap = ReturnType<PlaybackService["snapshot"]>;
+  const mk = (n: number) => ({ titleId: 1, playableId: n, titleName: "Stub Show", label: String(n), watched: false });
+  let current: Snap = {
+    status: "paused", titleId: 1, playableId: 2, titleName: "Stub Show", episodeLabel: "2",
+    timePos: 0, duration: 100, paused: true, volume: 80, subTrack: null, audioTrack: null,
+    error: null, nextPlayable: null, queueLength: 5, queueIndex: 1,
+    queueEntries: [1, 2, 3, 4, 5].map(mk), watchedNotice: null, introEndAt: null,
+  };
+  const listeners = new Set<(s: Snap) => void>();
+  const emit = (s: Snap) => {
+    current = s;
+    for (const cb of listeners) cb(s);
+  };
+  const stub = {
+    snapshot: () => current,
+    subscribe: (cb: (s: Snap) => void) => {
+      listeners.add(cb);
+      cb(current);
+      return () => { listeners.delete(cb); };
+    },
+    pauseToggle: async () => {},
+    nextEpisode: async () => false,
+    previousEpisode: async () => false,
+    skipWatched: async () => {},
+    dismissWatchedNotice: () => {},
+    playQueueIndex: async () => {},
+    removeFromQueue: () => {},
+    moveQueueEntry: () => {},
+    stop: async () => {},
+    seekBy: async () => {},
+    setVolume: async () => {},
+    cycleSub: async () => {},
+    cycleAudio: async () => {},
+    skipIntro: async () => {},
+    playPlayable: async () => true,
+    playNextForTitle: async () => false,
+    isPlayingPlayable: () => false,
+  } as unknown as PlaybackService;
+  const services = makeServices();
+  (services as { playback: PlaybackService }).playback = stub;
+  const setup = await testRender(<App services={services} onQuit={() => {}} />, { width: 100, height: 30 });
+  try {
+    await setup.renderOnce();
+    await new Promise((r) => setTimeout(r, 150));
+    setup.mockInput.pressKey("v");
+    await setup.renderOnce();
+    setup.mockInput.pressArrow("down");
+    setup.mockInput.pressArrow("down");
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("▸ EP4"); // cursor at index 3
+    // Remove EP1 (before both cursor and current): EP2 becomes index 0, queue shrinks.
+    emit({ ...current, queueLength: 4, queueIndex: 0, playableId: 2, episodeLabel: "2", queueEntries: [2, 3, 4, 5].map(mk) });
+    await new Promise((r) => setTimeout(r, 80));
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("▸ EP5"); // cursor clamped numerically (index 3), not teleported to current
+  } finally {
+    setup.renderer.destroy();
+  }
+});

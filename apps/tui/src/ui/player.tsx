@@ -2,7 +2,7 @@
 
 import { createTextAttributes } from "@opentui/core";
 import { useKeyboard, useTerminalDimensions } from "@opentui/react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { PlaybackSnapshot } from "../services/playback";
 import type { ImageProtocolMode, ImageService } from "../services/images";
 import { Poster } from "./poster";
@@ -112,9 +112,20 @@ export function QueueDrawer(props: QueueDrawerProps): ReactNode {
   const extraChrome = useExtraChromeRows();
   const entries = snap.queueEntries ?? [];
   const [cursor, setCursor] = useState(Math.max(0, snap.queueIndex));
+  // Follow the playing *entry* (identity), not its index: removals/moves can
+  // shift queueIndex without changing what's playing, and the cursor must not
+  // teleport then. Length changes only clamp.
+  const currentPlayableId = entries[snap.queueIndex]?.playableId;
+  const prevCurrentIdRef = useRef(currentPlayableId);
   useEffect(() => {
-    setCursor(Math.max(0, Math.min(snap.queueIndex, Math.max(0, entries.length - 1))));
-  }, [snap.queueIndex, entries.length]);
+    if (currentPlayableId !== prevCurrentIdRef.current) {
+      prevCurrentIdRef.current = currentPlayableId;
+      setCursor(Math.max(0, Math.min(snap.queueIndex, Math.max(0, entries.length - 1))));
+    }
+  }, [currentPlayableId, snap.queueIndex, entries.length]);
+  useEffect(() => {
+    setCursor((c) => Math.min(c, Math.max(0, entries.length - 1)));
+  }, [entries.length]);
   const drawerW = Math.min(44, Math.max(28, Math.floor(width * 0.38)));
   const titles = new Set(entries.map((e) => e.titleName));
   const mixed = titles.size > 1;
@@ -127,7 +138,10 @@ export function QueueDrawer(props: QueueDrawerProps): ReactNode {
       key.shift && (key.name === "n" || key.name === "k" || key.name === "j")
         ? key.name.toUpperCase()
         : key.name;
-    if (key.name === "escape" || key.name === "v") {
+    // `v` toggle is owned solely by App's ref-synced gate: handling it here too
+    // would double-close on same-tick bursts (this handler still runs on the
+    // press that reopens, before unmount).
+    if (key.name === "escape") {
       key.stopPropagation();
       props.onClose();
       return;

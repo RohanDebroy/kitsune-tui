@@ -86,10 +86,11 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
   const [queueDrawerOpen, setQueueDrawerOpen] = useState(false);
   const queueDrawerOpenRef = useRef(false);
   const openQueueDrawer = useCallback(() => {
+    if (editorLockedRef.current || quitPrompt) return; // mouse path must respect the editor/quit locks like keyboard `v`
     queueDrawerOpenRef.current = true;
     setQueueDrawerOpen(true);
     setSearchFocused(false);
-  }, []);
+  }, [quitPrompt]);
   const closeQueueDrawer = useCallback(() => {
     queueDrawerOpenRef.current = false;
     setQueueDrawerOpen(false);
