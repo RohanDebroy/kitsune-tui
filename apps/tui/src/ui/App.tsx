@@ -86,11 +86,11 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
   const [queueDrawerOpen, setQueueDrawerOpen] = useState(false);
   const queueDrawerOpenRef = useRef(false);
   const openQueueDrawer = useCallback(() => {
-    if (editorLockedRef.current || quitPrompt) return; // mouse path must respect the editor/quit locks like keyboard `v`
+    if (editorLockedRef.current || quitPrompt || state.helpOpen) return; // mouse path must respect the editor/quit/help locks like keyboard `v`
     queueDrawerOpenRef.current = true;
     setQueueDrawerOpen(true);
     setSearchFocused(false);
-  }, [quitPrompt]);
+  }, [quitPrompt, state.helpOpen]);
   const closeQueueDrawer = useCallback(() => {
     queueDrawerOpenRef.current = false;
     setQueueDrawerOpen(false);
@@ -221,15 +221,15 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
       else if (key.name === "escape") setQuitPrompt(false);
       return;
     }
-    if (state.helpOpen && key.name === "escape") {
-      dispatch({ type: "closeHelp" });
-      return;
-    }
     if (queueDrawerOpenRef.current) {
       if (key.name === "escape" || key.name === "v") { closeQueueDrawer(); return; }
       if (key.name === "s" && snap.watchedNotice) { void playback.skipWatched(); return; }
       if (key.name === "p" && screenName !== "queue") { void playback.pauseToggle(); return; }
       return; // freeze App nav; the drawer handles its own keys
+    }
+    if (state.helpOpen && key.name === "escape") {
+      dispatch({ type: "closeHelp" });
+      return;
     }
     if (snap.watchedNotice && !inputFocused) {
       if (key.name === "s") {

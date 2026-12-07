@@ -403,3 +403,52 @@ test("MiniPlayer Queue chip click fires onQueueToggle", async () => {
     setup.renderer.destroy();
   }
 });
+
+test("MiniPlayer transport glyphs are clickable (prev/pause/next)", async () => {
+  const calls: string[] = [];
+  const setup = await testRender(
+    <MiniPlayer
+      snap={snap({ status: "paused", paused: true, queueLength: 5, queueIndex: 1, queueEntries: FIVE_EPS })}
+      onTogglePause={() => calls.push("pause")}
+      onNext={() => calls.push("next")}
+      onPrev={() => calls.push("prev")}
+      onQueueToggle={() => calls.push("queue")}
+    />,
+    { width: 100, height: 10 },
+  );
+  try {
+    await setup.renderOnce();
+    const lines = setup.captureCharFrame().split("\n");
+    const row = lines.findIndex((l) => l.includes("⏮"));
+    expect(row).toBeGreaterThanOrEqual(0);
+    const line = lines[row] ?? "";
+    const cellX = (idx: number) => line.slice(0, idx).replace(/⏮|⏭|▶|⏸/g, "xx").length;
+    setup.mockMouse.click(cellX(line.indexOf("⏮")), row);
+    setup.mockMouse.click(cellX(line.indexOf("▶")), row);
+    setup.mockMouse.click(cellX(line.indexOf("⏭")), row);
+    await setup.renderOnce();
+    expect(calls).toEqual(["prev", "pause", "next"]);
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("QueueDrawer header keeps the position suffix for long titles", async () => {
+  const longEntries = [1, 2, 3, 4, 5].map((n) => ({
+    playableId: n, titleId: 1, titleName: "The Great Ruler [Da Zhuzai]", label: String(n), watched: false,
+  }));
+  const { props } = spies();
+  const setup = await testRender(
+    <QueueDrawer snap={snap({ queueLength: 52, queueIndex: 4, queueEntries: longEntries })} onClose={() => {}} {...props} />,
+    { width: 100, height: 20 },
+  );
+  try {
+    await setup.renderOnce();
+    const frame = setup.captureCharFrame();
+    const header = frame.split("\n").find((l) => l.includes("QUEUE —")) ?? "";
+    expect(header).toContain("· 5/52");
+    expect(frame).toContain("✕ Close");
+  } finally {
+    setup.renderer.destroy();
+  }
+});

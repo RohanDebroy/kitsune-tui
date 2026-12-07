@@ -66,9 +66,13 @@ export interface QueuePanelProps {
 
 export function QueuePanel(props: QueuePanelProps): ReactNode {
   const headerText = `QUEUE — ${props.title} · ${props.position}`;
-  // With a header chip (drawer), keep the header on one line: truncate to the
-  // inner width minus chip (9) and a minimum spacer (1).
-  const displayHeader = props.headerRight ? truncate(headerText, Math.max(4, props.width - 13)) : headerText;
+  // With a header chip (drawer), keep the header on one line without losing
+  // the position suffix: truncate the title only (inner width minus chip 9,
+  // spacer 1, and the fixed prefix/suffix).
+  const suffix = ` · ${props.position}`;
+  const displayHeader = props.headerRight
+    ? `QUEUE — ${truncate(props.title, Math.max(2, props.width - 13 - "QUEUE — ".length - suffix.length))}${suffix}`
+    : headerText;
   return (
     <box flexDirection="column" width={props.width} border={["left"]} borderStyle="single" borderColor={props.borderColor ?? "#1c2735"} paddingLeft={2}>
       <box flexDirection="row">
@@ -233,9 +237,20 @@ export function PlayerScreen(props: PlayerScreenProps): ReactNode {
   const entries = snap.queueEntries ?? [];
   const showQueue = snap.queueLength > 0;
 
+  // Follow the playing *entry* (identity), not its index — removals/moves can
+  // shift queueIndex without changing what's playing, and the cursor must not
+  // teleport then (same semantics as QueueDrawer). Length changes only clamp.
+  const currentPlayableId = entries[snap.queueIndex]?.playableId;
+  const prevCurrentIdRef = useRef(currentPlayableId);
   useEffect(() => {
-    setQueueCursor(Math.max(0, Math.min(snap.queueIndex, Math.max(0, entries.length - 1))));
-  }, [snap.queueIndex, entries.length]);
+    if (currentPlayableId !== prevCurrentIdRef.current) {
+      prevCurrentIdRef.current = currentPlayableId;
+      setQueueCursor(Math.max(0, Math.min(snap.queueIndex, Math.max(0, entries.length - 1))));
+    }
+  }, [currentPlayableId, snap.queueIndex, entries.length]);
+  useEffect(() => {
+    setQueueCursor((c) => Math.min(c, Math.max(0, entries.length - 1)));
+  }, [entries.length]);
   useEffect(
     () => () => {
       props.onQueueFocusChange?.(false);
@@ -424,13 +439,28 @@ export function MiniPlayer(props: MiniPlayerProps): ReactNode {
         </box>
         <box flexDirection="row">
           <box flexGrow={1} />
-          <box backgroundColor="#1d3350" paddingLeft={2} paddingRight={2}>
+          <box
+            backgroundColor="#1d3350" paddingLeft={2} paddingRight={2}
+            onMouseDown={(e) => {
+              if (e.button === 0) props.onPrev();
+            }}
+          >
             <text fg="#d6deeb">⏮</text>
           </box>
-          <box backgroundColor="#264f78" paddingLeft={2} paddingRight={2} marginLeft={1}>
+          <box
+            backgroundColor="#264f78" paddingLeft={2} paddingRight={2} marginLeft={1}
+            onMouseDown={(e) => {
+              if (e.button === 0) props.onTogglePause();
+            }}
+          >
             <text fg="#ffffff">{glyph}</text>
           </box>
-          <box backgroundColor="#1d3350" paddingLeft={2} paddingRight={2} marginLeft={1}>
+          <box
+            backgroundColor="#1d3350" paddingLeft={2} paddingRight={2} marginLeft={1}
+            onMouseDown={(e) => {
+              if (e.button === 0) props.onNext();
+            }}
+          >
             <text fg="#d6deeb">⏭</text>
           </box>
           <box flexGrow={1} />

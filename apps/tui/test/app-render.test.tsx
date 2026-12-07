@@ -1394,3 +1394,154 @@ test("drawer cursor clamps in place when an earlier entry is removed (no telepor
     setup.renderer.destroy();
   }
 });
+
+test("help and queue drawer do not stack; Esc precedence is drawer-first", async () => {
+  const services = queueSeededServices();
+  const setup = await testRender(<App services={services} onQuit={() => {}} />, { width: 80, height: 40 });
+  try {
+    await setup.renderOnce();
+    await new Promise((r) => setTimeout(r, 250));
+    setup.mockInput.pressKey("?");
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("Quit"); // help open
+    setup.mockInput.pressKey("v");
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).not.toContain("✕ Close"); // drawer blocked under help
+    setup.mockInput.pressEscape();
+    await new Promise((r) => setTimeout(r, 80));
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).not.toContain("Quit"); // help closed
+    setup.mockInput.pressKey("v");
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("✕ Close"); // drawer open
+    setup.mockInput.pressKey("?");
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("✕ Close"); // help blocked under drawer
+    expect(setup.captureCharFrame()).not.toContain("Quit");
+    setup.mockInput.pressEscape();
+    await new Promise((r) => setTimeout(r, 80));
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).not.toContain("✕ Close"); // Esc closed drawer first (help never opened)
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("clicking Queue chip blurs search focus (typing no longer reaches the input)", async () => {
+  const services = queueSeededServices();
+  const setup = await testRender(<App services={services} onQuit={() => {}} />, { width: 100, height: 40 });
+  try {
+    await setup.renderOnce();
+    await new Promise((r) => setTimeout(r, 250));
+    setup.mockInput.pressKey("/");
+    await setup.renderOnce();
+    setup.mockInput.typeText("probe");
+    await setup.renderOnce();
+    const lines = setup.captureCharFrame().split("\n");
+    const row = lines.findIndex((l) => l.includes("☰ Queue"));
+    expect(row).toBeGreaterThanOrEqual(0);
+    setup.mockMouse.click((lines[row] ?? "").indexOf("☰ Queue") + 1, row);
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("✕ Close"); // drawer opened by mouse
+    setup.mockInput.typeText("z");
+    await setup.renderOnce();
+    const searchLine = setup.captureCharFrame().split("\n").find((l) => l.includes("Search:")) ?? "";
+    expect(searchLine).toContain("probe");
+    expect(searchLine).not.toContain("probeZ");
+    expect(searchLine).not.toContain("probez");
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("tab click closes the queue drawer and switches screen", async () => {
+  const services = queueSeededServices();
+  const setup = await testRender(<App services={services} onQuit={() => {}} />, { width: 100, height: 40 });
+  try {
+    await setup.renderOnce();
+    await new Promise((r) => setTimeout(r, 250));
+    setup.mockInput.pressKey("v");
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("✕ Close");
+    const lines = setup.captureCharFrame().split("\n");
+    const row = lines.findIndex((l) => l.includes("Settings"));
+    expect(row).toBeGreaterThanOrEqual(0);
+    setup.mockMouse.click((lines[row] ?? "").indexOf("Settings") + 1, row);
+    await setup.renderOnce();
+    const frame = setup.captureCharFrame();
+    expect(frame).not.toContain("✕ Close");
+    expect(frame).toContain("Download directory");
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("drawer opens over Details and Esc returns to the same Details screen", async () => {
+  const services = makeServices((db) => {
+    const titles = new TitleRepo(db);
+    const playables = new PlayableRepo(db);
+    const t = titles.upsertByProviderRef("lucifer-donghua", { kind: "anime", name: "Queue Head Show", externalId: "https://x/qh/" });
+    playables.replaceForTitle(t.id, "lucifer-donghua", [
+      { externalRef: "https://x/qh/ep-1/", label: "1", number: 1 },
+      { externalRef: "https://x/qh/ep-2/", label: "2", number: 2 },
+      { externalRef: "https://x/qh/ep-3/", label: "3", number: 3 },
+    ]);
+    const eps = playables.listForTitle(t.id);
+    new PlayQueueRepo(db).save(eps.map((e) => ({ titleId: t.id, playableId: e.id })), 0);
+    new ProgressRepo(db).upsert(t.id, eps[0]!.id, 100, 1400);
+  });
+  const setup = await testRender(<App services={services} onQuit={() => {}} />, { width: 100, height: 40 });
+  try {
+    await setup.renderOnce();
+    await new Promise((r) => setTimeout(r, 250));
+    setup.mockInput.pressKey("i"); // open Details for focused card
+    await new Promise((r) => setTimeout(r, 150));
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("g/G first/last"); // Details footer hint
+    setup.mockInput.pressKey("v");
+    await setup.renderOnce();
+    let frame = setup.captureCharFrame();
+    expect(frame).toContain("✕ Close");
+    expect(frame).toContain("g/G first/last"); // Details still mounted underneath
+    setup.mockInput.pressEscape();
+    await new Promise((r) => setTimeout(r, 80));
+    await setup.renderOnce();
+    frame = setup.captureCharFrame();
+    expect(frame).not.toContain("✕ Close");
+    expect(frame).toContain("g/G first/last"); // back on the same Details screen
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("player queue cursor clamps in place when an entry is removed", async () => {
+  const services = makeServices((db) => {
+    const titles = new TitleRepo(db);
+    const playables = new PlayableRepo(db);
+    const t = titles.upsertByProviderRef("lucifer-donghua", { kind: "anime", name: "Queue Head Show", externalId: "https://x/qh/" });
+    playables.replaceForTitle(t.id, "lucifer-donghua",
+      Array.from({ length: 5 }, (_, i) => ({ externalRef: `https://x/qh/ep-${i + 1}/`, label: String(i + 1), number: i + 1 })));
+    const eps = playables.listForTitle(t.id);
+    new ProgressRepo(db).upsert(t.id, eps[1]!.id, 100, 1400); // CW card EP2
+  });
+  const setup = await testRender(<App services={services} onQuit={() => {}} />, { width: 100, height: 40 });
+  try {
+    await setup.renderOnce();
+    await new Promise((r) => setTimeout(r, 250));
+    setup.mockInput.pressEnter(); // play CW EP2 -> player, queue EP1..5 playhead EP2
+    await new Promise((r) => setTimeout(r, 200));
+    await setup.renderOnce();
+    setup.mockInput.pressTab(); // focus queue panel
+    await setup.renderOnce();
+    setup.mockInput.pressArrow("down");
+    setup.mockInput.pressArrow("down");
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("▸ EP4"); // cursor at index 3
+    setup.mockInput.pressKey("x"); // remove EP4
+    await new Promise((r) => setTimeout(r, 80));
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("▸ EP5"); // clamped numerically, not teleported to current EP2
+  } finally {
+    setup.renderer.destroy();
+  }
+});
