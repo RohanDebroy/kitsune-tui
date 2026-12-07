@@ -86,6 +86,10 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
   const handleEditorLockChange = useCallback((locked: boolean) => {
     editorLockedRef.current = locked;
   }, []);
+  const queueFocusRef = useRef(false);
+  const handleQueueFocusChange = useCallback((focused: boolean) => {
+    queueFocusRef.current = focused;
+  }, []);
   const [snap, setSnap] = useState<PlaybackSnapshot>(() => props.services.playback.snapshot());
   const [appSettings, setAppSettings] = useState<Settings>(() => props.services.settings.get());
   const imageProtocol = protocolForMode(appSettings.imageMode);
@@ -211,6 +215,7 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
         return;
       }
     }
+    if (queueFocusRef.current && key.name === "escape") return; // player queue focus consumes esc first
     if (!inputFocused && screenName !== "player") {
       if (key.name === "p" && screenName !== "queue") {
         void playback.pauseToggle();
@@ -384,6 +389,10 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
             onCycleSub={() => void playback.cycleSub()}
             onCycleAudio={() => void playback.cycleAudio()}
             onSkipIntro={() => void playback.skipIntro()}
+            onPlayQueueIndex={(i) => void playback.playQueueIndex(i)}
+            onRemoveQueueEntry={(i) => playback.removeFromQueue(i)}
+            onMoveQueueEntry={(f, t) => playback.moveQueueEntry(f, t)}
+            onQueueFocusChange={handleQueueFocusChange}
             images={props.services.images}
             protocol={imageProtocol}
             inputLocked={quitPrompt}

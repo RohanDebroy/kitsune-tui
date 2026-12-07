@@ -303,7 +303,7 @@ test("EOF does not open an Up Next overlay (queue auto-advance replaced it)", as
   const baseSnap: Snap = {
     status: "idle", titleId: null, playableId: null, titleName: null, episodeLabel: null,
     timePos: 0, duration: 0, paused: false, volume: 80, subTrack: null, audioTrack: null,
-    error: null, nextPlayable: null, queueLength: 0, queueIndex: -1, watchedNotice: null, introEndAt: null,
+    error: null, nextPlayable: null, queueLength: 0, queueIndex: -1, queueEntries: [], watchedNotice: null, introEndAt: null,
   };
   let current: Snap = { ...baseSnap, titleId: 1, playableId: 10, titleName: "Show", episodeLabel: "1" };
   let failPlay = false;

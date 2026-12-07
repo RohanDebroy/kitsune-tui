@@ -34,6 +34,7 @@ export interface PlaybackSnapshot {
   nextPlayable: { playableId: number; label: string; posterUrl: string | null } | null;
   queueLength: number;
   queueIndex: number;
+  queueEntries: { titleId: number; playableId: number; titleName: string; label: string; watched: boolean }[];
   watchedNotice: { playableId: number; label: string } | null;
   introEndAt: number | null;
 }
@@ -63,6 +64,7 @@ const idleSnapshot = (volume = 100): PlaybackSnapshot => ({
   nextPlayable: null,
   queueLength: 0,
   queueIndex: -1,
+  queueEntries: [],
   watchedNotice: null,
   introEndAt: null,
 });
@@ -260,10 +262,26 @@ export class PlaybackService {
   }
 
   snapshot(): PlaybackSnapshot {
+    const byTitle = new Map<number, Map<number, PlayableRow>>();
+    const queueEntries = this.#queue.map((e) => {
+      let m = byTitle.get(e.titleId);
+      if (!m) {
+        m = new Map(this.#playables.listForTitle(e.titleId).map((p) => [p.id, p]));
+        byTitle.set(e.titleId, m);
+      }
+      return {
+        titleId: e.titleId,
+        playableId: e.playableId,
+        titleName: this.#titles.get(e.titleId)?.name ?? "",
+        label: m.get(e.playableId)?.label ?? "",
+        watched: this.#watched.has(e.playableId),
+      };
+    });
     return {
       ...this.#snap,
       nextPlayable: this.#snap.nextPlayable ? { ...this.#snap.nextPlayable } : null,
       watchedNotice: this.#snap.watchedNotice ? { ...this.#snap.watchedNotice } : null,
+      queueEntries,
     };
   }
 
