@@ -1072,3 +1072,19 @@ test("seekTo sends an absolute seek to mpv", async () => {
     await fake.closeAll();
   }
 });
+
+test("clearQueue stops playback, empties queue and persisted state", async () => {
+  const { service, fake, playQueue, titleId, eps } = setup();
+  try {
+    expect(await service.playPlayable(titleId, eps[0]!.id)).toBe(true);
+    await service.clearQueue();
+    const snap = service.snapshot();
+    expect(snap.queueLength).toBe(0);
+    expect(snap.status).toBe("idle");
+    expect(playQueue.load()).toEqual({ entries: [], currentIndex: 0 });
+    expect(fake.liveHandles).toBe(0);
+  } finally {
+    await service.stop().catch(() => {});
+    await fake.closeAll();
+  }
+});

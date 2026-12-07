@@ -186,15 +186,15 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
     if (s.error) toastsService.push("error", s.error);
   };
   const handlePlay = async (titleId: number, playableId: number) => {
-    // Open the player even on failure: it renders the snapshot error (mpv missing, no sources…).
+    // Play in place: playback starts on the current screen (mini-bar shows
+    // status; errors surface as toasts). The full Player opens only via the
+    // mini-bar title/poster or drawer Tab.
     const ok = await playback.playPlayable(titleId, playableId);
     toastIfPlayFailed(ok);
-    openPlayer();
   };
   const handlePlayNext = async (titleId: number) => {
     const ok = await playback.playNextForTitle(titleId);
     toastIfPlayFailed(ok);
-    openPlayer();
   };
   const handlePlayCard = async (card: ShelfCard) => {
     const ok =
@@ -202,7 +202,6 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
         ? await playback.playPlayable(card.titleId, card.playableId)
         : await playback.playNextForTitle(card.titleId);
     toastIfPlayFailed(ok);
-    openPlayer();
   };
   // Player auto-exit: external mpv exit (idle) or caught-up EOF (ended, no next).
   useEffect(() => {
@@ -431,6 +430,7 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
             onSkipIntro={() => void playback.skipIntro()}
             onPlayQueueIndex={(i) => void playback.playQueueIndex(i)}
             onRemoveQueueEntry={(i) => playback.removeFromQueue(i)}
+            onClearQueue={() => void playback.clearQueue()}
             onMoveQueueEntry={(f, t) => playback.moveQueueEntry(f, t)}
             onQueueFocusChange={handleQueueFocusChange}
             images={props.services.images}
@@ -442,6 +442,11 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
           <QueueDrawer
             snap={snap}
             onClose={closeQueueDrawer}
+            onOpenPlayer={() => {
+              closeQueueDrawer();
+              openPlayer();
+            }}
+            onClearQueue={() => void playback.clearQueue()}
             onPlayQueueIndex={(i) => void playback.playQueueIndex(i)}
             onRemoveQueueEntry={(i) => playback.removeFromQueue(i)}
             onMoveQueueEntry={(f, t) => playback.moveQueueEntry(f, t)}
@@ -467,6 +472,7 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
             else openQueueDrawer();
           }}
           onSeekTo={(sec) => void playback.seekTo(sec)}
+          onOpenPlayer={openPlayer}
           images={props.services.images}
           protocol={imageProtocol}
         />

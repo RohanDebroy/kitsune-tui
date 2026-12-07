@@ -44,6 +44,8 @@ function spies() {
       onPlayQueueIndex: (i: number) => calls.push(`playq:${i}`),
       onRemoveQueueEntry: (i: number) => calls.push(`removeq:${i}`),
       onMoveQueueEntry: (f: number, t: number) => calls.push(`moveq:${f}:${t}`),
+      onClearQueue: () => calls.push("clearq"),
+      onOpenPlayer: () => calls.push("openplayer"),
     },
   };
 }
@@ -126,7 +128,7 @@ test("MiniPlayer renders title, position, progress and transport glyphs", async 
       onTogglePause={() => {}}
       onNext={() => {}}
       onPrev={() => {}}
-      onQueueToggle={() => {}} onSeekTo={() => {}}
+      onQueueToggle={() => {}} onSeekTo={() => {}} onOpenPlayer={() => {}}
     />,
     { width: 100, height: 10 },
   );
@@ -151,7 +153,7 @@ test("MiniPlayer renders title, position, progress and transport glyphs", async 
 
 test("MiniPlayer renders nothing when the queue is empty", async () => {
   const setup = await testRender(
-    <MiniPlayer snap={snap({ queueLength: 0, queueIndex: -1 })} onTogglePause={() => {}} onNext={() => {}} onPrev={() => {}} onQueueToggle={() => {}} onSeekTo={() => {}} />,
+    <MiniPlayer snap={snap({ queueLength: 0, queueIndex: -1 })} onTogglePause={() => {}} onNext={() => {}} onPrev={() => {}} onQueueToggle={() => {}} onSeekTo={() => {}} onOpenPlayer={() => {}} />,
     { width: 100, height: 10 },
   );
   try {
@@ -278,7 +280,7 @@ test("MiniPlayer ended state shows the play glyph", async () => {
       onTogglePause={() => {}}
       onNext={() => {}}
       onPrev={() => {}}
-      onQueueToggle={() => {}} onSeekTo={() => {}}
+      onQueueToggle={() => {}} onSeekTo={() => {}} onOpenPlayer={() => {}}
     />,
     { width: 100, height: 10 },
   );
@@ -396,7 +398,7 @@ test("QueueDrawer ✕ chip click closes", async () => {
 test("MiniPlayer Queue chip click fires onQueueToggle", async () => {
   let toggled = 0;
   const setup = await testRender(
-    <MiniPlayer snap={drawerSnap()} onTogglePause={() => {}} onNext={() => {}} onPrev={() => {}} onQueueToggle={() => { toggled++; }} onSeekTo={() => {}} />,
+    <MiniPlayer snap={drawerSnap()} onTogglePause={() => {}} onNext={() => {}} onPrev={() => {}} onQueueToggle={() => { toggled++; }} onSeekTo={() => {}} onOpenPlayer={() => {}} />,
     { width: 100, height: 10 },
   );
   try {
@@ -419,7 +421,7 @@ test("MiniPlayer transport glyphs are clickable (prev/pause/next)", async () => 
       onTogglePause={() => calls.push("pause")}
       onNext={() => calls.push("next")}
       onPrev={() => calls.push("prev")}
-      onQueueToggle={() => calls.push("queue")} onSeekTo={() => calls.push("seekto")}
+      onQueueToggle={() => calls.push("queue")} onSeekTo={() => calls.push("seekto")} onOpenPlayer={() => calls.push("openplayer")}
     />,
     { width: 100, height: 10 },
   );
@@ -490,7 +492,7 @@ test("MiniPlayer seek track click seeks to the clicked fraction", async () => {
     <MiniPlayer
       snap={snap({ queueLength: 5, queueIndex: 1, queueEntries: FIVE_EPS })}
       onTogglePause={() => {}} onNext={() => {}} onPrev={() => {}} onQueueToggle={() => {}}
-      onSeekTo={(sec) => seeks.push(sec)}
+      onSeekTo={(sec) => seeks.push(sec)} onOpenPlayer={() => {}}
     />,
     { width: 100, height: 10 },
   );
@@ -516,7 +518,7 @@ test("MiniPlayer seek track drag scrubs to the release position", async () => {
     <MiniPlayer
       snap={snap({ queueLength: 5, queueIndex: 1, queueEntries: FIVE_EPS })}
       onTogglePause={() => {}} onNext={() => {}} onPrev={() => {}} onQueueToggle={() => {}}
-      onSeekTo={(sec) => seeks.push(sec)}
+      onSeekTo={(sec) => seeks.push(sec)} onOpenPlayer={() => {}}
     />,
     { width: 100, height: 10 },
   );
@@ -529,6 +531,53 @@ test("MiniPlayer seek track drag scrubs to the release position", async () => {
     await setup.renderOnce();
     expect(seeks.length).toBeGreaterThanOrEqual(1);
     expect(seeks[seeks.length - 1]).toBe(Math.round((64 / 73) * 1200));
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("QueueDrawer C asks confirmation; Esc cancels, Enter clears", async () => {
+  const { calls, props } = spies();
+  const setup = await testRender(
+    <QueueDrawer snap={drawerSnap()} onClose={() => calls.push("close")} {...props} />,
+    { width: 100, height: 20 },
+  );
+  try {
+    await setup.renderOnce();
+    setup.mockInput.pressKey("C");
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("Clear ALL");
+    expect(calls).not.toContain("clearq");
+    setup.mockInput.pressEscape();
+    await new Promise((r) => setTimeout(r, 80));
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).not.toContain("Clear ALL");
+    expect(calls).not.toContain("clearq");
+    expect(setup.captureCharFrame()).toContain("✕ Close"); // drawer still open
+    setup.mockInput.pressKey("C");
+    await setup.renderOnce();
+    setup.mockInput.pressEnter();
+    await setup.renderOnce();
+    expect(calls).toContain("clearq");
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("player queue focus C asks confirmation; Enter clears the queue", async () => {
+  const { calls, props } = spies();
+  const setup = await testRender(<PlayerScreen snap={queueSnap()} {...props} />, { width: 110, height: 30 });
+  try {
+    await setup.renderOnce();
+    setup.mockInput.pressTab(); // focus queue panel
+    await setup.renderOnce();
+    setup.mockInput.pressKey("C");
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("Clear ALL");
+    expect(calls).not.toContain("clearq");
+    setup.mockInput.pressEnter();
+    await setup.renderOnce();
+    expect(calls).toContain("clearq");
   } finally {
     setup.renderer.destroy();
   }

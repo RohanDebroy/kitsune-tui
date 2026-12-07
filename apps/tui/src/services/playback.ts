@@ -555,6 +555,18 @@ export class PlaybackService {
     this.#prefetchNextEntry();
   }
 
+  /** Empty the whole play queue and stop playback (mini-bar hides itself). */
+  async clearQueue(): Promise<void> {
+    ++this.#navToken; // invalidate any pending auto-advance
+    return this.#enqueue(async () => {
+      await this.#stopLocked();
+      this.#queue = [];
+      this.#queueIndex = -1;
+      this.#playQueue?.clear();
+      this.#syncQueueSnap();
+    });
+  }
+
   /** Skip the watched entry the auto-advance notice is about: play the next unwatched entry, if any. */
   async skipWatched(): Promise<boolean> {
     const gen = this.#generation;

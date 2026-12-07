@@ -60,6 +60,7 @@ export interface QueuePanelProps {
   width: number;
   borderColor?: string;
   showHint: boolean;
+  hintText?: string;
   headerRight?: ReactNode;
 }
 
@@ -120,7 +121,7 @@ export function QueuePanel(props: QueuePanelProps): ReactNode {
           </box>
         );
       })}
-      {props.showHint ? <text fg="#5b6a7a">enter play · x remove · K/J move · esc back</text> : null}
+      {props.showHint ? <text fg="#5b6a7a">{props.hintText ?? "enter play · x remove · K/J move · esc back"}</text> : null}
     </box>
   );
 }
@@ -128,6 +129,8 @@ export function QueuePanel(props: QueuePanelProps): ReactNode {
 export interface QueueDrawerProps {
   snap: PlaybackSnapshot;
   onClose(): void;
+  onOpenPlayer(): void;
+  onClearQueue(): void;
   onPlayQueueIndex(index: number): void;
   onRemoveQueueEntry(index: number): void;
   onMoveQueueEntry(from: number, to: number): void;
@@ -140,6 +143,7 @@ export function QueueDrawer(props: QueueDrawerProps): ReactNode {
   const extraChrome = useExtraChromeRows();
   const entries = snap.queueEntries ?? [];
   const [cursor, setCursor] = useState(Math.max(0, snap.queueIndex));
+  const [confirmClear, setConfirmClear] = useState(false);
   // Follow the playing *entry* (identity), not its index: removals/moves can
   // shift queueIndex without changing what's playing, and the cursor must not
   // teleport then. Length changes only clamp.
@@ -161,12 +165,30 @@ export function QueueDrawer(props: QueueDrawerProps): ReactNode {
       key.shift && (key.name === "n" || key.name === "k" || key.name === "j")
         ? key.name.toUpperCase()
         : key.name;
+    if (confirmClear) {
+      if (key.name === "enter" || key.name === "return") {
+        setConfirmClear(false);
+        props.onClearQueue();
+      } else if (key.name === "escape") {
+        setConfirmClear(false);
+      }
+      return;
+    }
+    if (key.shift && key.name === "c") {
+      setConfirmClear(true);
+      return;
+    }
     // `v` toggle is owned solely by App's ref-synced gate: handling it here too
     // would double-close on same-tick bursts (this handler still runs on the
     // press that reopens, before unmount).
     if (key.name === "escape") {
       key.stopPropagation();
       props.onClose();
+      return;
+    }
+    if (key.name === "tab") {
+      key.stopPropagation();
+      props.onOpenPlayer(); // App closes the drawer, then opens the full Player
       return;
     }
     if (name === "n" || name === "N") {
@@ -207,7 +229,7 @@ export function QueueDrawer(props: QueueDrawerProps): ReactNode {
         entries={entries} currentIndex={snap.queueIndex}
         cursor={cursor} focused visibleRows={Math.max(1, height - 12 - extraChrome)}
         width={drawerW}
-        borderColor="#264f78" showHint
+        borderColor="#264f78" showHint hintText={confirmClear ? "Clear ALL episodes? enter confirm · esc cancel" : "enter play · tab expand · x remove · K/J move · C clear · esc back"}
         headerRight={
           <box
             flexShrink={0}
@@ -238,6 +260,7 @@ export interface PlayerScreenProps {
   onSkipIntro(): void;
   onPlayQueueIndex?(index: number): void;
   onRemoveQueueEntry?(index: number): void;
+  onClearQueue?(): void;
   onMoveQueueEntry(from: number, to: number): void;
   /** Fired synchronously when queue-panel focus toggles; App swallows esc-back meanwhile. */
   onQueueFocusChange?(focused: boolean): void;
@@ -252,6 +275,7 @@ export function PlayerScreen(props: PlayerScreenProps): ReactNode {
   const { width, height } = useTerminalDimensions();
   const extraChrome = useExtraChromeRows();
   const [queueFocus, setQueueFocus] = useState(false);
+  const [confirmClearQueue, setConfirmClearQueue] = useState(false);
   const [queueCursor, setQueueCursor] = useState(Math.max(0, snap.queueIndex));
   const entries = snap.queueEntries ?? [];
   const showQueue = snap.queueLength > 0;
@@ -290,6 +314,19 @@ export function PlayerScreen(props: PlayerScreenProps): ReactNode {
         ? key.name.toUpperCase()
         : key.name;
     if (queueFocus) {
+      if (confirmClearQueue) {
+        if (key.name === "enter" || key.name === "return") {
+          setConfirmClearQueue(false);
+          props.onClearQueue?.();
+        } else if (key.name === "escape") {
+          setConfirmClearQueue(false);
+        }
+        return;
+      }
+      if (key.shift && key.name === "c") {
+        setConfirmClearQueue(true);
+        return;
+      }
       if (key.name === "escape") {
         key.stopPropagation();
         toggleQueueFocus(false);
@@ -392,7 +429,7 @@ export function PlayerScreen(props: PlayerScreenProps): ReactNode {
         <QueuePanel
           entries={entries} currentIndex={snap.queueIndex}
           cursor={queueCursor} focused={queueFocus} visibleRows={Math.max(1, height - 12 - extraChrome)}
-          width={queueW} showHint={queueFocus}
+          width={queueW} showHint={queueFocus} hintText={confirmClearQueue ? "Clear ALL episodes? enter confirm · esc cancel" : "enter play · x remove · K/J move · C clear · esc back"}
         />
       ) : null}
     </box>
@@ -406,6 +443,7 @@ export interface MiniPlayerProps {
   onPrev(): void;
   onQueueToggle(): void;
   onSeekTo(sec: number): void;
+  onOpenPlayer(): void;
   images?: ImageService;
   protocol?: ImageProtocolMode;
 }
@@ -434,18 +472,30 @@ export function MiniPlayer(props: MiniPlayerProps): ReactNode {
   };
   return (
     <box flexDirection="row" paddingTop={1} paddingBottom={1} paddingLeft={2} paddingRight={2} backgroundColor="#131c29">
-      {props.images && snap.posterUrl ? (
-        <Poster service={props.images} url={snap.posterUrl} width={6} height={3} protocol={props.protocol ?? null} label={snap.episodeLabel ?? ""} />
-      ) : (
-        <box width={6} height={3} backgroundColor="#5e2438" justifyContent="center" alignItems="center">
-          <text fg="#ffffff" attributes={createTextAttributes({ bold: true })}>{`EP${snap.episodeLabel ?? ""}`}</text>
-        </box>
-      )}
+      <box
+        onMouseDown={(e) => {
+          if (e.button === 0) props.onOpenPlayer();
+        }}
+      >
+        {props.images && snap.posterUrl ? (
+          <Poster service={props.images} url={snap.posterUrl} width={6} height={3} protocol={props.protocol ?? null} label={snap.episodeLabel ?? ""} />
+        ) : (
+          <box width={6} height={3} backgroundColor="#5e2438" justifyContent="center" alignItems="center">
+            <text fg="#ffffff" attributes={createTextAttributes({ bold: true })}>{`EP${snap.episodeLabel ?? ""}`}</text>
+          </box>
+        )}
+      </box>
       <box flexDirection="column" flexGrow={1} paddingLeft={2}>
         <box flexDirection="row" alignItems="center">
-          <text wrapMode="none" fg="#ffffff" attributes={createTextAttributes({ bold: true })}>
-            {truncate(title, titleBudget)}
-          </text>
+          <box
+            onMouseDown={(e) => {
+              if (e.button === 0) props.onOpenPlayer();
+            }}
+          >
+            <text wrapMode="none" fg="#ffffff" attributes={createTextAttributes({ bold: true })}>
+              {truncate(title, titleBudget)}
+            </text>
+          </box>
           <text fg="#5b6a7a"> {pos}</text>
           <box flexGrow={1} />
           <box

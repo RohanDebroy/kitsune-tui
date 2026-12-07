@@ -262,15 +262,17 @@ test("search flow: typing a query then Enter opens details with episode rows", a
     await setup.renderOnce();
     expect(setup.captureCharFrame()).toContain("52"); // episode 52 row (verbatim subtilte URL episode)
 
-    // Enter on the first episode opens the Player screen (fake mpv via injected launcher).
+    // Enter plays in place: Details stays mounted and the mini-bar appears (no Player navigation).
     setup.mockInput.pressEnter();
     for (let i = 0; i < 25; i++) {
       await new Promise((r) => setTimeout(r, 120));
       await setup.renderOnce();
       frame = setup.captureCharFrame();
-      if (frame.includes("Playing")) break;
+      if (frame.includes("☰ Queue")) break;
     }
-    expect(frame).toContain("Playing");
+    expect(frame).toContain("g/G first/last"); // still on Details
+    expect(frame).toContain("☰ Queue"); // mini-bar shows the playing queue
+    expect(frame).not.toContain("Vol"); // full Player did NOT open
   } finally {
     setup.renderer.destroy();
   }
@@ -326,7 +328,7 @@ test("EOF does not open an Up Next overlay (queue auto-advance replaced it)", as
         emit({ ...baseSnap, titleId, playableId, titleName: "Show", episodeLabel: "2", status: "error", error: "No playable sources found" });
         return false;
       }
-      emit({ ...baseSnap, titleId, playableId, titleName: "Show", episodeLabel: "1", status: "playing" });
+      emit({ ...baseSnap, titleId, playableId, titleName: "Show", episodeLabel: "1", status: "playing", queueLength: 52, queueIndex: 0 });
       return true;
     },
     playNextForTitle: async () => true,
@@ -396,7 +398,17 @@ test("EOF does not open an Up Next overlay (queue auto-advance replaced it)", as
     setup.mockInput.pressEnter(); // -> details
     await new Promise((r) => setTimeout(r, 800));
     await setup.renderOnce();
-    setup.mockInput.pressEnter(); // -> play (stub emits "playing") -> Player screen
+    setup.mockInput.pressEnter(); // -> play in place (stub emits "playing"); Details stays mounted
+    await new Promise((r) => setTimeout(r, 200));
+    await setup.renderOnce();
+    // Open the full Player via the mini-bar title to observe EOF state there.
+    const miniLines = setup.captureCharFrame().split("\n");
+    let miniRow = -1;
+    for (let i = miniLines.length - 1; i >= 0; i--) {
+      if ((miniLines[i] ?? "").includes("Show EP")) { miniRow = i; break; }
+    }
+    expect(miniRow).toBeGreaterThanOrEqual(0);
+    setup.mockMouse.click((miniLines[miniRow] ?? "").indexOf("Show EP") + 2, miniRow);
     await new Promise((r) => setTimeout(r, 200));
     await setup.renderOnce();
     expect(setup.captureCharFrame()).toContain("Playing");
@@ -1202,7 +1214,7 @@ test("80x24 with mini-bar visible keeps focused settings row visible", async () 
   }
 });
 
-test("v after play-open collapses once; v opens drawer; play reopens player once (no stack pollution)", async () => {
+test("play stays in place; mini title opens player; v collapses; single esc leaves (no stack pollution)", async () => {
   const services = makeServices((db) => {
     const titles = new TitleRepo(db);
     const playables = new PlayableRepo(db);
@@ -1217,35 +1229,51 @@ test("v after play-open collapses once; v opens drawer; play reopens player once
     new ProgressRepo(db).upsert(t.id, eps[0]!.id, 100, 1400); // Continue Watching card
   });
   const setup = await testRender(<App services={services} onQuit={() => {}} />, { width: 80, height: 40 });
+  const clickMiniTitle = async () => {
+    const lines = setup.captureCharFrame().split("\n");
+    let row = -1;
+    for (let i = lines.length - 1; i >= 0; i--) {
+      if ((lines[i] ?? "").includes("Queue Head Show EP1")) { row = i; break; }
+    }
+    expect(row).toBeGreaterThanOrEqual(0);
+    setup.mockMouse.click((lines[row] ?? "").indexOf("Queue Head Show EP1") + 2, row);
+    await new Promise((r) => setTimeout(r, 80));
+    await setup.renderOnce();
+  };
   try {
     await setup.renderOnce();
     await new Promise((r) => setTimeout(r, 250));
-    setup.mockInput.pressEnter(); // play CW card -> openPlayer
+    setup.mockInput.pressEnter(); // play CW card: stays in place (Home + mini-bar)
     await new Promise((r) => setTimeout(r, 200));
     await setup.renderOnce();
-    expect(setup.captureCharFrame()).toContain("Vol"); // full player open via play
+    let frame = setup.captureCharFrame();
+    expect(frame).not.toContain("Vol"); // full Player did NOT open
+    expect(frame).toContain("Continue Watching"); // still on Home
+    expect(frame).toContain("1/3"); // mini-bar present
+    await clickMiniTitle();
+    expect(setup.captureCharFrame()).toContain("Vol"); // mini title click opens the Player
     setup.mockInput.pressKey("v");
     await new Promise((r) => setTimeout(r, 80));
     await setup.renderOnce();
-    expect(setup.captureCharFrame()).not.toContain("Vol"); // collapsed to browsing
-    expect(setup.captureCharFrame()).toContain("1/3"); // mini-bar still visible
+    frame = setup.captureCharFrame();
+    expect(frame).not.toContain("Vol"); // collapsed to browsing
+    expect(frame).toContain("1/3"); // mini-bar still visible
     setup.mockInput.pressKey("v");
     await new Promise((r) => setTimeout(r, 80));
     await setup.renderOnce();
     expect(setup.captureCharFrame()).toContain("✕ Close"); // v from browsing opens the drawer (not the player)
     expect(setup.captureCharFrame()).not.toContain("Vol");
-    setup.mockInput.pressKey("v");
+    setup.mockInput.pressTab(); // Tab in drawer expands to the full Player
     await new Promise((r) => setTimeout(r, 80));
     await setup.renderOnce();
-    expect(setup.captureCharFrame()).not.toContain("✕ Close"); // drawer closed again
-    setup.mockInput.pressEnter(); // play CW card reopens the player exactly once
-    await new Promise((r) => setTimeout(r, 200));
-    await setup.renderOnce();
-    expect(setup.captureCharFrame()).toContain("Vol"); // reopened exactly once
+    frame = setup.captureCharFrame();
+    expect(frame).toContain("Vol");
+    expect(frame).not.toContain("✕ Close");
     setup.mockInput.pressEscape();
     await new Promise((r) => setTimeout(r, 80));
     await setup.renderOnce();
     expect(setup.captureCharFrame()).not.toContain("Vol"); // single esc leaves (no stacked player frames)
+    expect(setup.captureCharFrame()).toContain("Continue Watching");
   } finally {
     setup.renderer.destroy();
   }
@@ -1528,8 +1556,14 @@ test("player queue cursor clamps in place when an entry is removed", async () =>
   try {
     await setup.renderOnce();
     await new Promise((r) => setTimeout(r, 250));
-    setup.mockInput.pressEnter(); // play CW EP2 -> player, queue EP1..5 playhead EP2
+    setup.mockInput.pressEnter(); // play CW EP2 in place, queue EP1..5 playhead EP2
     await new Promise((r) => setTimeout(r, 200));
+    await setup.renderOnce();
+    setup.mockInput.pressKey("v"); // queue drawer
+    await new Promise((r) => setTimeout(r, 80));
+    await setup.renderOnce();
+    setup.mockInput.pressTab(); // expand drawer -> full Player
+    await new Promise((r) => setTimeout(r, 80));
     await setup.renderOnce();
     setup.mockInput.pressTab(); // focus queue panel
     await setup.renderOnce();
@@ -1724,6 +1758,30 @@ test("clicking the search input re-focuses it after Esc blur", async () => {
     await setup.renderOnce();
     const searchLine = setup.captureCharFrame().split("\n").find((l) => l.includes("Search:")) ?? "";
     expect(searchLine).toContain("headz");
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("drawer C + Enter clears the queue and the mini-bar disappears", async () => {
+  const services = queueSeededServices();
+  const setup = await testRender(<App services={services} onQuit={() => {}} />, { width: 100, height: 40 });
+  try {
+    await setup.renderOnce();
+    await new Promise((r) => setTimeout(r, 250));
+    setup.mockInput.pressKey("v");
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("✕ Close");
+    setup.mockInput.pressKey("C");
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("Clear ALL");
+    setup.mockInput.pressEnter();
+    await new Promise((r) => setTimeout(r, 300));
+    await setup.renderOnce();
+    const frame = setup.captureCharFrame();
+    expect(frame).not.toContain("✕ Close"); // drawer auto-closed (queue empty)
+    expect(frame).not.toContain("☰ Queue"); // mini-bar gone
+    expect(services.playback.snapshot().queueLength).toBe(0);
   } finally {
     setup.renderer.destroy();
   }
