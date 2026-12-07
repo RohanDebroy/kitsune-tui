@@ -216,6 +216,9 @@ export class PlaybackService {
   readonly #playQueue: PlayQueueRepo | undefined;
   #queue: PlayQueueEntry[] = [];
   #queueIndex = -1;
+  readonly #resolveCache = new Map<number, { urls: string[]; resolvedAt: number }>();
+  readonly #resolveInflight = new Map<number, Promise<string[]>>();
+  readonly #prefetched90 = new Set<number>();
 
   #snap: PlaybackSnapshot = idleSnapshot();
   readonly #listeners = new Set<(s: PlaybackSnapshot) => void>();
@@ -439,6 +442,7 @@ export class PlaybackService {
       if (this.#queueIndex < 0) this.#queueIndex = 0;
       this.#persistQueue();
       this.#syncQueueSnap();
+      this.#prefetchNextEntry();
     }
     return added;
   }
@@ -452,6 +456,7 @@ export class PlaybackService {
     else if (index === this.#queueIndex) this.#queueIndex = Math.min(index, this.#queue.length - 1);
     this.#persistQueue();
     this.#syncQueueSnap();
+    this.#prefetchNextEntry();
     if (removingPlaying) void this.stop().catch(() => {});
   }
 
@@ -464,6 +469,7 @@ export class PlaybackService {
     else if (to <= this.#queueIndex && this.#queueIndex < from) this.#queueIndex++;
     this.#persistQueue();
     this.#syncQueueSnap();
+    this.#prefetchNextEntry();
   }
 
   /** Skip the watched entry the auto-advance notice is about: play the next unwatched entry, if any. */
@@ -548,7 +554,8 @@ export class PlaybackService {
 
     await this.#stopLocked();
 
-    const candidates = await this.#resolveCandidates(titleId, playable).catch(() => [] as string[]);
+    const wasCached = !this.#localFileFor?.(playable.id) && this.#freshCacheUrls(playable.id) !== null;
+    let candidates = await this.#resolveCandidates(titleId, playable).catch(() => [] as string[]);
     if (candidates.length === 0) {
       this.#setSnap({ status: "error", error: "No playable sources found", titleId, playableId: playable.id, titleName: title.name, episodeLabel: playable.label });
       return false;
@@ -567,10 +574,22 @@ export class PlaybackService {
       error: null,
     });
 
-    for (const url of candidates) {
-      if (gen !== this.#generation) return false;
-      const ok = await this.#tryLaunch(titleId, playable, url, resumeSec, title.name, gen);
-      if (ok) return true;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      for (const url of candidates) {
+        if (gen !== this.#generation) return false;
+        const ok = await this.#tryLaunch(titleId, playable, url, resumeSec, title.name, gen);
+        if (ok) {
+          this.#prefetchNeighbors();
+          return true;
+        }
+      }
+      // Cached signed URLs may have expired: one fresh re-resolve + retry.
+      if (attempt === 0 && wasCached) {
+        candidates = await this.#resolveStreamUrls(titleId, playable, true).catch(() => [] as string[]);
+        if (candidates.length === 0) break;
+        continue;
+      }
+      break;
     }
 
     this.#setSnap({ status: "error", error: "Could not start playback — all sources failed" });
@@ -849,13 +868,76 @@ export class PlaybackService {
     return this.#playables.listForTitle(titleId);
   }
 
-  async #resolveCandidates(titleId: number, playable: PlayableRow): Promise<string[]> {    const local = this.#localFileFor?.(playable.id);
+  async #resolveCandidates(titleId: number, playable: PlayableRow): Promise<string[]> {
+    return this.#resolveStreamUrls(titleId, playable, false);
+  }
+
+  #freshCacheUrls(playableId: number): string[] | null {
+    const hit = this.#resolveCache.get(playableId);
+    if (!hit) return null;
+    if (Date.now() - hit.resolvedAt >= 45 * 60_000) return null;
+    // LRU touch
+    this.#resolveCache.delete(playableId);
+    this.#resolveCache.set(playableId, hit);
+    return hit.urls;
+  }
+
+  #storeResolved(playableId: number, urls: string[]): void {
+    this.#resolveCache.delete(playableId);
+    this.#resolveCache.set(playableId, { urls, resolvedAt: Date.now() });
+    while (this.#resolveCache.size > 5) {
+      const oldest = this.#resolveCache.keys().next().value!;
+      this.#resolveCache.delete(oldest);
+    }
+  }
+
+  async #resolveStreamUrls(titleId: number, playable: PlayableRow, forceFresh: boolean): Promise<string[]> {
+    const local = this.#localFileFor?.(playable.id);
     if (local) return [local];
+    if (!forceFresh) {
+      const cached = this.#freshCacheUrls(playable.id);
+      if (cached) return cached;
+      const inflight = this.#resolveInflight.get(playable.id);
+      if (inflight) return inflight;
+    }
     const refs = this.#refs.listForTitle(titleId);
     const ref = refs.find((r) => r.manual) ?? refs[0];
     if (!ref) return [];
-    const streams = await this.#aggregator.resolveFor(ref.provider, playable.externalRef);
-    return streams.map((s) => s.url).filter((u) => u.length > 0);
+    const task = (async () => {
+      const streams = await this.#aggregator.resolveFor(ref.provider, playable.externalRef);
+      return streams.map((s) => s.url).filter((u) => u.length > 0);
+    })();
+    this.#resolveInflight.set(playable.id, task);
+    try {
+      const urls = await task;
+      if (urls.length > 0) this.#storeResolved(playable.id, urls);
+      return urls;
+    } finally {
+      if (this.#resolveInflight.get(playable.id) === task) this.#resolveInflight.delete(playable.id);
+    }
+  }
+
+  #prefetchIdle(titleId: number, playable: PlayableRow): void {
+    if (this.#localFileFor?.(playable.id)) return;
+    if (this.#freshCacheUrls(playable.id) || this.#resolveInflight.has(playable.id)) return;
+    void this.#resolveStreamUrls(titleId, playable, false).catch(() => {});
+  }
+
+  #prefetchNeighbors(): void {
+    for (const idx of [this.#queueIndex - 1, this.#queueIndex + 1]) {
+      const entry = this.#queue[idx];
+      if (!entry) continue;
+      const playable = this.#playables.listForTitle(entry.titleId).find((p) => p.id === entry.playableId);
+      if (playable) this.#prefetchIdle(entry.titleId, playable);
+    }
+  }
+
+  #prefetchNextEntry(): void {
+    if (!this.#current) return;
+    const entry = this.#queue[this.#queueIndex + 1];
+    if (!entry) return;
+    const playable = this.#playables.listForTitle(entry.titleId).find((p) => p.id === entry.playableId);
+    if (playable) this.#prefetchIdle(entry.titleId, playable);
   }
 
   #resumeSecFor(titleId: number, playableId: number): number {
@@ -882,6 +964,10 @@ export class PlaybackService {
       const { duration, timePos } = this.#snap;
       if (duration <= 0) return;
       const pct = (timePos / duration) * 100;
+      if (pct >= 90 && !this.#prefetched90.has(current.playableId)) {
+        this.#prefetched90.add(current.playableId);
+        this.#prefetchNextEntry();
+      }
       if (pct >= this.#settings.get().watchedAtPct) {
         this.#watched.mark(current.titleId, current.playableId);
         this.#progress.deleteForPlayable(current.playableId);

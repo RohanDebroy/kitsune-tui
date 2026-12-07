@@ -1,11 +1,12 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Aggregator, Registry, type Provider } from "@tui-stream/core";
 import {
   openDb,
   runMigrations,
+  DownloadRepo,
   PlayableRepo,
   PlayQueueRepo,
   ProgressRepo,
@@ -59,17 +60,21 @@ function setup(opts?: {
     ]);
   }
   const eps = playables.listForTitle(title.id);
+  const resolveCalls: string[] = [];
+  const downloadsRepo = new DownloadRepo(db);
 
   const provider: Provider = {
     id: "lucifer-donghua",
     name: "Lucifer Donghua",
     kinds: new Set(["anime"]),
     capabilities: new Set(["RESOLVE", "DETAILS", "PLAYABLES"]),
-    resolve: async (ref: string) =>
-      (opts?.candidates ?? ["https://dm/embed/1", "https://dm/embed/2"]).map((url) => ({
+    resolve: async (ref: string) => {
+      resolveCalls.push(ref);
+      return (opts?.candidates ?? ["https://dm/embed/1", "https://dm/embed/2"]).map((url) => ({
         provider: "dailymotion",
         url: url.endsWith("1") && ref.includes("ep-1") ? url : url,
-      })),
+      }));
+    },
     details: async (ref: string) => ({ kind: "anime", name: "Play Show", externalId: ref }),
     playables: async () => [
       { externalRef: "https://x/ep-1/", label: "1", number: 1 },
@@ -89,13 +94,17 @@ function setup(opts?: {
     watched,
     playQueue,
     settings,
+    localFileFor: (playableId) => {
+      const p = downloadsRepo.donePathForPlayable(playableId);
+      return p && existsSync(p) ? p : null;
+    },
     launcher: fake.launcher,
     mpvAvailable: opts?.mpvAvailable ?? true,
     socketPath: () => join(dir, `mpv-${socketCounter++}.sock`),
     saveIntervalMs: 40,
     startupTimeoutMs: 2_000,
   });
-  return { service, fake, progress, watched, playQueue, aggregator, titles, refs, playablesRepo: playables, settings, db, titleId: title.id, eps };
+  return { service, fake, progress, watched, playQueue, downloadsRepo, resolveCalls, aggregator, titles, refs, playablesRepo: playables, settings, db, dir, titleId: title.id, eps };
 }
 
 test("play launches mpv, confirms file-loaded, commands reach fake (pause/seek/volume/sub)", async () => {
@@ -745,5 +754,88 @@ test("manual next racing auto-advance does not double-launch or skip", async () 
   } finally {
     await service.stop().catch(() => {});
     await fake.closeAll();
+  }
+});
+
+// --- Resolve cache + prefetch ---
+
+test("second play of the same episode hits the resolve cache", async () => {
+  const { service, fake, resolveCalls, titleId, eps } = setup();
+  try {
+    expect(await service.playPlayable(titleId, eps[0]!.id)).toBe(true);
+    await service.stop();
+    expect(await service.playPlayable(titleId, eps[0]!.id)).toBe(true);
+    expect(resolveCalls.filter((r) => r.includes("ep-1")).length).toBe(1);
+  } finally {
+    await service.stop().catch(() => {});
+    await fake.closeAll();
+  }
+});
+
+test("prefetch resolves next and previous after launch without extra plays", async () => {
+  const { service, fake, resolveCalls, titleId, eps } = setup();
+  try {
+    expect(await service.playPlayable(titleId, eps[1]!.id)).toBe(true);
+    await waitFor(
+      () =>
+        resolveCalls.filter((r) => r.includes("ep-1")).length === 1 &&
+        resolveCalls.filter((r) => r.includes("ep-3")).length === 1,
+    );
+    expect(fake.launches.length).toBe(1); // prefetch never launches mpv
+  } finally {
+    await service.stop().catch(() => {});
+    await fake.closeAll();
+  }
+});
+
+test("90% tick does not re-resolve the already-prefetched next episode", async () => {
+  const { service, fake, resolveCalls, titleId, eps } = setup();
+  try {
+    expect(await service.playPlayable(titleId, eps[1]!.id)).toBe(true);
+    await waitFor(() => resolveCalls.filter((r) => r.includes("ep-3")).length === 1);
+    fake.lastServer().emitTimePos(1150); // ~96% of 1200sx1.2? duration default check below scales via snap
+    await sleep(200);
+    fake.lastServer().emitTimePos(1180);
+    await sleep(200);
+    expect(resolveCalls.filter((r) => r.includes("ep-3")).length).toBe(1);
+  } finally {
+    await service.stop().catch(() => {});
+    await fake.closeAll();
+  }
+});
+
+test("cached URL launch failure re-resolves fresh and succeeds", async () => {
+  const { service, fake, resolveCalls, titleId, eps } = setup({
+    behaviorFor: (i) => (i < 4 ? "error-early" : "ok"),
+  });
+  try {
+    // First play: both candidates exit early → false (urls now cached).
+    expect(await service.playPlayable(titleId, eps[0]!.id)).toBe(false);
+    // Second play: cached candidates fail again, then one fresh re-resolve retries and succeeds.
+    expect(await service.playPlayable(titleId, eps[0]!.id)).toBe(true);
+    expect(resolveCalls.filter((r) => r.includes("ep-1")).length).toBe(2);
+    expect(fake.launches.length).toBe(5); // 2 + 2 cached + 1 fresh-ok
+  } finally {
+    await service.stop().catch(() => {});
+    await fake.closeAll();
+  }
+});
+
+test("local downloaded file bypasses resolve entirely", async () => {
+  const w = setup();
+  try {
+    const row = w.downloadsRepo.enqueue(w.titleId, w.eps[0]!.id);
+    const dir = join(w.dir ?? "", "videos");
+    const { mkdirSync, writeFileSync } = await import("node:fs");
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, "Download Show EP1.mp4");
+    writeFileSync(file, "video");
+    w.downloadsRepo.update(row.id, { status: "done", path: file });
+    expect(await w.service.playPlayable(w.titleId, w.eps[0]!.id)).toBe(true);
+    expect(w.fake.launches[0]?.url).toBe(file);
+    expect(w.resolveCalls.filter((r) => r.includes("ep-1")).length).toBe(0);
+  } finally {
+    await w.service.stop().catch(() => {});
+    await w.fake.closeAll();
   }
 });
