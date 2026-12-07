@@ -2,7 +2,7 @@
 
 import { createTextAttributes } from "@opentui/core";
 import { useKeyboard, useTerminalDimensions } from "@opentui/react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { PlaybackSnapshot } from "../services/playback";
 import type { ImageProtocolMode, ImageService } from "../services/images";
 import { Poster } from "./poster";
@@ -31,6 +31,179 @@ function seekTrack(frac: number, cells: number): ReactNode {
       <text fg="#ffffff">●</text>
       <text fg="#2a3648">{"─".repeat(Math.max(0, cells - f - 1))}</text>
     </>
+  );
+}
+
+export function queueWindow<T>(entries: T[], cursor: number, visibleCount: number): { start: number; visible: T[] } {
+  const start = Math.min(
+    Math.max(0, cursor - Math.floor(visibleCount / 2)),
+    Math.max(0, entries.length - visibleCount),
+  );
+  return { start, visible: entries.slice(start, start + visibleCount) };
+}
+
+export interface QueuePanelEntry {
+  playableId: number;
+  titleName: string;
+  label: string;
+  watched: boolean;
+}
+
+export interface QueuePanelProps {
+  entries: QueuePanelEntry[];
+  startIndex: number;
+  currentIndex: number;
+  cursor: number;
+  focused: boolean;
+  mixed: boolean;
+  title: string;
+  position: string;
+  width: number;
+  borderColor?: string;
+  showHint: boolean;
+  headerRight?: ReactNode;
+}
+
+export function QueuePanel(props: QueuePanelProps): ReactNode {
+  const headerText = `QUEUE — ${props.title} · ${props.position}`;
+  // With a header chip (drawer), keep the header on one line without losing
+  // the position suffix: truncate the title only (inner width minus chip 9,
+  // spacer 1, and the fixed prefix/suffix).
+  const suffix = ` · ${props.position}`;
+  const displayHeader = props.headerRight
+    ? `QUEUE — ${truncate(props.title, Math.max(2, props.width - 13 - "QUEUE — ".length - suffix.length))}${suffix}`
+    : headerText;
+  return (
+    <box flexDirection="column" width={props.width} border={["left"]} borderStyle="single" borderColor={props.borderColor ?? "#1c2735"} paddingLeft={2}>
+      <box flexDirection="row">
+        <text fg="#5b6a7a">{displayHeader}</text>
+        <box flexGrow={1} />
+        {props.headerRight}
+      </box>
+      <box height={1} />
+      {props.entries.map((e, vi) => {
+        const idx = props.startIndex + vi;
+        const isCurrent = idx === props.currentIndex;
+        const isCursor = props.focused && idx === props.cursor;
+        const label = props.mixed ? `${e.titleName} EP${e.label}` : `EP${e.label}`;
+        return (
+          <box key={e.playableId} flexDirection="row" width={props.width - 3} {...(isCurrent ? { backgroundColor: "#1d3350" } : {})}>
+            <text fg={isCurrent || isCursor ? "#ffffff" : "#4f8ff7"}>{isCurrent ? "▶ " : isCursor ? "▸ " : "  "}</text>
+            <text wrapMode="none" fg={isCurrent ? "#ffffff" : e.watched ? "#5b6a7a" : "#d6deeb"}>
+              {truncate(label, props.width - 8)}
+            </text>
+            {e.watched ? <text fg="#3fb68b"> ✓</text> : null}
+          </box>
+        );
+      })}
+      {props.showHint ? <text fg="#5b6a7a">enter play · x remove · K/J move · esc back</text> : null}
+    </box>
+  );
+}
+
+export interface QueueDrawerProps {
+  snap: PlaybackSnapshot;
+  onClose(): void;
+  onPlayQueueIndex(index: number): void;
+  onRemoveQueueEntry(index: number): void;
+  onMoveQueueEntry(from: number, to: number): void;
+}
+
+/** Right-side queue overlay (spec 2026-12-07-queue-drawer): always-focused queue list over the current screen. */
+export function QueueDrawer(props: QueueDrawerProps): ReactNode {
+  const { snap } = props;
+  const { width, height } = useTerminalDimensions();
+  const extraChrome = useExtraChromeRows();
+  const entries = snap.queueEntries ?? [];
+  const [cursor, setCursor] = useState(Math.max(0, snap.queueIndex));
+  // Follow the playing *entry* (identity), not its index: removals/moves can
+  // shift queueIndex without changing what's playing, and the cursor must not
+  // teleport then. Length changes only clamp.
+  const currentPlayableId = entries[snap.queueIndex]?.playableId;
+  const prevCurrentIdRef = useRef(currentPlayableId);
+  useEffect(() => {
+    if (currentPlayableId !== prevCurrentIdRef.current) {
+      prevCurrentIdRef.current = currentPlayableId;
+      setCursor(Math.max(0, Math.min(snap.queueIndex, Math.max(0, entries.length - 1))));
+    }
+  }, [currentPlayableId, snap.queueIndex, entries.length]);
+  useEffect(() => {
+    setCursor((c) => Math.min(c, Math.max(0, entries.length - 1)));
+  }, [entries.length]);
+  const drawerW = Math.min(44, Math.max(28, Math.floor(width * 0.38)));
+  const titles = new Set(entries.map((e) => e.titleName));
+  const mixed = titles.size > 1;
+  const queueTitle = mixed ? "Mixed" : (entries[0]?.titleName ?? "");
+  const visibleCount = Math.max(1, height - 12 - extraChrome);
+  const { start, visible } = queueWindow(entries, cursor, visibleCount);
+
+  useKeyboard((key) => {
+    const name =
+      key.shift && (key.name === "n" || key.name === "k" || key.name === "j")
+        ? key.name.toUpperCase()
+        : key.name;
+    // `v` toggle is owned solely by App's ref-synced gate: handling it here too
+    // would double-close on same-tick bursts (this handler still runs on the
+    // press that reopens, before unmount).
+    if (key.name === "escape") {
+      key.stopPropagation();
+      props.onClose();
+      return;
+    }
+    if (name === "n" || name === "N") {
+      key.stopPropagation(); // swallowed: global transport is inert while the drawer owns keys
+      return;
+    }
+    if (name === "up" || name === "k") {
+      setCursor((c) => Math.max(0, c - 1));
+      return;
+    }
+    if (name === "down" || name === "j") {
+      setCursor((c) => Math.min(Math.max(0, entries.length - 1), c + 1));
+      return;
+    }
+    if (key.name === "enter" || key.name === "return") {
+      props.onPlayQueueIndex(cursor); // play-and-stay: drawer remains open
+      return;
+    }
+    if (key.name === "x") {
+      props.onRemoveQueueEntry(cursor);
+      return;
+    }
+    if (name === "K") {
+      props.onMoveQueueEntry(cursor, cursor - 1);
+      setCursor((c) => Math.max(0, c - 1));
+      return;
+    }
+    if (name === "J") {
+      props.onMoveQueueEntry(cursor, cursor + 1);
+      setCursor((c) => Math.min(Math.max(0, entries.length - 1), c + 1));
+      return;
+    }
+  });
+
+  return (
+    <box position="absolute" top={0} right={0} bottom={0} width={drawerW} backgroundColor="#0d1420">
+      <QueuePanel
+        entries={visible} startIndex={start} currentIndex={snap.queueIndex}
+        cursor={cursor} focused mixed={mixed} title={queueTitle}
+        position={`${snap.queueIndex + 1}/${snap.queueLength}`} width={drawerW}
+        borderColor="#264f78" showHint
+        headerRight={
+          <box
+            flexShrink={0}
+            backgroundColor="#264f78"
+            paddingLeft={1}
+            paddingRight={1}
+            onMouseDown={(e) => {
+              if (e.button === 0) props.onClose();
+            }}
+          >
+            <text fg="#ffffff">✕ Close</text>
+          </box>
+        }
+      />
+    </box>
   );
 }
 
@@ -64,9 +237,20 @@ export function PlayerScreen(props: PlayerScreenProps): ReactNode {
   const entries = snap.queueEntries ?? [];
   const showQueue = snap.queueLength > 0;
 
+  // Follow the playing *entry* (identity), not its index — removals/moves can
+  // shift queueIndex without changing what's playing, and the cursor must not
+  // teleport then (same semantics as QueueDrawer). Length changes only clamp.
+  const currentPlayableId = entries[snap.queueIndex]?.playableId;
+  const prevCurrentIdRef = useRef(currentPlayableId);
   useEffect(() => {
-    setQueueCursor(Math.max(0, Math.min(snap.queueIndex, Math.max(0, entries.length - 1))));
-  }, [snap.queueIndex, entries.length]);
+    if (currentPlayableId !== prevCurrentIdRef.current) {
+      prevCurrentIdRef.current = currentPlayableId;
+      setQueueCursor(Math.max(0, Math.min(snap.queueIndex, Math.max(0, entries.length - 1))));
+    }
+  }, [currentPlayableId, snap.queueIndex, entries.length]);
+  useEffect(() => {
+    setQueueCursor((c) => Math.min(c, Math.max(0, entries.length - 1)));
+  }, [entries.length]);
   useEffect(
     () => () => {
       props.onQueueFocusChange?.(false);
@@ -160,11 +344,7 @@ export function PlayerScreen(props: PlayerScreenProps): ReactNode {
   const mixed = titles.size > 1;
   const queueTitle = mixed ? "Mixed" : (entries[0]?.titleName ?? "");
   const visibleQ = Math.max(1, height - 12 - extraChrome);
-  const qStart = Math.min(
-    Math.max(0, queueCursor - Math.floor(visibleQ / 2)),
-    Math.max(0, entries.length - visibleQ),
-  );
-  const visibleEntries = entries.slice(qStart, qStart + visibleQ);
+  const { start: qStart, visible: visibleEntries } = queueWindow(entries, queueCursor, visibleQ);
   const seekPrefix = `${statusText} `;
   const seekSuffix = ` ${fmt(snap.timePos)} / ${fmt(snap.duration)}`;
   const seekCells = Math.max(8, leftW - seekPrefix.length - seekSuffix.length - 1); // -1 safety, see MiniPlayer
@@ -195,28 +375,11 @@ export function PlayerScreen(props: PlayerScreenProps): ReactNode {
         </box>
       </box>
       {showQueue ? (
-        <box flexDirection="column" width={queueW} border={["left"]} borderStyle="single" borderColor="#1c2735" paddingLeft={2}>
-          <text fg="#5b6a7a">
-            QUEUE — {queueTitle} · {snap.queueIndex + 1}/{snap.queueLength}
-          </text>
-          <box height={1} />
-          {visibleEntries.map((e, vi) => {
-            const idx = qStart + vi;
-            const isCurrent = idx === snap.queueIndex;
-            const isCursor = queueFocus && idx === queueCursor;
-            const label = mixed ? `${e.titleName} EP${e.label}` : `EP${e.label}`;
-            return (
-              <box key={e.playableId} flexDirection="row" width={queueW - 3} {...(isCurrent ? { backgroundColor: "#1d3350" } : {})}>
-                <text fg={isCurrent || isCursor ? "#ffffff" : "#4f8ff7"}>{isCurrent ? "▶ " : isCursor ? "▸ " : "  "}</text>
-                <text wrapMode="none" fg={isCurrent ? "#ffffff" : e.watched ? "#5b6a7a" : "#d6deeb"}>
-                  {truncate(label, queueW - 8)}
-                </text>
-                {e.watched ? <text fg="#3fb68b"> ✓</text> : null}
-              </box>
-            );
-          })}
-          {queueFocus ? <text fg="#5b6a7a">enter play · x remove · K/J move · esc back</text> : null}
-        </box>
+        <QueuePanel
+          entries={visibleEntries} startIndex={qStart} currentIndex={snap.queueIndex}
+          cursor={queueCursor} focused={queueFocus} mixed={mixed} title={queueTitle}
+          position={`${snap.queueIndex + 1}/${snap.queueLength}`} width={queueW} showHint={queueFocus}
+        />
       ) : null}
     </box>
   );
@@ -227,7 +390,7 @@ export interface MiniPlayerProps {
   onTogglePause(): void;
   onNext(): void;
   onPrev(): void;
-  onExpand(): void;
+  onQueueToggle(): void;
   images?: ImageService;
   protocol?: ImageProtocolMode;
 }
@@ -268,7 +431,7 @@ export function MiniPlayer(props: MiniPlayerProps): ReactNode {
             paddingLeft={1}
             paddingRight={1}
             onMouseDown={(e) => {
-              if (e.button === 0) props.onExpand();
+              if (e.button === 0) props.onQueueToggle();
             }}
           >
             <text fg="#ffffff">☰ Queue</text>
@@ -276,13 +439,28 @@ export function MiniPlayer(props: MiniPlayerProps): ReactNode {
         </box>
         <box flexDirection="row">
           <box flexGrow={1} />
-          <box backgroundColor="#1d3350" paddingLeft={2} paddingRight={2}>
+          <box
+            backgroundColor="#1d3350" paddingLeft={2} paddingRight={2}
+            onMouseDown={(e) => {
+              if (e.button === 0) props.onPrev();
+            }}
+          >
             <text fg="#d6deeb">⏮</text>
           </box>
-          <box backgroundColor="#264f78" paddingLeft={2} paddingRight={2} marginLeft={1}>
+          <box
+            backgroundColor="#264f78" paddingLeft={2} paddingRight={2} marginLeft={1}
+            onMouseDown={(e) => {
+              if (e.button === 0) props.onTogglePause();
+            }}
+          >
             <text fg="#ffffff">{glyph}</text>
           </box>
-          <box backgroundColor="#1d3350" paddingLeft={2} paddingRight={2} marginLeft={1}>
+          <box
+            backgroundColor="#1d3350" paddingLeft={2} paddingRight={2} marginLeft={1}
+            onMouseDown={(e) => {
+              if (e.button === 0) props.onNext();
+            }}
+          >
             <text fg="#d6deeb">⏭</text>
           </box>
           <box flexGrow={1} />

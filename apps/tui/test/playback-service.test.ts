@@ -15,7 +15,7 @@ import {
   TitleRepo,
   WatchedRepo,
 } from "@tui-stream/storage";
-import { PlaybackService } from "../src/services/playback";
+import { PlaybackService, type ResolvedCandidate } from "../src/services/playback";
 import { FakeMpv, type FakeBehavior } from "./fake-mpv";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -35,6 +35,10 @@ function setup(opts?: {
   seedPlayables?: boolean;
   poster?: string;
   resolveGate?: Promise<void>;
+  /** Return true to make that resolve attempt throw (attempt is 1-based per ref). */
+  resolveFails?: (ref: string, attempt: number) => boolean;
+  /** Fake yt-dlp extraction (prefetch path only). */
+  extractDirectUrls?: (url: string) => Promise<ResolvedCandidate[] | null>;
 }) {
   const dir = mkdtempSync(join(tmpdir(), "tui-stream-playback-"));
   const db = openDb(join(dir, "app.db"));
@@ -72,6 +76,8 @@ function setup(opts?: {
     resolve: async (ref: string) => {
       if (opts?.resolveGate) await opts.resolveGate;
       resolveCalls.push(ref);
+      const attempt = resolveCalls.filter((r) => r === ref).length;
+      if (opts?.resolveFails?.(ref, attempt)) throw new Error("transient resolve failure");
       return (opts?.candidates ?? ["https://dm/embed/1", "https://dm/embed/2"]).map((url) => ({
         provider: "dailymotion",
         url: url.endsWith("1") && ref.includes("ep-1") ? url : url,
@@ -105,6 +111,7 @@ function setup(opts?: {
     socketPath: () => join(dir, `mpv-${socketCounter++}.sock`),
     saveIntervalMs: 40,
     startupTimeoutMs: 2_000,
+    ...(opts?.extractDirectUrls ? { extractDirectUrls: opts.extractDirectUrls } : {}),
   });
   return { service, fake, progress, watched, playQueue, downloadsRepo, resolveCalls, aggregator, titles, refs, playablesRepo: playables, settings, db, dir, titleId: title.id, eps };
 }
@@ -952,6 +959,100 @@ test("queue entries dropped mid-session are pruned before next playback", async 
     expect(await service.nextEpisode()).toBe(true);
     expect(service.snapshot().playableId).toBe(eps[2]!.id); // ep3, dead ep2 pruned
     expect(playQueue.load().entries.map((e) => e.playableId)).toEqual([eps[0]!.id, eps[2]!.id]);
+  } finally {
+    await service.stop().catch(() => {});
+    await fake.closeAll();
+  }
+});
+
+test("90% prefetch retries after transient resolve failures until next is cached", async () => {
+  const { service, fake, resolveCalls, titleId, eps } = setup({
+    resolveFails: (ref, attempt) => ref.includes("ep-3") && attempt <= 2,
+  });
+  try {
+    expect(await service.playPlayable(titleId, eps[1]!.id)).toBe(true);
+    const ep3 = () => resolveCalls.filter((r) => r.includes("ep-3")).length;
+    await waitFor(() => ep3() === 1); // launch-time neighbor prefetch: attempt 1 fails
+    fake.lastServer().emitTimePos(1150); // ~96% -> save tick retries prefetch: attempt 2 fails
+    await waitFor(() => ep3() === 2);
+    fake.lastServer().emitTimePos(1160); // next tick retries again: attempt 3 succeeds and caches
+    await waitFor(() => ep3() === 3);
+    expect(await service.nextEpisode()).toBe(true);
+    expect(ep3()).toBe(3); // launch served from cache, no 4th resolve
+  } finally {
+    await service.stop().catch(() => {});
+    await fake.closeAll();
+  }
+});
+
+test("80% prefetch extracts next episode direct urls; next launches the direct pair from cache", async () => {
+  const extractCalls: string[] = [];
+  const { service, fake, resolveCalls, settings, titleId, eps } = setup({
+    extractDirectUrls: async (url) => {
+      extractCalls.push(url);
+      return [{ url: "https://direct/ep-video.m3u8", audioUrl: "https://direct/ep-audio.m3u8" }];
+    },
+  });
+  try {
+    settings.set({ prefetchAtPct: 80 });
+    expect(await service.playPlayable(titleId, eps[1]!.id)).toBe(true);
+    const ep3 = () => resolveCalls.filter((r) => r.includes("ep-3")).length;
+    await waitFor(() => ep3() === 1); // launch-neighbor page prefetch only
+    expect(extractCalls).toHaveLength(0); // no extraction at launch (signed-url expiry)
+    fake.lastServer().emitTimePos(600); // 50% — still below the extraction trigger
+    await sleep(150);
+    expect(extractCalls).toHaveLength(0);
+    fake.lastServer().emitTimePos(1000); // ~83% >= 80% → extraction prefetch for next
+    await waitFor(() => extractCalls.length === 1);
+    expect(await service.nextEpisode()).toBe(true);
+    expect(ep3()).toBe(1); // page resolve served from cache/pre-fetch, not re-run
+    const last = fake.launches[fake.launches.length - 1]!;
+    expect(last.url).toBe("https://direct/ep-video.m3u8");
+    expect(last.audioUrl).toBe("https://direct/ep-audio.m3u8");
+  } finally {
+    await service.stop().catch(() => {});
+    await fake.closeAll();
+  }
+});
+
+test("80% extraction failure falls back to embed-url launch", async () => {
+  const extractCalls: string[] = [];
+  const { service, fake, titleId, eps } = setup({
+    extractDirectUrls: async (url) => {
+      extractCalls.push(url);
+      return null;
+    },
+  });
+  try {
+    expect(await service.playPlayable(titleId, eps[1]!.id)).toBe(true);
+    fake.lastServer().emitTimePos(1150); // ~96%
+    await waitFor(() => extractCalls.length >= 1);
+    expect(await service.nextEpisode()).toBe(true);
+    const last = fake.launches[fake.launches.length - 1]!;
+    expect(last.url).toBe("https://dm/embed/1"); // embed fallback, mpv extracts as before
+    expect(last.audioUrl).toBeUndefined();
+  } finally {
+    await service.stop().catch(() => {});
+    await fake.closeAll();
+  }
+});
+
+test("extraction prefetch honors prefetchAtPct setting (default 90)", async () => {
+  const extractCalls: string[] = [];
+  const { service, fake, titleId, eps } = setup({
+    extractDirectUrls: async (url) => {
+      extractCalls.push(url);
+      return [{ url: "https://direct/ep-video.m3u8" }];
+    },
+  });
+  try {
+    expect(service.snapshot().queueLength).toBeGreaterThanOrEqual(0);
+    expect(await service.playPlayable(titleId, eps[1]!.id)).toBe(true);
+    fake.lastServer().emitTimePos(1000); // ~83% — below the 90% default
+    await sleep(200);
+    expect(extractCalls).toHaveLength(0);
+    fake.lastServer().emitTimePos(1150); // ~96% — crosses the default
+    await waitFor(() => extractCalls.length === 1);
   } finally {
     await service.stop().catch(() => {});
     await fake.closeAll();

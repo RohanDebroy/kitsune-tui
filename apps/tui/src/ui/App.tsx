@@ -13,7 +13,7 @@ import type { DirectoryPicker } from "../services/picker";
 import type { DownloadRow } from "@tui-stream/storage";
 import { protocolForMode, type ImageService } from "../services/images";
 import { keyToAction } from "./keys";
-import { MiniPlayer, PlayerScreen, WatchedBanner } from "./player";
+import { MiniPlayer, PlayerScreen, QueueDrawer, WatchedBanner } from "./player";
 import { ChromeRowsContext } from "./chrome";
 import { DetailsScreen, HomeScreen, QueueScreen, SearchScreen, SettingsScreen } from "./screens";import { initialUiState, uiReducer, type TabName } from "./state";
 
@@ -83,6 +83,18 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
   // keys (tabs, search, help, quit) must not leak through the editor.
   const editorLockedRef = useRef(false);
   const playerOpenRef = useRef(false);
+  const [queueDrawerOpen, setQueueDrawerOpen] = useState(false);
+  const queueDrawerOpenRef = useRef(false);
+  const openQueueDrawer = useCallback(() => {
+    if (editorLockedRef.current || quitPrompt || state.helpOpen) return; // mouse path must respect the editor/quit/help locks like keyboard `v`
+    queueDrawerOpenRef.current = true;
+    setQueueDrawerOpen(true);
+    setSearchFocused(false);
+  }, [quitPrompt, state.helpOpen]);
+  const closeQueueDrawer = useCallback(() => {
+    queueDrawerOpenRef.current = false;
+    setQueueDrawerOpen(false);
+  }, []);
   const handleEditorLockChange = useCallback((locked: boolean) => {
     editorLockedRef.current = locked;
   }, []);
@@ -103,6 +115,11 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
   useEffect(() => {
     playerOpenRef.current = screenName === "player";
   }, [screenName]);
+
+  // Drawer closes itself when the queue empties or the quit prompt takes over.
+  useEffect(() => {
+    if ((queueDrawerOpen && snap.queueLength === 0) || quitPrompt) closeQueueDrawer();
+  }, [queueDrawerOpen, snap.queueLength, quitPrompt, closeQueueDrawer]);
 
   useEffect(() => playback.subscribe(setSnap), [playback]);
 
@@ -204,6 +221,12 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
       else if (key.name === "escape") setQuitPrompt(false);
       return;
     }
+    if (queueDrawerOpenRef.current) {
+      if (key.name === "escape" || key.name === "v") { closeQueueDrawer(); return; }
+      if (key.name === "s" && snap.watchedNotice) { void playback.skipWatched(); return; }
+      if (key.name === "p" && screenName !== "queue") { void playback.pauseToggle(); return; }
+      return; // freeze App nav; the drawer handles its own keys
+    }
     if (state.helpOpen && key.name === "escape") {
       dispatch({ type: "closeHelp" });
       return;
@@ -238,8 +261,7 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
         playerOpenRef.current = false;
         dispatch({ type: "back" });
       } else if (snap.queueLength > 0) {
-        playerOpenRef.current = true;
-        dispatch({ type: "open", screen: { name: "player" } });
+        openQueueDrawer();
       }
       return;
     }
@@ -305,6 +327,7 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
                 {...(active ? { backgroundColor: "#264f78" } : {})}
                 onMouseDown={(e) => {
                   if (quitPrompt || e.button !== 0) return;
+                  closeQueueDrawer();
                   dispatch({ type: "tab", tab: tab.name });
                   setSearchFocused(tab.name === "search");
                 }}
@@ -327,7 +350,7 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
             service={props.services.home}
             images={props.services.images}
             protocol={imageProtocol}
-            inputLocked={quitPrompt}
+            inputLocked={quitPrompt || queueDrawerOpen}
             onPlayCard={(card) => void handlePlayCard(card)}
             onOpenDetails={(titleId) => {
               dispatch({ type: "open", screen: { name: "details", titleId } });
@@ -346,13 +369,13 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
             onPlayNext={(titleId) => void handlePlayNext(titleId)}
             images={props.services.images}
             protocol={imageProtocol}
-            inputLocked={quitPrompt}
+            inputLocked={quitPrompt || queueDrawerOpen}
           />
         ) : null}
         {screenName === "queue" ? (
           <QueueScreen
             service={props.services.downloads}
-            inputLocked={quitPrompt}
+            inputLocked={quitPrompt || queueDrawerOpen}
             onPlay={(titleId, playableId) => void handlePlay(titleId, playableId)}
           />
         ) : null}
@@ -364,7 +387,7 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
             feedCache={props.services.feedCache}
             pickDirectory={props.services.pickDirectory}
             onEditorLockChange={handleEditorLockChange}
-            inputLocked={quitPrompt}
+            inputLocked={quitPrompt || queueDrawerOpen}
             onChanged={(s) => setAppSettings(s)}
           />
         ) : null}
@@ -375,7 +398,7 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
             downloads={props.services.downloads}
             images={props.services.images}
             protocol={imageProtocol}
-            inputLocked={quitPrompt}
+            inputLocked={quitPrompt || queueDrawerOpen}
             onPlay={(playableId) => {
               if (state.screen.name === "details") void handlePlay(state.screen.titleId, playableId);
             }}
@@ -401,7 +424,16 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
             onQueueFocusChange={handleQueueFocusChange}
             images={props.services.images}
             protocol={imageProtocol}
-            inputLocked={quitPrompt}
+            inputLocked={quitPrompt || queueDrawerOpen}
+          />
+        ) : null}
+        {queueDrawerOpen && snap.queueLength > 0 ? (
+          <QueueDrawer
+            snap={snap}
+            onClose={closeQueueDrawer}
+            onPlayQueueIndex={(i) => void playback.playQueueIndex(i)}
+            onRemoveQueueEntry={(i) => playback.removeFromQueue(i)}
+            onMoveQueueEntry={(f, t) => playback.moveQueueEntry(f, t)}
           />
         ) : null}
         {quitPrompt ? (
@@ -419,9 +451,9 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
           onTogglePause={() => void playback.pauseToggle()}
           onNext={() => void playback.nextEpisode()}
           onPrev={() => void playback.previousEpisode()}
-          onExpand={() => {
-            playerOpenRef.current = true;
-            dispatch({ type: "open", screen: { name: "player" } });
+          onQueueToggle={() => {
+            if (queueDrawerOpenRef.current) closeQueueDrawer();
+            else openQueueDrawer();
           }}
           images={props.services.images}
           protocol={imageProtocol}
@@ -450,7 +482,7 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
         </box>
       ) : null}
       <box paddingLeft={1} border={["top"]} borderStyle="single" borderColor="#1c2735">
-        <text>{(FOOTER_HINTS[screenName] ?? "") + (snap.queueLength > 0 && screenName !== "player" ? " · p pause · n/N next/prev · v player" : "")}</text>
+        <text>{(FOOTER_HINTS[screenName] ?? "") + (snap.queueLength > 0 && screenName !== "player" ? " · p pause · n/N next/prev · v queue" : "")}</text>
       </box>
     </box>
   );
