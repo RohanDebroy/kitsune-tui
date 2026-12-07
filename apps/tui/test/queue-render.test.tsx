@@ -123,7 +123,7 @@ test("renders Downloading/Waiting/Completed sections with live progress", async 
     expect(frame).toContain("Waiting (1)");
     expect(frame).toContain("Completed (2)");
     expect(frame).toContain("45%");
-    expect(frame).toContain("✓ done · p play");
+    expect(frame).toContain("✓ done · enter play");
     expect(frame).toContain("HTTP 403");
   } finally {
     setup.renderer.destroy();
@@ -149,7 +149,7 @@ test("keys dispatch pause/resume/cancel/retry/move/clear/play", async () => {
     await setup.renderOnce();
     setup.mockInput.pressArrow("down"); // -> done row
     await setup.renderOnce();
-    setup.mockInput.pressKey("p"); // play done row
+    setup.mockInput.pressEnter(); // play done row
     await setup.renderOnce();
     setup.mockInput.pressArrow("down"); // -> failed row
     await setup.renderOnce();
@@ -194,7 +194,7 @@ test("rows are single-line with right-aligned status and wash focus", async () =
   }
 });
 
-test("D opens the prompt for a done row; esc cancels without calling remove", async () => {
+test("Delete opens the prompt for a done row; esc cancels without calling remove", async () => {
   const { service, calls } = stubService();
   const setup = await testRender(<QueueScreen service={service} onPlay={() => {}} />, { width: 100, height: 40 });
   try {
@@ -203,7 +203,7 @@ test("D opens the prompt for a done row; esc cancels without calling remove", as
     await setup.renderOnce();
     setup.mockInput.pressArrow("down"); // done EP3
     await setup.renderOnce();
-    setup.mockInput.pressKey("D");
+    setup.mockInput.pressKey("DELETE");
     await setup.renderOnce();
     const frame = setup.captureCharFrame();
     expect(frame).toContain("Move Download Show EP3 to Trash?");
@@ -232,7 +232,7 @@ test("enter confirms removal and shows the status line", async () => {
     await setup.renderOnce();
     setup.mockInput.pressArrow("down"); // done EP3
     await setup.renderOnce();
-    setup.mockInput.pressKey("D");
+    setup.mockInput.pressKey("DELETE");
     await setup.renderOnce();
     setup.mockInput.pressEnter();
     await new Promise((r) => setTimeout(r, 50));
@@ -244,12 +244,12 @@ test("enter confirms removal and shows the status line", async () => {
   }
 });
 
-test("D on a downloading row prompts cancel-and-remove", async () => {
+test("Delete on a downloading row prompts cancel-and-remove", async () => {
   const { service } = stubService();
   const setup = await testRender(<QueueScreen service={service} onPlay={() => {}} />, { width: 100, height: 40 });
   try {
     await setup.renderOnce();
-    setup.mockInput.pressKey("D");
+    setup.mockInput.pressKey("DELETE");
     await setup.renderOnce();
     expect(setup.captureCharFrame()).toContain("Cancel and remove Download Show EP1 from the queue?");
   } finally {
