@@ -51,7 +51,7 @@ export class FakeMpv {
           };
         }
 
-        const server = new FakeMpvServer(args.ipcSocket);
+        const server = new FakeMpvServer(args.ipcSocket, args.url);
         server.errorEarly = behavior === "error-early";
         server.ignoreQuit = behavior === "ignore-term";
         server.fileLoadedDelayMs = behavior === "slow-load" ? 1_200 : 10;
@@ -104,7 +104,14 @@ export class FakeMpvServer {
   #buffer = "";
   #closed = false;
 
-  constructor(private readonly socketPath: string) {
+  playlist: string[] = [];
+  playlistPos = 0;
+
+  constructor(
+    private readonly socketPath: string,
+    initialUrl?: string,
+  ) {
+    if (initialUrl) this.playlist = [initialUrl];
     try {
       unlinkSync(socketPath);
     } catch {}
@@ -164,6 +171,28 @@ export class FakeMpvServer {
       this.volume = b;
       this.#sendProp("volume", this.volume);
     }
+    if (op === "loadfile" && typeof a === "string") {
+      const mode = b;
+      if (mode === "append") {
+        this.playlist.push(a);
+      } else if (mode === "insert-at" && typeof cmd[3] === "number") {
+        const at = Math.max(0, Math.min(this.playlist.length, cmd[3] as number));
+        this.playlist.splice(at, 0, a);
+        if (at <= this.playlistPos) {
+          this.playlistPos++;
+          this.#sendProp("playlist-current-pos", this.playlistPos);
+        }
+      }
+    }
+    if (op === "playlist-remove" && typeof a === "number") {
+      if (a >= 0 && a < this.playlist.length) {
+        this.playlist.splice(a, 1);
+        if (a < this.playlistPos) this.playlistPos--;
+        this.#sendProp("playlist-current-pos", this.playlistPos);
+      }
+    }
+    if (op === "playlist-next") this.#advance(1);
+    if (op === "playlist-prev") this.#advance(-1);
     if (op === "quit" && !this.ignoreQuit) {
       // Real mpv exits on quit: drop connections and shut the server down.
       setTimeout(() => {
@@ -187,6 +216,8 @@ export class FakeMpvServer {
         return false;
       case "chapter-list":
         return this.chapters;
+      case "playlist-current-pos":
+        return this.playlistPos;
       case "track-list":
         return [
           { id: 1, type: "video", title: "main" },
@@ -205,6 +236,41 @@ export class FakeMpvServer {
 
   #sendProp(name: string, data: unknown): void {
     this.#send({ event: "property-change", name, data });
+  }
+
+  #advance(dir: 1 | -1): void {
+    const next = Math.max(0, Math.min(this.playlist.length - 1, this.playlistPos + dir));
+    if (next === this.playlistPos) return;
+    this.playlistPos = next;
+    this.timePos = 0;
+    this.#send({ event: "end-file", reason: "stop" });
+    this.#send({ event: "file-loaded" });
+    this.#sendProp("playlist-current-pos", next);
+    this.#sendProp("time-pos", 0);
+  }
+
+  /** Simulate clicking next/prev in mpv's on-screen controller. */
+  emitOscNext(): void {
+    this.#advance(1);
+  }
+
+  emitOscPrev(): void {
+    this.#advance(-1);
+  }
+
+  /** Natural EOF with a next entry queued in mpv's own playlist: mpv advances itself. */
+  emitEofAdvance(): void {
+    if (this.playlistPos >= this.playlist.length - 1) {
+      this.emitEof();
+      return;
+    }
+    this.timePos = this.duration;
+    this.#send({ event: "end-file", reason: "eof" });
+    this.playlistPos++;
+    this.timePos = 0;
+    this.#sendProp("playlist-current-pos", this.playlistPos);
+    this.#send({ event: "file-loaded" });
+    this.#sendProp("time-pos", 0);
   }
 
   emitTimePos(sec: number): void {

@@ -236,6 +236,14 @@ export class PlaybackService {
   readonly #playQueue: PlayQueueRepo | undefined;
   #queue: PlayQueueEntry[] = [];
   #queueIndex = -1;
+  /** Slave-playlist mirror: queue index of mpv playlist entry 0 (null = inactive). */
+  #slaveStart: number | null = null;
+  /** Queue indices mirroring mpv playlist entries, in order. */
+  #slaveEntries: number[] = [];
+  #slaveGen = 0;
+  #slaveLastPos: number | null = null;
+  /** Playable mirrored-to by the last playlist-pos sync (EOF double-advance guard). */
+  #slaveSyncForPlayableId: number | null = null;
   readonly #resolveCache = new Map<number, ResolveCacheEntry>();
   readonly #resolveInflight = new Map<number, Promise<ResolvedCandidate[]>>();
   readonly #extractInflight = new Set<number>();
@@ -813,6 +821,15 @@ export class PlaybackService {
     this.#setSnap({ status: this.#snap.paused ? "paused" : "playing" });
     this.#refreshIntro();
     this.#startSaveTimer();
+    // Start the slave-playlist window so mpv's own next/prev (OSC buttons,
+    // keys, EOF advance) mirror into our queue instead of dying on a
+    // single-entry playlist. Window slides as playback moves.
+    this.#slaveGen++;
+    this.#slaveStart = this.#queueIndex;
+    this.#slaveEntries = [this.#queueIndex];
+    this.#slaveLastPos = 0;
+    this.#slaveSyncForPlayableId = null;
+    void this.#extendSlaveWindow(this.#slaveGen);
     void handle.waitExit().then(() => this.#onExternalExit(current));
     return true;
   }
@@ -826,6 +843,7 @@ export class PlaybackService {
     ipc.observe(5, "eof-reached");
     ipc.observe(6, "track-list");
     ipc.observe(7, "chapter-list");
+    ipc.observe(8, "playlist-current-pos");
     ipc.onProperty("time-pos", (d) => {
       if (typeof d === "number") {
         this.#setSnap({ timePos: d });
@@ -864,6 +882,12 @@ export class PlaybackService {
       this.#introCandidate = introCandidateFromChapterList(d);
       this.#refreshIntro();
     });
+    ipc.onProperty("playlist-current-pos", (d) => {
+      if (typeof d === "number") {
+        this.#slaveLastPos = d;
+        this.#syncFromSlavePos(d);
+      }
+    });
     ipc.onEvent("end-file", (msg) => {
       if (msg.reason === "eof") this.#handleEof(current);
       else if (msg.reason === "error") this.#handleStreamError(current, msg);
@@ -884,6 +908,16 @@ export class PlaybackService {
 
   #handleEof(current: CurrentPlayback): void {
     if (this.#current !== current || current.eofHandled) return;
+    // Slave playlist already advanced + mirrored for this EOF (pos observer
+    // ran first): trailing end-file needs no relaunch, timer keeps running.
+    if (
+      this.#slaveStart !== null &&
+      this.#slaveLastPos !== null &&
+      this.#slaveStart + this.#slaveLastPos === this.#queueIndex &&
+      this.#slaveSyncForPlayableId === current.playableId
+    ) {
+      return;
+    }
     current.eofHandled = true;
     this.#clearSaveTimer();
     this.#saveProgress(current); // ~100% → marks watched
@@ -898,6 +932,13 @@ export class PlaybackService {
       void this.#enqueue(async () => {
         if (gen !== this.#generation || token !== this.#navToken) return;
         if (this.#queueIndex !== nextIndex - 1) return; // user moved the playhead meanwhile
+        if (
+          this.#slaveStart !== null &&
+          this.#slaveLastPos !== null &&
+          this.#slaveStart + this.#slaveLastPos > this.#queueIndex
+        ) {
+          return; // mpv playlist already advanced; mirror sync owns the state
+        }
         const playable = this.#playables
           .listForTitle(entry.titleId)
           .find((p) => p.id === entry.playableId);
@@ -922,6 +963,80 @@ export class PlaybackService {
       });
     }
     this.#refreshIntro();
+  }
+
+  /** Mirror an mpv self-advance (OSC next/prev, playlist EOF) into queue state. */
+  #syncFromSlavePos(pos: number): void {
+    if (this.#slaveStart === null || !this.#current) return;
+    const qIdx = this.#slaveStart + pos;
+    if (qIdx < 0 || qIdx >= this.#queue.length || qIdx === this.#queueIndex) return;
+    const entry = this.#queue[qIdx]!;
+    const playable = this.#playables.listForTitle(entry.titleId).find((p) => p.id === entry.playableId);
+    if (!playable) return; // dead entry: the relaunch path prunes it
+    const current = this.#current;
+    this.#saveProgress(current); // persist the entry mpv just left
+    current.playableId = entry.playableId;
+    current.titleId = entry.titleId;
+    current.episodeLabel = playable.label;
+    current.eofHandled = false;
+    this.#queueIndex = qIdx;
+    this.#slaveSyncForPlayableId = entry.playableId;
+    this.#persistQueue();
+    const targetWatched = this.#watched.has(entry.playableId);
+    this.#setSnap({
+      ...this.#queueSnapFields(),
+      watchedNotice: targetWatched ? { playableId: entry.playableId, label: playable.label } : null,
+    });
+    this.#debugLog(`slave sync queueIndex=${qIdx} playable=${entry.playableId}`);
+    this.#prefetchNeighbors();
+    this.#attachAudioForEntry(entry.playableId);
+    void this.#extendSlaveWindow(this.#slaveGen);
+  }
+
+  #attachAudioForEntry(playableId: number): void {
+    const cand = this.#freshCacheEntry(playableId)?.candidates[0];
+    if (!cand?.audioUrl || !this.#current) return;
+    try {
+      this.#current.ipc.command("audio-add", cand.audioUrl);
+    } catch {}
+  }
+
+  /** Keep mpv's playlist window stocked: [prev?, current, next]. */
+  async #extendSlaveWindow(gen: number): Promise<void> {
+    if (gen !== this.#slaveGen || !this.#current) return;
+    await this.#ensureSlaveEntry(this.#queueIndex + 1, gen, "append");
+    if (gen !== this.#slaveGen || !this.#current) return;
+    if (this.#slaveEntries[0] === this.#queueIndex && this.#queueIndex > 0) {
+      await this.#ensureSlaveEntry(this.#queueIndex - 1, gen, "insert-at");
+    }
+    const ipc = this.#current?.ipc;
+    while (this.#slaveEntries.length > 3 && ipc) {
+      if (this.#slaveEntries.indexOf(this.#queueIndex) <= 0) break;
+      ipc.command("playlist-remove", 0);
+      this.#slaveEntries.shift();
+      if (this.#slaveStart !== null) this.#slaveStart++;
+      if (this.#slaveLastPos !== null && this.#slaveLastPos > 0) this.#slaveLastPos--;
+    }
+  }
+
+  async #ensureSlaveEntry(idx: number, gen: number, mode: "append" | "insert-at"): Promise<void> {
+    if (gen !== this.#slaveGen || this.#slaveEntries.includes(idx)) return;
+    const entry = this.#queue[idx];
+    if (!entry) return;
+    const playable = this.#playables.listForTitle(entry.titleId).find((p) => p.id === entry.playableId);
+    if (!playable) return;
+    const candidates = await this.#resolveStreamUrls(entry.titleId, playable, false).catch(() => null);
+    if (gen !== this.#slaveGen || !this.#current || !candidates?.length) return;
+    const cand = candidates[0]!;
+    if (mode === "append") {
+      this.#current.ipc.command("loadfile", cand.url, "append");
+      this.#slaveEntries.push(idx);
+    } else {
+      if (this.#slaveStart !== null) this.#slaveStart--;
+      this.#current.ipc.command("loadfile", cand.url, "insert-at", 0);
+      this.#slaveEntries.unshift(idx);
+    }
+    this.#debugLog(`slave ${mode} queueIndex=${idx} playable=${entry.playableId}`);
   }
 
   /** Stream died after a successful load: save progress, surface a clear error, clean up. */
@@ -956,6 +1071,11 @@ export class PlaybackService {
   }
 
   async #stopLocked(): Promise<void> {
+    this.#slaveGen++;
+    this.#slaveStart = null;
+    this.#slaveEntries = [];
+    this.#slaveLastPos = null;
+    this.#slaveSyncForPlayableId = null;
     this.#introCandidate = null;
     const current = this.#current;
     if (!current) {

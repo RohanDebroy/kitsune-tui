@@ -1088,3 +1088,52 @@ test("clearQueue stops playback, empties queue and persisted state", async () =>
     await fake.closeAll();
   }
 });
+
+test("mpv OSC next mirrors into queue state without relaunch", async () => {
+  const { service, fake, playQueue, titleId, eps } = setup();
+  try {
+    expect(await service.playPlayable(titleId, eps[1]!.id)).toBe(true);
+    // Slave window built: [EP1, EP2, EP3] around EP2 (pos 1)
+    await waitFor(() => fake.lastServer().playlist.length === 3);
+    expect(fake.launches.length).toBe(1);
+    fake.lastServer().emitOscNext();
+    await waitFor(() => service.snapshot().queueIndex === 2);
+    expect(service.snapshot().playableId).toBe(eps[2]!.id);
+    expect(fake.launches.length).toBe(1); // mirrored, not relaunched
+    expect(playQueue.load().currentIndex).toBe(2);
+  } finally {
+    await service.stop().catch(() => {});
+    await fake.closeAll();
+  }
+});
+
+test("mpv OSC prev mirrors back without relaunch", async () => {
+  const { service, fake, titleId, eps } = setup();
+  try {
+    expect(await service.playPlayable(titleId, eps[1]!.id)).toBe(true);
+    await waitFor(() => fake.lastServer().playlist.length === 3);
+    fake.lastServer().emitOscPrev();
+    await waitFor(() => service.snapshot().queueIndex === 0);
+    expect(service.snapshot().playableId).toBe(eps[0]!.id);
+    expect(fake.launches.length).toBe(1);
+  } finally {
+    await service.stop().catch(() => {});
+    await fake.closeAll();
+  }
+});
+
+test("natural EOF advances via mpv playlist without double-advance relaunch", async () => {
+  const { service, fake, titleId, eps } = setup();
+  try {
+    expect(await service.playPlayable(titleId, eps[1]!.id)).toBe(true);
+    await waitFor(() => fake.lastServer().playlist.length === 3);
+    fake.lastServer().emitEofAdvance();
+    await waitFor(() => service.snapshot().queueIndex === 2);
+    await sleep(150);
+    expect(service.snapshot().queueIndex).toBe(2); // no skip past EP3
+    expect(fake.launches.length).toBe(1); // mirrored, not relaunched
+  } finally {
+    await service.stop().catch(() => {});
+    await fake.closeAll();
+  }
+});
