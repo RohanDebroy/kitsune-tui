@@ -238,6 +238,14 @@ export class PlaybackService {
   #queueIndex = -1;
   /** Slave-playlist mirror: queue index of mpv playlist entry 0 (null = inactive). */
   #slaveStart: number | null = null;
+  /** True while we issue loadfile commands building the playlist: pos-change
+   *  events from our own inserts (insert-at bumps pos) must not mirror-sync;
+   *  the build reconciles the final pos once it completes. */
+  #slaveSyncSuspended = false;
+  #slaveReconciling = false;
+  /** Incremented on every playlist-current-pos event (build settle detection). */
+  #slavePosVersion = 0;
+  #slaveSettleResolve: (() => void) | null = null;
   /** Queue indices mirroring mpv playlist entries, in order. */
   #slaveEntries: number[] = [];
   #slaveGen = 0;
@@ -537,6 +545,13 @@ export class PlaybackService {
       this.#persistQueue();
       this.#syncQueueSnap();
       this.#prefetchNextEntry();
+      // Mirror additions at the end of mpv's playlist (same lazy page urls).
+      if (this.#slaveStart !== null && this.#current) {
+        const gen = this.#slaveGen;
+        for (let idx = this.#queue.length - added; idx < this.#queue.length; idx++) {
+          void this.#ensureSlaveEntry(idx, gen, "append");
+        }
+      }
     }
     return added;
   }
@@ -546,6 +561,11 @@ export class PlaybackService {
     const removedId = this.#queue[index]!.playableId;
     const removingPlaying =
       removedId === this.#launchingPlayableId || (index === this.#queueIndex && this.#current !== null);
+    const slavePos = this.#slaveStart !== null && this.#current ? this.#slaveEntries.indexOf(index) : -1;
+    const playlistIds =
+      slavePos >= 0
+        ? this.#slaveEntries.map((qi) => this.#queue[qi]?.playableId).filter((id): id is number => id !== undefined)
+        : [];
     this.#queue.splice(index, 1);
     if (this.#queue.length === 0) this.#queueIndex = -1;
     else if (index < this.#queueIndex) this.#queueIndex--;
@@ -553,11 +573,23 @@ export class PlaybackService {
     this.#persistQueue();
     this.#syncQueueSnap();
     this.#prefetchNextEntry();
+    if (slavePos >= 0 && !removingPlaying && this.#current) {
+      try {
+        this.#current.ipc.command("playlist-remove", slavePos);
+      } catch {}
+      this.#slaveEntriesFromOrder(playlistIds.filter((id) => id !== removedId));
+    }
     if (removingPlaying) void this.stop().catch(() => {});
   }
 
   moveQueueEntry(from: number, to: number): void {
     if (from < 0 || to < 0 || from >= this.#queue.length || to >= this.#queue.length || from === to) return;
+    const fromPos = this.#slaveStart !== null && this.#current ? this.#slaveEntries.indexOf(from) : -1;
+    const toPos = this.#slaveStart !== null && this.#current ? this.#slaveEntries.indexOf(to) : -1;
+    const playlistIds =
+      fromPos >= 0 && toPos >= 0
+        ? this.#slaveEntries.map((qi) => this.#queue[qi]?.playableId).filter((id): id is number => id !== undefined)
+        : [];
     const [entry] = this.#queue.splice(from, 1);
     this.#queue.splice(to, 0, entry!);
     if (this.#queueIndex === from) this.#queueIndex = to;
@@ -566,6 +598,14 @@ export class PlaybackService {
     this.#persistQueue();
     this.#syncQueueSnap();
     this.#prefetchNextEntry();
+    if (fromPos >= 0 && toPos >= 0 && this.#current) {
+      try {
+        this.#current.ipc.command("playlist-move", fromPos, toPos);
+      } catch {}
+      const [movedId] = playlistIds.splice(fromPos, 1);
+      playlistIds.splice(toPos, 0, movedId!);
+      this.#slaveEntriesFromOrder(playlistIds);
+    }
   }
 
   /** Empty the whole play queue and stop playback (mini-bar hides itself). */
@@ -827,15 +867,17 @@ export class PlaybackService {
     this.#setSnap({ status: this.#snap.paused ? "paused" : "playing" });
     this.#refreshIntro();
     this.#startSaveTimer();
-    // Start the slave-playlist window so mpv's own next/prev (OSC buttons,
-    // keys, EOF advance) mirror into our queue instead of dying on a
-    // single-entry playlist. Window slides as playback moves.
+    // Build the WHOLE queue into mpv's playlist so mpv's own next/prev (OSC
+    // buttons, keys, EOF advance) mirror into our queue instead of dying on
+    // a single-entry playlist. Non-current entries are episode page urls
+    // (local files when downloaded): mpv/yt-dlp resolves each lazily at load.
     this.#slaveGen++;
     this.#slaveStart = this.#queueIndex;
     this.#slaveEntries = [this.#queueIndex];
     this.#slaveLastPos = 0;
     this.#slaveSyncForPlayableId = null;
-    void this.#extendSlaveWindow(this.#slaveGen);
+    this.#slaveSyncSuspended = false;
+    void this.#buildSlavePlaylist(this.#slaveGen);
     void handle.waitExit().then(() => this.#onExternalExit(current));
     return true;
   }
@@ -891,7 +933,13 @@ export class PlaybackService {
     ipc.onProperty("playlist-current-pos", (d) => {
       if (typeof d === "number") {
         this.#slaveLastPos = d;
+        this.#slavePosVersion++;
         this.#syncFromSlavePos(d);
+        if (this.#slaveSettleResolve && this.#slaveStart !== null && d === this.#queueIndex - this.#slaveStart) {
+          const resolve = this.#slaveSettleResolve;
+          this.#slaveSettleResolve = null;
+          resolve();
+        }
       }
     });
     ipc.onEvent("end-file", (msg) => {
@@ -983,6 +1031,7 @@ export class PlaybackService {
   /** Mirror an mpv self-advance (OSC next/prev, playlist EOF) into queue state. */
   #syncFromSlavePos(pos: number): void {
     if (this.#slaveStart === null || !this.#current) return;
+    if (this.#slaveSyncSuspended) return; // our own build inserts; reconciled after
     const qIdx = this.#slaveStart + pos;
     if (qIdx < 0 || qIdx >= this.#queue.length || qIdx === this.#queueIndex) return;
     const entry = this.#queue[qIdx]!;
@@ -1009,7 +1058,7 @@ export class PlaybackService {
     // the file-loaded handler re-attaches reliably when it lands after us.
     this.#audioAttachedFor = null;
     this.#attachAudioForEntry(entry.playableId, false);
-    void this.#extendSlaveWindow(this.#slaveGen);
+    void this.#buildSlavePlaylist(this.#slaveGen);
   }
 
   #attachAudioForEntry(playableId: number, mark: boolean): void {
@@ -1021,7 +1070,6 @@ export class PlaybackService {
     } catch {}
   }
 
-  /** Keep mpv's playlist window stocked: [prev?, current, next]. */
   /**
    * Swap a future playlist entry's embed url for its freshly extracted direct
    * url (remove + insert-at same pos; loadfile replace would clear the whole
@@ -1040,20 +1088,79 @@ export class PlaybackService {
     } catch {}
   }
 
-  async #extendSlaveWindow(gen: number): Promise<void> {
-    if (gen !== this.#slaveGen || !this.#current) return;
-    await this.#ensureSlaveEntry(this.#queueIndex + 1, gen, "append");
-    if (gen !== this.#slaveGen || !this.#current) return;
-    if (this.#slaveEntries[0] === this.#queueIndex && this.#queueIndex > 0) {
-      await this.#ensureSlaveEntry(this.#queueIndex - 1, gen, "insert-at");
+  /**
+   * Url to queue for a not-yet-playing entry, without resolving anything:
+   * local file when downloaded, fresh extracted direct url when cached, else
+   * the episode page url itself — mpv's yt-dlp resolves the page at load.
+   * Null only when externalRef is not a url (fallback: resolve candidates).
+   */
+  #slaveEntryUrl(playable: PlayableRow): string | null {
+    const local = this.#localFileFor?.(playable.id);
+    if (local) return local;
+    const cached = this.#freshCacheEntry(playable.id);
+    if (cached?.extracted) return cached.candidates[0]?.url ?? null;
+    return /^https?:\/\//i.test(playable.externalRef) ? playable.externalRef : null;
+  }
+
+  /** Re-derive slaveEntries/slaveStart from playlist order (playable ids) after a queue mutation. */
+  #slaveEntriesFromOrder(playlistPlayableIds: number[]): void {
+    this.#slaveEntries = playlistPlayableIds
+      .map((pid) => this.#queue.findIndex((e) => e.playableId === pid))
+      .filter((i) => i >= 0);
+    if (this.#slaveEntries.length > 0) this.#slaveStart = this.#slaveEntries[0]!;
+    if (this.#slaveStart !== null) this.#slaveLastPos = this.#queueIndex - this.#slaveStart;
+  }
+
+  /** Build the whole queue into mpv's playlist (idempotent; no-op when already full). */
+  async #buildSlavePlaylist(gen: number): Promise<void> {
+    if (gen !== this.#slaveGen || !this.#current || this.#slaveStart === null) return;
+    const alreadyFull =
+      this.#slaveStart === 0 &&
+      this.#slaveEntries.length === this.#queue.length &&
+      this.#slaveEntries.every((v, i) => v === i);
+    if (alreadyFull) return;
+    this.#slaveSyncSuspended = true;
+    try {
+      for (let idx = this.#queueIndex + 1; idx < this.#queue.length; idx++) {
+        await this.#ensureSlaveEntry(idx, gen, "append");
+        if (gen !== this.#slaveGen || !this.#current) return;
+      }
+      for (let idx = this.#queueIndex - 1; idx >= 0; idx--) {
+        await this.#ensureSlaveEntry(idx, gen, "insert-at");
+        if (gen !== this.#slaveGen || !this.#current) return;
+      }
+      // Insert-at-front echoes (playlist-current-pos bumps) arrive after the
+      // writes; wait for the echo matching the final expected pos before
+      // unsuspending, so intermediate echoes can't false-sync. Timeout +
+      // no-echo fallback trusts the expected pos.
+      const expectedPos = this.#slaveStart === null ? null : this.#queueIndex - this.#slaveStart;
+      if (expectedPos !== null && this.#slaveLastPos !== expectedPos) {
+        const versionAtWait = this.#slavePosVersion;
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, 300);
+          this.#slaveSettleResolve = () => {
+            clearTimeout(timer);
+            resolve();
+          };
+        });
+        this.#slaveSettleResolve = null;
+        if (this.#slavePosVersion === versionAtWait) this.#slaveLastPos = expectedPos;
+      }
+    } finally {
+      this.#slaveSyncSuspended = false;
+      this.#slaveSettleResolve = null;
     }
-    const ipc = this.#current?.ipc;
-    while (this.#slaveEntries.length > 3 && ipc) {
-      if (this.#slaveEntries.indexOf(this.#queueIndex) <= 0) break;
-      ipc.command("playlist-remove", 0);
-      this.#slaveEntries.shift();
-      if (this.#slaveStart !== null) this.#slaveStart++;
-      if (this.#slaveLastPos !== null && this.#slaveLastPos > 0) this.#slaveLastPos--;
+    // Pos events from our own inserts were suppressed; if the user clicked
+    // through mpv during the build, the final pos no longer matches — mirror it.
+    if (this.#slaveReconciling || this.#slaveStart === null || this.#slaveLastPos === null) return;
+    const qIdx = this.#slaveStart + this.#slaveLastPos;
+    if (qIdx !== this.#queueIndex && qIdx >= 0 && qIdx < this.#queue.length) {
+      this.#slaveReconciling = true;
+      try {
+        this.#syncFromSlavePos(this.#slaveLastPos);
+      } finally {
+        this.#slaveReconciling = false;
+      }
     }
   }
 
@@ -1063,15 +1170,18 @@ export class PlaybackService {
     if (!entry) return;
     const playable = this.#playables.listForTitle(entry.titleId).find((p) => p.id === entry.playableId);
     if (!playable) return;
-    const candidates = await this.#resolveStreamUrls(entry.titleId, playable, false).catch(() => null);
-    if (gen !== this.#slaveGen || !this.#current || !candidates?.length) return;
-    const cand = candidates[0]!;
+    let url = this.#slaveEntryUrl(playable);
+    if (!url) {
+      const candidates = await this.#resolveStreamUrls(entry.titleId, playable, false).catch(() => null);
+      url = candidates?.[0]?.url ?? null;
+    }
+    if (gen !== this.#slaveGen || !this.#current || !url) return;
     if (mode === "append") {
-      this.#current.ipc.command("loadfile", cand.url, "append");
+      this.#current.ipc.command("loadfile", url, "append");
       this.#slaveEntries.push(idx);
     } else {
       if (this.#slaveStart !== null) this.#slaveStart--;
-      this.#current.ipc.command("loadfile", cand.url, "insert-at", 0);
+      this.#current.ipc.command("loadfile", url, "insert-at", 0);
       this.#slaveEntries.unshift(idx);
     }
     this.#debugLog(`slave ${mode} queueIndex=${idx} playable=${entry.playableId}`);
@@ -1126,6 +1236,9 @@ export class PlaybackService {
     this.#slaveEntries = [];
     this.#slaveLastPos = null;
     this.#slaveSyncForPlayableId = null;
+    this.#slaveSyncSuspended = false;
+    this.#slaveReconciling = false;
+    this.#slaveSettleResolve = null;
     this.#audioAttachedFor = null;
     this.#introCandidate = null;
     const current = this.#current;

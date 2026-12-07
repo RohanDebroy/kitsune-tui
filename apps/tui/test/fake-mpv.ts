@@ -195,6 +195,16 @@ export class FakeMpvServer {
         this.#sendProp("playlist-current-pos", this.playlistPos);
       }
     }
+    if (op === "playlist-move" && typeof a === "number" && typeof b === "number") {
+      if (a >= 0 && a < this.playlist.length && b >= 0 && b < this.playlist.length) {
+        const [moved] = this.playlist.splice(a, 1);
+        this.playlist.splice(b, 0, moved!);
+        if (this.playlistPos === a) this.playlistPos = b;
+        else if (a < this.playlistPos && this.playlistPos <= b) this.playlistPos--;
+        else if (b <= this.playlistPos && this.playlistPos < a) this.playlistPos++;
+        this.#sendProp("playlist-current-pos", this.playlistPos);
+      }
+    }
     if (op === "playlist-next") this.#advance(1);
     if (op === "playlist-prev") this.#advance(-1);
     if (op === "quit" && !this.ignoreQuit) {

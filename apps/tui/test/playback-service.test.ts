@@ -1160,7 +1160,7 @@ test("80% extraction upgrades the next playlist entry to the direct url (OSC nex
     expect(await service.playPlayable(titleId, eps[1]!.id)).toBe(true);
     const server = fake.lastServer();
     await waitFor(() => server.playlist.length === 3);
-    expect(server.playlist[2]).toBe("https://dm/embed/1"); // embed appended at launch
+    expect(server.playlist[2]).toBe("https://x/ep-3/"); // episode page appended at launch; mpv resolves it via yt-dlp at load
     server.emitTimePos(1000); // ~83% → extraction prefetch for EP3
     await waitFor(() => extractCalls.length === 1);
     await waitFor(() => server.playlist[2] === "https://direct/ep3-video.m3u8"); // upgraded in place
@@ -1210,6 +1210,71 @@ test("extracted audio attaches only after the new entry file-loaded (OSC advance
     const lastLoaded = server.eventsLog.lastIndexOf("send:file-loaded");
     const firstAudioAdd = server.eventsLog.indexOf("recv:audio-add", lastLoaded);
     expect(firstAudioAdd).toBeGreaterThan(lastLoaded); // audio-add only after the new entry loaded
+  } finally {
+    await service.stop().catch(() => {});
+    await fake.closeAll();
+  }
+});
+
+test("launch builds the whole queue as mpv playlist entries (page urls resolved by mpv, not pre-resolved)", async () => {
+  const { service, fake, playablesRepo, resolveCalls, titleId } = setup({ seedPlayables: false });
+  try {
+    playablesRepo.replaceForTitle(
+      titleId,
+      "lucifer-donghua",
+      [1, 2, 3, 4, 5, 6].map((n) => ({ externalRef: `https://x/ep-${n}/`, label: String(n), number: n })),
+    );
+    const eps = playablesRepo.listForTitle(titleId);
+    expect(await service.playPlayable(titleId, eps[2]!.id)).toBe(true); // EP3, queue = whole season
+    const server = fake.lastServer();
+    await waitFor(() => server.playlist.length === 6);
+    expect(server.playlist).toEqual([
+      "https://x/ep-1/",
+      "https://x/ep-2/",
+      "https://dm/embed/1", // current entry: launched via resolved candidate (fallback path preserved)
+      "https://x/ep-4/",
+      "https://x/ep-5/",
+      "https://x/ep-6/",
+    ]);
+    expect(server.playlistPos).toBe(2);
+    // Far entries are never page-resolved by us: mpv/yt-dlp resolves them at load.
+    expect(resolveCalls.some((r) => r.includes("ep-1"))).toBe(false);
+    expect(resolveCalls.some((r) => r.includes("ep-5"))).toBe(false);
+    expect(resolveCalls.some((r) => r.includes("ep-6"))).toBe(false);
+    // OSC next walks the full playlist inside the same mpv session.
+    server.emitOscNext();
+    server.emitOscNext();
+    await waitFor(() => service.snapshot().queueIndex === 4);
+    expect(service.snapshot().playableId).toBe(eps[4]!.id);
+    expect(fake.launches.length).toBe(1);
+    server.emitOscPrev();
+    await waitFor(() => service.snapshot().queueIndex === 3);
+    expect(fake.launches.length).toBe(1);
+  } finally {
+    await service.stop().catch(() => {});
+    await fake.closeAll();
+  }
+});
+
+test("queue mutations while playing stay in sync with the mpv playlist", async () => {
+  const { service, fake, titleId, eps } = setup();
+  try {
+    expect(await service.playPlayable(titleId, eps[0]!.id)).toBe(true);
+    const server = fake.lastServer();
+    await waitFor(() => server.playlist.length === 3);
+
+    service.removeFromQueue(2); // EP3 out (not playing)
+    await waitFor(() => server.playlist.length === 2);
+    expect(server.playlist[1]).toBe("https://x/ep-2/");
+
+    expect(service.addToQueue([{ titleId, playableId: eps[2]!.id }])).toBe(1); // EP3 back, appended
+    await waitFor(() => server.playlist.length === 3);
+    expect(server.playlist[2]).toBe("https://x/ep-3/");
+
+    service.moveQueueEntry(2, 1); // EP3 ahead of EP2 everywhere
+    await waitFor(() => server.playlist[1] === "https://x/ep-3/");
+    expect(server.playlist).toEqual(["https://dm/embed/1", "https://x/ep-3/", "https://x/ep-2/"]);
+    expect(service.snapshot().queueEntries.map((e) => e.label)).toEqual(["1", "3", "2"]);
   } finally {
     await service.stop().catch(() => {});
     await fake.closeAll();
