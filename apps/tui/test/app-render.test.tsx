@@ -905,3 +905,36 @@ test("clicking a header tab switches screens", async () => {
     setup.renderer.destroy();
   }
 });
+
+test("queue tab at 80x24 shows all section headers in-App", async () => {
+  const services = makeServices((db) => {
+    const titles = new TitleRepo(db);
+    const playables = new PlayableRepo(db);
+    const downloads = new DownloadRepo(db);
+    const t = titles.upsertByProviderRef("lucifer-donghua", { kind: "anime", name: "Queue Head Show", externalId: "https://x/qh/" });
+    playables.replaceForTitle(t.id, "lucifer-donghua", [
+      { externalRef: "https://x/qh/ep-1/", label: "1", number: 1 },
+      { externalRef: "https://x/qh/ep-2/", label: "2", number: 2 },
+      { externalRef: "https://x/qh/ep-3/", label: "3", number: 3 },
+    ]);
+    const eps = playables.listForTitle(t.id);
+    const r1 = downloads.enqueue(t.id, eps[0]!.id);
+    downloads.update(r1.id, { status: "downloading", pid: 4242 });
+    downloads.enqueue(t.id, eps[1]!.id);
+    const r3 = downloads.enqueue(t.id, eps[2]!.id);
+    downloads.update(r3.id, { status: "done", path: "/dl/Queue Head Show EP3.mp4" });
+  });
+  const setup = await testRender(<App services={services} onQuit={() => {}} />, { width: 80, height: 24 });
+  try {
+    await setup.renderOnce();
+    await new Promise((r) => setTimeout(r, 250));
+    setup.mockInput.pressKey("3");
+    await setup.renderOnce();
+    const frame = setup.captureCharFrame();
+    expect(frame).toContain("Downloading");
+    expect(frame).toContain("Waiting");
+    expect(frame).toContain("Completed");
+  } finally {
+    setup.renderer.destroy();
+  }
+});

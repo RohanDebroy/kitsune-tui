@@ -812,8 +812,13 @@ export function QueueScreen(props: {
         return "queued";
       case "done":
         return "✓ done · p play";
-      case "failed":
-        return `✗ ${row.error?.split("\n")[0] ?? "failed"} · r retry`;
+      case "failed": {
+        const suffix = " · r retry";
+        const first = row.error?.split("\n")[0] ?? "failed";
+        const maxStatus = Math.max(12, width - 13);
+        const errBudget = Math.max(4, maxStatus - 2 - suffix.length);
+        return `✗ ${truncate(first, errBudget)}${suffix}`;
+      }
       default:
         return "✗ cancelled · r retry";
     }
@@ -863,8 +868,7 @@ export function QueueScreen(props: {
     if (renderedSections++ > 0) lines.push({ kind: "spacer" });
     lines.push({ kind: "header", label: s.label });
     lines.push({ kind: "spacer" });
-    s.rows.forEach((row, ri) => {
-      if (ri > 0) lines.push({ kind: "spacer" });
+    s.rows.forEach((row) => {
       lines.push({ kind: "row", row });
     });
   }

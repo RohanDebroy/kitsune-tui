@@ -457,3 +457,41 @@ test("removeDownload trashes the file when the job completes during cancel", asy
   expect(existsSync(trash.calls[0]!)).toBe(false); // renamed into fake trash root
   expect(existsSync(join(trash.root, basename(trash.calls[0]!)))).toBe(true);
 });
+
+test("removeDownload finalizes the row when trashing a cancel-completed file fails", async () => {
+  const w = setup({
+    behaviorFor: () => ({ totalTicks: 100_000 }),
+    trashFile: async () => {
+      throw new Error("EXDEV: cross-device link not permitted");
+    },
+    onSignal: (fake, pid, signal) => {
+      if (signal === "SIGTERM") fake.finishNow(pid);
+    },
+  });
+  const id = await w.service.enqueue(w.titleId, w.eps[0]!.id);
+  await waitFor(() => (w.service.liveProgress(id)?.pct ?? 0) > 0);
+  const finalPath = w.fake.spawns[0]!.template.replace("%(ext)s", "mp4");
+  await expect(w.service.removeDownload(id)).rejects.toThrow("EXDEV");
+  // Row finalized to done (playable) with the file intact — retry goes through the done branch.
+  expect(w.downloads.get(id)?.status).toBe("done");
+  expect(w.downloads.get(id)?.path).toBe(finalPath);
+  expect(existsSync(finalPath)).toBe(true);
+  expect(w.service.localFileFor(w.eps[0]!.id)).toBe(finalPath);
+});
+
+test("removeDownload deletes a paused entry and cancels its job", async () => {
+  const trash = fakeTrash();
+  const w = setup({ behaviorFor: () => ({ totalTicks: 100_000 }), trashFile: trash.trashFile });
+  const id = await w.service.enqueue(w.titleId, w.eps[0]!.id);
+  await waitFor(() => (w.service.liveProgress(id)?.pct ?? 0) > 0);
+  await w.service.pause(id);
+  expect(w.downloads.get(id)?.status).toBe("paused");
+  const outcome = await w.service.removeDownload(id);
+  expect(outcome).toEqual({ kind: "removed" });
+  expect(w.downloads.get(id)).toBeNull();
+});
+
+test("removeDownload returns not-found for an unknown id", async () => {
+  const w = setup();
+  await expect(w.service.removeDownload(999_999)).resolves.toEqual({ kind: "not-found" });
+});

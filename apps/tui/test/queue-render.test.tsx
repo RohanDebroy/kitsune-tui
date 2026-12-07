@@ -187,7 +187,8 @@ test("rows are single-line with right-aligned status and wash focus", async () =
     const completedIdx = frameLines.findIndex((l) => l.includes("Completed"));
     expect(frameLines[completedIdx + 1]!.trim()).toBe(""); // blank below group label
     const ep3Idx = frameLines.findIndex((l) => l.includes("Download Show EP3"));
-    expect(frameLines[ep3Idx + 1]!.trim()).toBe(""); // blank between individual rows
+    const ep4Idx = frameLines.findIndex((l) => l.includes("Download Show EP4"));
+    expect(ep4Idx).toBe(ep3Idx + 1); // rows consecutive within a group
   } finally {
     setup.renderer.destroy();
   }
@@ -245,6 +246,34 @@ test("D on a downloading row prompts cancel-and-remove", async () => {
     setup.mockInput.pressKey("D");
     await setup.renderOnce();
     expect(setup.captureCharFrame()).toContain("Cancel and remove Download Show EP1 from the queue?");
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("long failed-error text truncates and keeps r retry visible at 80 cols", async () => {
+  const longErrorRow = row({
+    id: 11,
+    playableId: 111,
+    epLabel: "11",
+    status: "failed",
+    pid: null,
+    error: `ERROR: Unable to download webpage: HTTP Error 403: Forbidden while downloading the video page ${"x".repeat(120)}`,
+  });
+  const service = {
+    subscribe: (cb: (rows: DownloadListRow[], live: Map<number, never>) => void) => {
+      cb([longErrorRow], new Map<number, never>());
+      return () => {};
+    },
+    list: () => [longErrorRow],
+  } as unknown as DownloadService;
+  const setup = await testRender(<QueueScreen service={service} onPlay={() => {}} />, { width: 80, height: 24 });
+  try {
+    await setup.renderOnce();
+    const frame = setup.captureCharFrame();
+    expect(frame).toContain("r retry");
+    const errLine = frame.split("\n").find((l) => l.includes("✗")) ?? "";
+    expect(errLine.trimEnd().length).toBeLessThanOrEqual(80);
   } finally {
     setup.renderer.destroy();
   }

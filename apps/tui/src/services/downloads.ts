@@ -306,7 +306,15 @@ export class DownloadService {
       if (row.status !== "done" && job) {
         const dest = this.#resolveFinalFile(job);
         if (dest && existsSync(dest)) {
-          const trashed = await this.#trashFile(dest);
+          let trashed: string;
+          try {
+            trashed = await this.#trashFile(dest);
+          } catch (cause) {
+            // Keep the completed file playable: finalize the row to done so a
+            // retry goes through the done branch instead of orphaning the file.
+            this.#finalize(job);
+            throw cause;
+          }
           this.#downloads.deleteById(id);
           this.#emit();
           return { kind: "trashed", path: trashed };
