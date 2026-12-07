@@ -139,6 +139,10 @@ test("MiniPlayer renders title, position, progress and transport glyphs", async 
     expect(frame).toContain("▶"); // paused state glyph
     expect(frame).toContain("●"); // seek knob
     expect(frame).toContain("Queue"); // visible queue button (opens full player)
+    const rows = frame.split("\n").filter((l) => l.trim().length > 0);
+    expect(rows).toHaveLength(3); // title / transport / seek — poster spans all three
+    const seekRow = rows.find((l) => l.includes("●")) ?? "";
+    expect(seekRow.indexOf("●")).toBeGreaterThan(6); // seek contained right of the poster, not full-width
   } finally {
     setup.renderer.destroy();
   }
