@@ -13,7 +13,8 @@ import type { DirectoryPicker } from "../services/picker";
 import type { DownloadRow } from "@tui-stream/storage";
 import { protocolForMode, type ImageService } from "../services/images";
 import { keyToAction } from "./keys";
-import { PlayerScreen, UpNextScreen } from "./player";
+import { MiniPlayer, PlayerScreen, WatchedBanner } from "./player";
+import { ChromeRowsContext } from "./chrome";
 import { DetailsScreen, HomeScreen, QueueScreen, SearchScreen, SettingsScreen } from "./screens";import { initialUiState, uiReducer, type TabName } from "./state";
 
 export interface AppServices {
@@ -55,9 +56,8 @@ const FOOTER_HINTS: Record<string, string> = {
   search: "type to search · ↑↓ move · enter open · ctrl+p play next · esc back · ? help",
   queue: "↑↓ move · space pause/resume · x cancel · r retry · K/J reorder · D remove… · c clear · p play · esc back",
   settings: "↑↓ choose · ←→/enter change · enter on directory: browse · e: edit path · K/J reorder shelves",
-  details: "↑↓ episode · g/G first/last · enter play · space select · d/D download · w mark watched · r refresh · esc back",
+  details: "↑↓ episode · g/G first/last · enter play · space select · d/D download · a queue · w mark watched · r refresh · esc back",
   player: "space pause · ←→ seek · ↑↓ volume · n/N episode · s subs · a audio · esc back",
-  upnext: "enter play now · esc cancel · e episodes",
 };
 
 function HelpOverlay() {
@@ -82,20 +82,27 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
   // Settings path editor / native picker owns the keyboard while open: App-level
   // keys (tabs, search, help, quit) must not leak through the editor.
   const editorLockedRef = useRef(false);
+  const playerOpenRef = useRef(false);
   const handleEditorLockChange = useCallback((locked: boolean) => {
     editorLockedRef.current = locked;
+  }, []);
+  const queueFocusRef = useRef(false);
+  const handleQueueFocusChange = useCallback((focused: boolean) => {
+    queueFocusRef.current = focused;
   }, []);
   const [snap, setSnap] = useState<PlaybackSnapshot>(() => props.services.playback.snapshot());
   const [appSettings, setAppSettings] = useState<Settings>(() => props.services.settings.get());
   const imageProtocol = protocolForMode(appSettings.imageMode);
-  const [upNextSeconds, setUpNextSeconds] = useState(8);
-  const endedForRef = useRef<number | null>(null);
   const prevDownloadStatus = useRef(new Map<number, string>());
   const healthStatusRef = useRef(new Map<string, ProviderHealthStatus>());
-  const upNextAttemptRef = useRef<string | null>(null);
   const screenName = state.screen.name;
   const inputFocused = searchFocused && screenName === "search";
   const playback = props.services.playback;
+  const miniVisible = snap.queueLength > 0 && screenName !== "player";
+  const extraRows = (miniVisible ? 5 : 0) + (snap.watchedNotice ? 1 : 0);
+  useEffect(() => {
+    playerOpenRef.current = screenName === "player";
+  }, [screenName]);
 
   useEffect(() => playback.subscribe(setSnap), [playback]);
 
@@ -149,7 +156,10 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
   const downloadsActive = dlRows.some((r) => r.status === "downloading" || r.status === "paused");
 
   const openPlayer = () => {
-    if (screenName !== "player") dispatch({ type: "open", screen: { name: "player" } });
+    if (screenName !== "player") {
+      playerOpenRef.current = true;
+      dispatch({ type: "open", screen: { name: "player" } });
+    }
   };
   const toastIfPlayFailed = (ok: boolean) => {
     if (ok) return;
@@ -175,64 +185,16 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
     toastIfPlayFailed(ok);
     openPlayer();
   };
-  const handleUpNextPlayNow = () => {
-    const next = snap.nextPlayable;
-    if (!next || snap.titleId === null) return;
-    // Attempt each (current → next) pair at most once: a failing autoplay must toast
-    // once, not spin at 0s re-firing play attempts.
-    const attemptKey = `${snap.playableId}:${next.playableId}`;
-    if (upNextAttemptRef.current === attemptKey) return;
-    upNextAttemptRef.current = attemptKey;
-    void playback.playPlayable(snap.titleId, next.playableId).then((ok) => {
-      if (ok) dispatch({ type: "replace", screen: { name: "player" } });
-      else toastIfPlayFailed(ok);
-    });
-  };
-  const handleUpNextCancel = () => {
-    void playback.stop().catch(() => {});
-    // Land on the show's Details, discarding the stale player/upnext frames beneath it
-    // so the next esc leaves Details instead of flashing a dead Player (Phase 7 polish).
-    if (snap.titleId !== null) {
-      dispatch({ type: "popTo", screen: { name: "details", titleId: snap.titleId } });
-    } else {
-      dispatch({ type: "back" });
-    }
-    setSearchFocused(false);
-  };
-
-  // EOF with a next episode → Up Next overlay (once per ended playable; reset when leaving "ended"
-  // so replaying the same episode to EOF fires it again).
-  useEffect(() => {
-    if (snap.status === "ended" && snap.nextPlayable && screenName === "player" && endedForRef.current !== snap.playableId) {
-      endedForRef.current = snap.playableId;
-      setUpNextSeconds(8);
-      dispatch({ type: "open", screen: { name: "upnext" } });
-    } else if (snap.status !== "ended") {
-      endedForRef.current = null;
-    }
-  }, [snap.status, snap.nextPlayable, snap.playableId, screenName]);
-
-  // Up Next countdown → auto-play at zero.
-  useEffect(() => {
-    if (screenName !== "upnext") return;
-    if (upNextSeconds <= 0) {
-      handleUpNextPlayNow();
-      return;
-    }
-    const t = setTimeout(() => setUpNextSeconds((s) => Math.max(0, s - 0.25)), 250);
-    return () => clearTimeout(t);
-  }, [screenName, upNextSeconds]);
-
   // Player auto-exit: external mpv exit (idle) or caught-up EOF (ended, no next).
   useEffect(() => {
     if (screenName !== "player") return;
-    if (snap.status === "idle") {
+    if (snap.status === "idle" && snap.queueLength === 0) {
       dispatch({ type: "back" });
     } else if (snap.status === "ended" && !snap.nextPlayable) {
       void playback.stop().catch(() => {});
       dispatch({ type: "back" });
     }
-  }, [screenName, snap.status, snap.nextPlayable, playback]);
+  }, [screenName, snap.status, snap.nextPlayable, snap.queueLength, playback]);
 
   useKeyboard((key) => {
     if (editorLockedRef.current) return;
@@ -246,8 +208,39 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
       dispatch({ type: "closeHelp" });
       return;
     }
-    if (screenName === "upnext" && key.name === "escape") {
-      handleUpNextCancel();
+    if (snap.watchedNotice && !inputFocused) {
+      if (key.name === "s") {
+        void playback.skipWatched();
+        return;
+      }
+      if (key.name === "escape") {
+        playback.dismissWatchedNotice();
+        return;
+      }
+    }
+    if (queueFocusRef.current && key.name === "escape") return; // player queue focus consumes esc first
+    if (!inputFocused && screenName !== "player") {
+      if (key.name === "p" && screenName !== "queue") {
+        void playback.pauseToggle();
+        return;
+      }
+      if (key.name === "n" && !key.shift) {
+        void playback.nextEpisode();
+        return;
+      }
+      if (key.name === "N" || (key.name === "n" && key.shift)) {
+        void playback.previousEpisode();
+        return;
+      }
+    }
+    if (key.name === "v" && !inputFocused) {
+      if (playerOpenRef.current) {
+        playerOpenRef.current = false;
+        dispatch({ type: "back" });
+      } else if (snap.queueLength > 0) {
+        playerOpenRef.current = true;
+        dispatch({ type: "open", screen: { name: "player" } });
+      }
       return;
     }
     const action = keyToAction(key, { searchFocused: inputFocused });
@@ -327,6 +320,7 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
           })}
         </box>
       </box>
+      <ChromeRowsContext.Provider value={extraRows}>
       <box flexGrow={1}>
         {screenName === "home" ? (
           <HomeScreen
@@ -385,6 +379,9 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
             onPlay={(playableId) => {
               if (state.screen.name === "details") void handlePlay(state.screen.titleId, playableId);
             }}
+            onQueueEpisodes={(titleId, ids) =>
+              playback.addToQueue(ids.map((playableId) => ({ titleId, playableId })))
+            }
           />
         ) : null}
         {screenName === "player" ? (
@@ -398,13 +395,14 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
             onCycleSub={() => void playback.cycleSub()}
             onCycleAudio={() => void playback.cycleAudio()}
             onSkipIntro={() => void playback.skipIntro()}
+            onPlayQueueIndex={(i) => void playback.playQueueIndex(i)}
+            onRemoveQueueEntry={(i) => playback.removeFromQueue(i)}
+            onMoveQueueEntry={(f, t) => playback.moveQueueEntry(f, t)}
+            onQueueFocusChange={handleQueueFocusChange}
             images={props.services.images}
             protocol={imageProtocol}
             inputLocked={quitPrompt}
           />
-        ) : null}
-        {screenName === "upnext" ? (
-          <UpNextScreen snap={snap} secondsLeft={upNextSeconds} inputLocked={quitPrompt} images={props.services.images} protocol={imageProtocol} onPlayNow={handleUpNextPlayNow} onCancel={handleUpNextCancel} onEpisodes={handleUpNextCancel} />
         ) : null}
         {quitPrompt ? (
           <box flexDirection="column" padding={1} border borderStyle="single">
@@ -413,6 +411,22 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
         ) : null}
         {state.helpOpen ? <HelpOverlay /> : null}
       </box>
+      </ChromeRowsContext.Provider>
+      {snap.watchedNotice ? <WatchedBanner label={snap.watchedNotice.label} /> : null}
+      {miniVisible ? (
+        <MiniPlayer
+          snap={snap}
+          onTogglePause={() => void playback.pauseToggle()}
+          onNext={() => void playback.nextEpisode()}
+          onPrev={() => void playback.previousEpisode()}
+          onExpand={() => {
+            playerOpenRef.current = true;
+            dispatch({ type: "open", screen: { name: "player" } });
+          }}
+          images={props.services.images}
+          protocol={imageProtocol}
+        />
+      ) : null}
       {toasts.length > 0 ? (
         <box
           position="absolute"
@@ -436,7 +450,7 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
         </box>
       ) : null}
       <box paddingLeft={1} border={["top"]} borderStyle="single" borderColor="#1c2735">
-        <text>{FOOTER_HINTS[screenName] ?? ""}</text>
+        <text>{(FOOTER_HINTS[screenName] ?? "") + (snap.queueLength > 0 && screenName !== "player" ? " · p pause · n/N next/prev · v player" : "")}</text>
       </box>
     </box>
   );

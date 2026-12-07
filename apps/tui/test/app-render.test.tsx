@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { testRender } from "@opentui/react/test-utils";
 import { Aggregator, Registry, type Fetcher, type PageData, type Provider } from "@tui-stream/core";
 import { createLuciferProvider } from "@tui-stream/provider-lucifer";
-import { openDb, runMigrations, FeedCacheRepo, DownloadRepo, PlayableRepo, ProgressRepo, ProviderRefRepo, ProviderStateRepo, SettingsRepo, ShelfLayoutRepo, TitleRepo, WatchedRepo, WatchlistRepo } from "@tui-stream/storage";
+import { openDb, runMigrations, FeedCacheRepo, DownloadRepo, PlayableRepo, ProgressRepo, ProviderRefRepo, ProviderStateRepo, SettingsRepo, ShelfLayoutRepo, TitleRepo, WatchedRepo, WatchlistRepo, PlayQueueRepo } from "@tui-stream/storage";
 import { App, type AppServices } from "../src/ui/App";
 import { SearchService } from "../src/services/search";
 import { DetailsService } from "../src/services/details";
@@ -53,6 +53,7 @@ function makeServices(seedDb?: (db: import("bun:sqlite").Database) => void, opts
     playables: new PlayableRepo(db),
     progress: new ProgressRepo(db),
     watched: new WatchedRepo(db),
+    playQueue: new PlayQueueRepo(db),
     settings,
     launcher: new FakeMpv().launcher,
     mpvAvailable: true,
@@ -275,7 +276,7 @@ test("search flow: typing a query then Enter opens details with episode rows", a
   }
 });
 
-test("Up Next overlay fires again when the same episode is replayed to EOF", async () => {
+test("EOF does not open an Up Next overlay (queue auto-advance replaced it)", async () => {
   const ORIGIN = "https://luciferdonghua.in";
   const fixture = (name: string) => readFileSync(new URL(`../../../providers/lucifer/test/fixtures/${name}`, import.meta.url), "utf8");
   const page = (url: string, html: string): PageData => ({ status: 200, finalUrl: url, html, headers: {} });
@@ -302,7 +303,7 @@ test("Up Next overlay fires again when the same episode is replayed to EOF", asy
   const baseSnap: Snap = {
     status: "idle", titleId: null, playableId: null, titleName: null, episodeLabel: null,
     timePos: 0, duration: 0, paused: false, volume: 80, subTrack: null, audioTrack: null,
-    error: null, nextPlayable: null, introEndAt: null,
+    error: null, nextPlayable: null, queueLength: 0, queueIndex: -1, queueEntries: [], watchedNotice: null, introEndAt: null,
   };
   let current: Snap = { ...baseSnap, titleId: 1, playableId: 10, titleName: "Show", episodeLabel: "1" };
   let failPlay = false;
@@ -400,51 +401,22 @@ test("Up Next overlay fires again when the same episode is replayed to EOF", asy
     await setup.renderOnce();
     expect(setup.captureCharFrame()).toContain("Playing");
 
-    const ended: Snap = { ...current, status: "ended", nextPlayable: { playableId: 11, label: "2", posterUrl: "https://img.example/poster.webp" } };
+    const ended: Snap = { ...current, status: "ended", queueLength: 52, queueIndex: 0, nextPlayable: { playableId: 11, label: "2", posterUrl: "https://img.example/poster.webp" } };
     emit(ended);
     await new Promise((r) => setTimeout(r, 150));
     await setup.renderOnce();
-    expect(setup.captureCharFrame()).toContain("Up Next");
+    expect(setup.captureCharFrame()).not.toContain("Up Next"); // queue auto-advance replaces the countdown overlay
+    expect(setup.captureCharFrame()).toContain("Finished");
 
-    // Cancel via esc: lands on Details (replace), and Up Next must not reopen.
-    setup.mockInput.pressEscape();
-    await new Promise((r) => setTimeout(r, 300));
-    await setup.renderOnce();
-    expect(setup.captureCharFrame()).toContain("50 episodes"); // back at Details
-    expect(setup.captureCharFrame()).not.toContain("Up Next");
-    await new Promise((r) => setTimeout(r, 250));
-    await setup.renderOnce();
-    expect(setup.captureCharFrame()).not.toContain("Up Next"); // no reopen loop
-
-    // Replay the same episode to EOF again: Up Next must fire a second time.
-    setup.mockInput.pressEnter(); // Details Enter -> play (stub emits playing) -> Player
-    await new Promise((r) => setTimeout(r, 200));
-    await setup.renderOnce();
-    expect(setup.captureCharFrame()).toContain("Playing");
-    emit({ ...current, status: "ended", nextPlayable: { playableId: 11, label: "2", posterUrl: "https://img.example/poster.webp" } });
+    // Replay the same episode to EOF again: still no Up Next overlay.
+    emit({ ...ended, status: "playing" });
     await new Promise((r) => setTimeout(r, 150));
     await setup.renderOnce();
-    expect(setup.captureCharFrame()).toContain("Up Next");
-
-    // Play-now failure: error toast surfaces, screen stays on Up Next (not silently stuck).
-    failPlay = true;
-    setup.mockInput.pressEnter();
-    await new Promise((r) => setTimeout(r, 300));
+    expect(setup.captureCharFrame()).toContain("Playing");
+    emit({ ...ended, status: "ended" });
+    await new Promise((r) => setTimeout(r, 150));
     await setup.renderOnce();
-    expect(setup.captureCharFrame()).toContain("No playable sources found");
-    expect(setup.captureCharFrame()).toContain("Up Next");
-    expect(services.toasts.list().some((t) => t.kind === "error" && t.message.includes("No playable sources"))).toBe(true);
-
-    // Cancel again → Details; a further esc must reach Search (no stale Player frame).
-    setup.mockInput.pressEscape();
-    await new Promise((r) => setTimeout(r, 300));
-    await setup.renderOnce();
-    expect(setup.captureCharFrame()).toContain("50 episodes");
-    setup.mockInput.pressEscape();
-    await new Promise((r) => setTimeout(r, 300));
-    await setup.renderOnce();
-    expect(setup.captureCharFrame()).toContain("Start typing");
-    expect(setup.captureCharFrame()).not.toContain("50 episodes");
+    expect(setup.captureCharFrame()).not.toContain("Up Next");
   } finally {
     setup.renderer.destroy();
   }
@@ -1015,6 +987,172 @@ test("esc in the settings path editor cancels the edit without leaving Settings"
     expect(frame).toContain("DOWNLOADS"); // still on Settings
     expect(frame).not.toContain("folder is created if missing"); // overlay closed
     expect(services.settings.get().downloadDir).toBe(start);
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+function queueSeededServices() {
+  return makeServices((db) => {
+    const titles = new TitleRepo(db);
+    const playables = new PlayableRepo(db);
+    const t = titles.upsertByProviderRef("lucifer-donghua", { kind: "anime", name: "Queue Head Show", externalId: "https://x/qh/" });
+    playables.replaceForTitle(t.id, "lucifer-donghua", [
+      { externalRef: "https://x/qh/ep-1/", label: "1", number: 1 },
+      { externalRef: "https://x/qh/ep-2/", label: "2", number: 2 },
+      { externalRef: "https://x/qh/ep-3/", label: "3", number: 3 },
+    ]);
+    const eps = playables.listForTitle(t.id);
+    new PlayQueueRepo(db).save(eps.map((e) => ({ titleId: t.id, playableId: e.id })), 0);
+  });
+}
+
+test("mini-bar shows restored queue on Home and hides when queue empty", async () => {
+  const services = queueSeededServices();
+  const setup = await testRender(<App services={services} onQuit={() => {}} />, { width: 80, height: 40 });
+  try {
+    await setup.renderOnce();
+    await new Promise((r) => setTimeout(r, 250));
+    await setup.renderOnce();
+    const frame = setup.captureCharFrame();
+    expect(frame).toContain("Queue Head Show EP1");
+    expect(frame).toContain("1/3");
+    expect(frame).toContain("v player"); // transport keys discoverable in footer
+  } finally {
+    setup.renderer.destroy();
+  }
+
+  const empty = makeServices();
+  const bare = await testRender(<App services={empty} onQuit={() => {}} />, { width: 80, height: 40 });
+  try {
+    await bare.renderOnce();
+    await new Promise((r) => setTimeout(r, 250));
+    await bare.renderOnce();
+    expect(bare.captureCharFrame()).not.toContain("1/3");
+    expect(bare.captureCharFrame()).not.toContain("v player");
+  } finally {
+    bare.renderer.destroy();
+  }
+});
+
+test("global v expands and collapses the player from Home", async () => {
+  const services = queueSeededServices();
+  const setup = await testRender(<App services={services} onQuit={() => {}} />, { width: 80, height: 40 });
+  try {
+    await setup.renderOnce();
+    await new Promise((r) => setTimeout(r, 250));
+    setup.mockInput.pressKey("v");
+    await new Promise((r) => setTimeout(r, 80)); // let the expand commit land before the next press
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("Vol"); // full player controls line
+    setup.mockInput.pressKey("v");
+    await new Promise((r) => setTimeout(r, 80));
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("Nothing here yet"); // back on Home
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("global p does not pause while search is focused", async () => {
+  const services = queueSeededServices();
+  const setup = await testRender(<App services={services} onQuit={() => {}} />, { width: 80, height: 40 });
+  try {
+    await setup.renderOnce();
+    await new Promise((r) => setTimeout(r, 250));
+    setup.mockInput.pressKey("/");
+    await setup.renderOnce();
+    setup.mockInput.typeText("p");
+    await setup.renderOnce();
+    const searchLine = setup.captureCharFrame().split("\n").find((l) => l.includes("Search:")) ?? "";
+    expect(searchLine).toContain("p");
+    expect(services.playback.snapshot().paused).toBe(false);
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("80x24 with mini-bar visible keeps focused settings row visible", async () => {
+  const services = queueSeededServices();
+  const setup = await testRender(<App services={services} onQuit={() => {}} />, { width: 80, height: 24 });
+  try {
+    await setup.renderOnce();
+    await new Promise((r) => setTimeout(r, 250));
+    setup.mockInput.pressKey("4");
+    await setup.renderOnce();
+    for (let i = 0; i < 14; i++) setup.mockInput.pressArrow("down"); // last actionable row
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("Clear feed cache");
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("v after play-open collapses once and reopens once (no stack pollution)", async () => {
+  const services = makeServices((db) => {
+    const titles = new TitleRepo(db);
+    const playables = new PlayableRepo(db);
+    const t = titles.upsertByProviderRef("lucifer-donghua", { kind: "anime", name: "Queue Head Show", externalId: "https://x/qh/" });
+    playables.replaceForTitle(t.id, "lucifer-donghua", [
+      { externalRef: "https://x/qh/ep-1/", label: "1", number: 1 },
+      { externalRef: "https://x/qh/ep-2/", label: "2", number: 2 },
+      { externalRef: "https://x/qh/ep-3/", label: "3", number: 3 },
+    ]);
+    const eps = playables.listForTitle(t.id);
+    new PlayQueueRepo(db).save(eps.map((e) => ({ titleId: t.id, playableId: e.id })), 0);
+    new ProgressRepo(db).upsert(t.id, eps[0]!.id, 100, 1400); // Continue Watching card
+  });
+  const setup = await testRender(<App services={services} onQuit={() => {}} />, { width: 80, height: 40 });
+  try {
+    await setup.renderOnce();
+    await new Promise((r) => setTimeout(r, 250));
+    setup.mockInput.pressEnter(); // play CW card -> openPlayer
+    await new Promise((r) => setTimeout(r, 200));
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("Vol"); // full player open via play
+    setup.mockInput.pressKey("v");
+    await new Promise((r) => setTimeout(r, 80));
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).not.toContain("Vol"); // collapsed to browsing
+    expect(setup.captureCharFrame()).toContain("1/3"); // mini-bar still visible
+    setup.mockInput.pressKey("v");
+    await new Promise((r) => setTimeout(r, 80));
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("Vol"); // reopened exactly once
+    setup.mockInput.pressEscape();
+    await new Promise((r) => setTimeout(r, 80));
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).not.toContain("Vol"); // single esc leaves (no stacked player frames)
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("player queue panel at 80x24 in-App shows the last entry when browsed to it", async () => {
+  const services = makeServices((db) => {
+    const titles = new TitleRepo(db);
+    const playables = new PlayableRepo(db);
+    const t = titles.upsertByProviderRef("lucifer-donghua", { kind: "anime", name: "Long Queue Show", externalId: "https://x/lq/" });
+    playables.replaceForTitle(
+      t.id,
+      "lucifer-donghua",
+      Array.from({ length: 20 }, (_, i) => ({ externalRef: `https://x/lq/ep-${i + 1}/`, label: String(i + 1), number: i + 1 })),
+    );
+    const eps = playables.listForTitle(t.id);
+    new PlayQueueRepo(db).save(eps.map((e) => ({ titleId: t.id, playableId: e.id })), 0);
+  });
+  const setup = await testRender(<App services={services} onQuit={() => {}} />, { width: 80, height: 24 });
+  try {
+    await setup.renderOnce();
+    await new Promise((r) => setTimeout(r, 250));
+    setup.mockInput.pressKey("v"); // expand player
+    await new Promise((r) => setTimeout(r, 80));
+    await setup.renderOnce();
+    setup.mockInput.pressTab(); // focus queue panel
+    await setup.renderOnce();
+    for (let i = 0; i < 25; i++) setup.mockInput.pressArrow("down");
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("EP20");
   } finally {
     setup.renderer.destroy();
   }

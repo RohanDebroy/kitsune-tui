@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { testRender } from "@opentui/react/test-utils";
 import type { PlaybackSnapshot } from "../src/services/playback";
-import { PlayerScreen, UpNextScreen } from "../src/ui/player";
+import { MiniPlayer, PlayerScreen, WatchedBanner } from "../src/ui/player";
 
 const snap = (over: Partial<PlaybackSnapshot> = {}): PlaybackSnapshot => ({
   status: "playing",
@@ -17,6 +17,10 @@ const snap = (over: Partial<PlaybackSnapshot> = {}): PlaybackSnapshot => ({
   audioTrack: "Japanese",
   error: null,
   nextPlayable: null,
+  queueLength: 0,
+  queueIndex: -1,
+  queueEntries: [],
+  watchedNotice: null,
   introEndAt: null,
   ...over,
 });
@@ -37,6 +41,9 @@ function spies() {
       onCycleSub: rec("sub"),
       onCycleAudio: rec("audio"),
       onSkipIntro: rec("skipIntro"),
+      onPlayQueueIndex: (i: number) => calls.push(`playq:${i}`),
+      onRemoveQueueEntry: (i: number) => calls.push(`removeq:${i}`),
+      onMoveQueueEntry: (f: number, t: number) => calls.push(`moveq:${f}:${t}`),
     },
   };
 }
@@ -85,33 +92,6 @@ test("PlayerScreen keys dispatch callbacks (space/←/→/↑/n/N/s/a)", async (
   }
 });
 
-test("UpNextScreen shows next episode + countdown and Enter plays", async () => {
-  let played = false;
-  const setup = await testRender(
-    <UpNextScreen
-      snap={snap({ status: "ended", nextPlayable: { playableId: 11, label: "36", posterUrl: null } })}
-      secondsLeft={5}
-      onPlayNow={() => {
-        played = true;
-      }}
-      onCancel={() => {}}
-      onEpisodes={() => {}}
-    />,
-    { width: 80, height: 16 },
-  );
-  try {
-    await setup.renderOnce();
-    const frame = setup.captureCharFrame();
-    expect(frame).toContain("Up Next");
-    expect(frame).toContain("36");
-    expect(frame).toContain("Playing in 5s");
-    setup.mockInput.pressEnter();
-    await setup.renderOnce();
-    expect(played).toBe(true);
-  } finally {
-    setup.renderer.destroy();
-  }
-});
 
 test("Skip Intro hint shows only when introEndAt active; i key dispatches", async () => {
   const { calls, props } = spies();
@@ -138,40 +118,171 @@ test("Skip Intro hint shows only when introEndAt active; i key dispatches", asyn
   }
 });
 
-test("UpNextScreen requests the next-episode poster image", async () => {
-  const { mkdtempSync } = await import("node:fs");
-  const { join } = await import("node:path");
-  const { tmpdir } = await import("node:os");
-  const { ImageService } = await import("../src/services/images");
-  const fetched: string[] = [];
-  const images = new ImageService({
-    cacheDir: join(mkdtempSync(join(tmpdir(), "tui-stream-upnext-img-")), "cache"),
-    fetchFn: async (url: string) => {
-      fetched.push(url);
-      return new Response(Uint8Array.from({ length: 16 }, (_, i) => i));
-    },
-  });
+
+test("MiniPlayer renders title, position, progress and transport glyphs", async () => {
   const setup = await testRender(
-    <UpNextScreen
-      snap={snap({
-        status: "ended",
-        nextPlayable: { playableId: 11, label: "36", posterUrl: "https://img.example/next.webp" },
-      })}
-      secondsLeft={5}
-      images={images}
-      protocol="blocks"
-      onPlayNow={() => {}}
-      onCancel={() => {}}
-      onEpisodes={() => {}}
+    <MiniPlayer
+      snap={snap({ queueLength: 52, queueIndex: 4, status: "paused", paused: true })}
+      onTogglePause={() => {}}
+      onNext={() => {}}
+      onPrev={() => {}}
+      onExpand={() => {}}
     />,
-    { width: 80, height: 16 },
+    { width: 100, height: 10 },
   );
   try {
     await setup.renderOnce();
-    await new Promise((r) => setTimeout(r, 150));
+    const frame = setup.captureCharFrame();
+    expect(frame).toContain("The Great Ruler [Da Zhuzai] EP35");
+    expect(frame).toContain("5/52");
+    expect(frame).toContain("10:00 / 20:00");
+    expect(frame).toContain("▶"); // paused state glyph
+    expect(frame).toContain("●"); // seek knob
+    expect(frame).toContain("Queue"); // visible queue button (opens full player)
+    const rows = frame.split("\n").filter((l) => l.trim().length > 0);
+    expect(rows).toHaveLength(3); // title / transport / seek — poster spans all three
+    const seekRow = rows.find((l) => l.includes("●")) ?? "";
+    expect(seekRow.indexOf("●")).toBeGreaterThan(6); // seek contained right of the poster, not full-width
+    expect(rows[0]!.indexOf("The Great Ruler")).toBe(10); // left padding 2 + poster 6 + gap 2
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("MiniPlayer renders nothing when the queue is empty", async () => {
+  const setup = await testRender(
+    <MiniPlayer snap={snap({ queueLength: 0, queueIndex: -1 })} onTogglePause={() => {}} onNext={() => {}} onPrev={() => {}} onExpand={() => {}} />,
+    { width: 100, height: 10 },
+  );
+  try {
     await setup.renderOnce();
-    expect(fetched).toContain("https://img.example/next.webp");
-    expect(setup.captureCharFrame()).toContain("36");
+    expect(setup.captureCharFrame()).not.toContain("The Great Ruler");
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("WatchedBanner renders label with skip/close actions", async () => {
+  const setup = await testRender(<WatchedBanner label="6" />, { width: 100, height: 6 });
+  try {
+    await setup.renderOnce();
+    const frame = setup.captureCharFrame();
+    expect(frame).toContain("EP6 already watched");
+    expect(frame).toContain("[s]");
+    expect(frame).toContain("Skip to next unwatched");
+    expect(frame).toContain("[esc]");
+    expect(frame).toContain("Close");
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+const queueSnap = (over: Partial<PlaybackSnapshot> = {}): PlaybackSnapshot => snap({
+  queueLength: 3,
+  queueIndex: 1,
+  queueEntries: [
+    { titleId: 1, playableId: 9, titleName: "The Great Ruler [Da Zhuzai]", label: "34", watched: true },
+    { titleId: 1, playableId: 10, titleName: "The Great Ruler [Da Zhuzai]", label: "35", watched: false },
+    { titleId: 1, playableId: 11, titleName: "The Great Ruler [Da Zhuzai]", label: "36", watched: false },
+  ],
+  ...over,
+});
+
+test("PlayerScreen queue panel renders current highlighted and watched dimmed", async () => {
+  const { props } = spies();
+  const setup = await testRender(<PlayerScreen snap={queueSnap()} {...props} />, { width: 110, height: 30 });
+  try {
+    await setup.renderOnce();
+    const frame = setup.captureCharFrame();
+    expect(frame).toContain("QUEUE");
+    expect(frame).toContain("2/3");
+    expect(frame).toContain("EP35");
+    expect(frame).toContain("EP36");
+    expect(frame).toContain("✓");
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("queue focus: arrows move cursor, enter plays, x removes, K/J reorder", async () => {
+  const { calls, props } = spies();
+  const setup = await testRender(<PlayerScreen snap={queueSnap()} {...props} />, { width: 110, height: 30 });
+  try {
+    await setup.renderOnce();
+    setup.mockInput.pressTab(); // focus queue panel
+    await setup.renderOnce();
+    setup.mockInput.pressArrow("down"); // cursor 1 -> 2
+    await setup.renderOnce();
+    setup.mockInput.pressEnter();
+    await setup.renderOnce();
+    expect(calls).toContain("playq:2");
+    setup.mockInput.pressKey("x");
+    await setup.renderOnce();
+    expect(calls).toContain("removeq:2");
+    setup.mockInput.pressKey("J"); // move entry at cursor (clamped 1) down -> moveq:1:2? bounds: len3 cursor after remove clamps 1; J -> move to 2
+    await setup.renderOnce();
+    expect(calls.some((c) => c.startsWith("moveq:"))).toBe(true);
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("s yields to the watched banner while present (no sub cycle)", async () => {
+  const { calls, props } = spies();
+  const setup = await testRender(
+    <PlayerScreen snap={queueSnap({ watchedNotice: { playableId: 11, label: "36" } })} {...props} />,
+    { width: 110, height: 30 },
+  );
+  try {
+    await setup.renderOnce();
+    setup.mockInput.pressKey("s");
+    await setup.renderOnce();
+    expect(calls).not.toContain("sub");
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("mixed queue header shows Mixed", async () => {
+  const { props } = spies();
+  const setup = await testRender(
+    <PlayerScreen
+      snap={queueSnap({
+        queueEntries: [
+          { titleId: 1, playableId: 10, titleName: "The Great Ruler [Da Zhuzai]", label: "35", watched: false },
+          { titleId: 2, playableId: 20, titleName: "Renegade Immortal", label: "5", watched: false },
+        ],
+        queueLength: 2,
+        queueIndex: 0,
+      })}
+      {...props}
+    />,
+    { width: 110, height: 30 },
+  );
+  try {
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("Mixed");
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("MiniPlayer ended state shows the play glyph", async () => {
+  const setup = await testRender(
+    <MiniPlayer
+      snap={snap({ queueLength: 3, queueIndex: 2, status: "ended", paused: false })}
+      onTogglePause={() => {}}
+      onNext={() => {}}
+      onPrev={() => {}}
+      onExpand={() => {}}
+    />,
+    { width: 100, height: 10 },
+  );
+  try {
+    await setup.renderOnce();
+    const frame = setup.captureCharFrame();
+    expect(frame).toContain("▶");
+    expect(frame).not.toContain("⏸");
   } finally {
     setup.renderer.destroy();
   }

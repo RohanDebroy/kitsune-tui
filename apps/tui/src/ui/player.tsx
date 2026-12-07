@@ -1,10 +1,12 @@
 /** Player remote-control screen + Up Next overlay (spec §3.5/§3.6). Dumb components: render snapshots, emit key actions. */
 
-import { useKeyboard } from "@opentui/react";
-import type { ReactNode } from "react";
+import { createTextAttributes } from "@opentui/core";
+import { useKeyboard, useTerminalDimensions } from "@opentui/react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { PlaybackSnapshot } from "../services/playback";
 import type { ImageProtocolMode, ImageService } from "../services/images";
 import { Poster } from "./poster";
+import { useExtraChromeRows } from "./chrome";
 
 function fmt(sec: number): string {
   const s = Math.max(0, Math.round(sec));
@@ -17,9 +19,19 @@ function fmt(sec: number): string {
   return `${m}:${String(ss).padStart(2, "0")}`;
 }
 
-function bar(frac: number, cells = 24): string {
-  const f = Math.max(0, Math.min(cells, Math.round(frac * cells)));
-  return `[${"█".repeat(f)}${"░".repeat(cells - f)}]`;
+function truncate(s: string, n: number): string {
+  return s.length > n ? `${s.slice(0, n - 1)}…` : s;
+}
+
+function seekTrack(frac: number, cells: number): ReactNode {
+  const f = Math.max(0, Math.min(cells - 1, Math.round(frac * cells)));
+  return (
+    <>
+      <text fg="#9fc2e8">{"─".repeat(f)}</text>
+      <text fg="#ffffff">●</text>
+      <text fg="#2a3648">{"─".repeat(Math.max(0, cells - f - 1))}</text>
+    </>
+  );
 }
 
 export interface PlayerScreenProps {
@@ -32,6 +44,11 @@ export interface PlayerScreenProps {
   onCycleSub(): void;
   onCycleAudio(): void;
   onSkipIntro(): void;
+  onPlayQueueIndex?(index: number): void;
+  onRemoveQueueEntry?(index: number): void;
+  onMoveQueueEntry(from: number, to: number): void;
+  /** Fired synchronously when queue-panel focus toggles; App swallows esc-back meanwhile. */
+  onQueueFocusChange?(focused: boolean): void;
   images?: ImageService;
   protocol?: ImageProtocolMode;
   /** True while a modal (quit prompt) owns the keyboard — screen keys are gated off. */
@@ -40,9 +57,80 @@ export interface PlayerScreenProps {
 
 export function PlayerScreen(props: PlayerScreenProps): ReactNode {
   const { snap } = props;
+  const { width, height } = useTerminalDimensions();
+  const extraChrome = useExtraChromeRows();
+  const [queueFocus, setQueueFocus] = useState(false);
+  const [queueCursor, setQueueCursor] = useState(Math.max(0, snap.queueIndex));
+  const entries = snap.queueEntries ?? [];
+  const showQueue = snap.queueLength > 0;
+
+  useEffect(() => {
+    setQueueCursor(Math.max(0, Math.min(snap.queueIndex, Math.max(0, entries.length - 1))));
+  }, [snap.queueIndex, entries.length]);
+  useEffect(
+    () => () => {
+      props.onQueueFocusChange?.(false);
+    },
+    // mount-only cleanup: release App's queue-focus gate on unmount
+    [],
+  );
+
+  const toggleQueueFocus = (focused: boolean) => {
+    setQueueFocus(focused);
+    props.onQueueFocusChange?.(focused);
+  };
+
   useKeyboard((key) => {
     if (props.inputLocked) return;
-    const name = key.shift && key.name === "n" ? "N" : key.name;
+    const name =
+      key.shift && (key.name === "n" || key.name === "k" || key.name === "j")
+        ? key.name.toUpperCase()
+        : key.name;
+    if (queueFocus) {
+      if (key.name === "escape") {
+        key.stopPropagation();
+        toggleQueueFocus(false);
+        return;
+      }
+      if (key.name === "tab") {
+        toggleQueueFocus(false);
+        return;
+      }
+      if (name === "up" || name === "k") {
+        setQueueCursor((c) => Math.max(0, c - 1));
+        return;
+      }
+      if (name === "down" || name === "j") {
+        setQueueCursor((c) => Math.min(Math.max(0, entries.length - 1), c + 1));
+        return;
+      }
+      if (key.name === "enter" || key.name === "return") {
+        props.onPlayQueueIndex?.(queueCursor);
+        return;
+      }
+      if (key.name === "x") {
+        props.onRemoveQueueEntry?.(queueCursor);
+        return;
+      }
+      if (name === "K") {
+        props.onMoveQueueEntry?.(queueCursor, queueCursor - 1);
+        setQueueCursor((c) => Math.max(0, c - 1));
+        return;
+      }
+      if (name === "J") {
+        props.onMoveQueueEntry?.(queueCursor, queueCursor + 1);
+        setQueueCursor((c) => Math.min(Math.max(0, entries.length - 1), c + 1));
+        return;
+      }
+      if (key.name === "s" && snap.watchedNotice) return; // banner owns s (App handles skip)
+      return; // queue focus swallows other transport keys until toggled back
+    }
+    if (key.name === "tab" && showQueue) {
+      setQueueCursor(Math.max(0, snap.queueIndex));
+      toggleQueueFocus(true);
+      return;
+    }
+    if (key.name === "s" && snap.watchedNotice) return; // banner owns s while visible
     if (key.name === "space") props.onPause();
     else if (name === "right" || name === "l") props.onSeek(5);
     else if (name === "left" || name === "h") props.onSeek(-5);
@@ -50,8 +138,8 @@ export function PlayerScreen(props: PlayerScreenProps): ReactNode {
     else if (name === "down") props.onVolume(-5);
     else if (name === "n") props.onNext();
     else if (name === "N") props.onPrev();
-    else if (name === "s") props.onCycleSub();
-    else if (name === "a") props.onCycleAudio();
+    else if (key.name === "s") props.onCycleSub();
+    else if (key.name === "a") props.onCycleAudio();
     else if (key.name === "i") props.onSkipIntro();
   });
 
@@ -66,63 +154,162 @@ export function PlayerScreen(props: PlayerScreenProps): ReactNode {
             ? "Error"
             : "▶ Playing";
 
+  const queueW = Math.min(44, Math.max(28, Math.floor(width * 0.38)));
+  const leftW = Math.max(20, width - 4 - queueW - 1);
+  const titles = new Set(entries.map((e) => e.titleName));
+  const mixed = titles.size > 1;
+  const queueTitle = mixed ? "Mixed" : (entries[0]?.titleName ?? "");
+  const visibleQ = Math.max(1, height - 12 - extraChrome);
+  const qStart = Math.min(
+    Math.max(0, queueCursor - Math.floor(visibleQ / 2)),
+    Math.max(0, entries.length - visibleQ),
+  );
+  const visibleEntries = entries.slice(qStart, qStart + visibleQ);
+  const seekPrefix = `${statusText} `;
+  const seekSuffix = ` ${fmt(snap.timePos)} / ${fmt(snap.duration)}`;
+  const seekCells = Math.max(8, leftW - seekPrefix.length - seekSuffix.length - 1); // -1 safety, see MiniPlayer
+
   return (
     <box flexDirection="row" padding={1}>
-      {props.images && snap.posterUrl ? (
-        <Poster service={props.images} url={snap.posterUrl} width={14} height={8} protocol={props.protocol ?? null} label={snap.titleName ?? ""} />
+      <box flexDirection="column" {...(showQueue ? { width: leftW } : {})} flexGrow={showQueue ? 0 : 1}>
+        {props.images && snap.posterUrl ? (
+          <Poster service={props.images} url={snap.posterUrl} width={14} height={8} protocol={props.protocol ?? null} label={snap.titleName ?? ""} />
+        ) : null}
+        <box flexDirection="column" paddingTop={1}>
+          <text fg="#ffffff" attributes={createTextAttributes({ bold: true })}>
+            {snap.episodeLabel ? `EP${snap.episodeLabel}` : (snap.titleName ?? "Nothing playing")}
+          </text>
+          <text fg="#8b98a9">{snap.titleName ?? ""}</text>
+          <box flexDirection="row">
+            <text>{seekPrefix}</text>
+            {seekTrack(snap.duration > 0 ? snap.timePos / snap.duration : 0, seekCells)}
+            <text>{seekSuffix}</text>
+          </box>
+          <text fg="#d6deeb">{`⏮ ${snap.paused || snap.status === "paused" ? "▶" : "⏸"} ⏭`}</text>
+          <text>
+            Vol {snap.volume} · Subs: {snap.subTrack ?? "—"} · Audio: {snap.audioTrack ?? "—"}
+          </text>
+          {snap.error ? <text fg="#d9534f">{snap.error}</text> : null}
+          {snap.introEndAt !== null ? <text>[i] Skip intro</text> : null}
+          <text fg="#5b6a7a">space pause · ←→ seek · ↑↓ volume · n/N episode · s subs · a audio{showQueue ? " · tab queue" : ""} · esc back</text>
+        </box>
+      </box>
+      {showQueue ? (
+        <box flexDirection="column" width={queueW} border={["left"]} borderStyle="single" borderColor="#1c2735" paddingLeft={2}>
+          <text fg="#5b6a7a">
+            QUEUE — {queueTitle} · {snap.queueIndex + 1}/{snap.queueLength}
+          </text>
+          <box height={1} />
+          {visibleEntries.map((e, vi) => {
+            const idx = qStart + vi;
+            const isCurrent = idx === snap.queueIndex;
+            const isCursor = queueFocus && idx === queueCursor;
+            const label = mixed ? `${e.titleName} EP${e.label}` : `EP${e.label}`;
+            return (
+              <box key={e.playableId} flexDirection="row" width={queueW - 3} {...(isCurrent ? { backgroundColor: "#1d3350" } : {})}>
+                <text fg={isCurrent || isCursor ? "#ffffff" : "#4f8ff7"}>{isCurrent ? "▶ " : isCursor ? "▸ " : "  "}</text>
+                <text wrapMode="none" fg={isCurrent ? "#ffffff" : e.watched ? "#5b6a7a" : "#d6deeb"}>
+                  {truncate(label, queueW - 8)}
+                </text>
+                {e.watched ? <text fg="#3fb68b"> ✓</text> : null}
+              </box>
+            );
+          })}
+          {queueFocus ? <text fg="#5b6a7a">enter play · x remove · K/J move · esc back</text> : null}
+        </box>
       ) : null}
-      <box flexDirection="column" paddingLeft={props.images && snap.posterUrl ? 2 : 0}>
-        <text>
-          {snap.titleName ?? "Nothing playing"}
-          {snap.episodeLabel ? ` — EP${snap.episodeLabel}` : ""}
-        </text>
-        <text>
-          {statusText} {bar(snap.duration > 0 ? snap.timePos / snap.duration : 0)} {fmt(snap.timePos)} / {fmt(snap.duration)}
-        </text>
-        <text>
-          Vol {snap.volume} · Subs: {snap.subTrack ?? "—"} · Audio: {snap.audioTrack ?? "—"}
-        </text>
-        {snap.error ? <text>{snap.error}</text> : null}
-        {snap.introEndAt !== null ? <text>[i] Skip intro</text> : null}
-        <text>space pause · ←→ seek · ↑↓ volume · n/N episode · s subs · a audio · esc back</text>
+    </box>
+  );
+}
+
+export interface MiniPlayerProps {
+  snap: PlaybackSnapshot;
+  onTogglePause(): void;
+  onNext(): void;
+  onPrev(): void;
+  onExpand(): void;
+  images?: ImageService;
+  protocol?: ImageProtocolMode;
+}
+
+/** Persistent bottom mini-bar (spec §7.1): visible on every view while a queue exists. */
+export function MiniPlayer(props: MiniPlayerProps): ReactNode {
+  const { snap } = props;
+  const { width } = useTerminalDimensions();
+  if (snap.queueLength === 0) return null;
+  const frac = snap.duration > 0 ? snap.timePos / snap.duration : 0;
+  const times = `${fmt(snap.timePos)} / ${fmt(snap.duration)}`;
+  // Seek lives in the right column (row 3 of content): inner width = width -
+  // root paddingLeft 2 - poster 6 - column paddingLeft 2 - root paddingRight 2;
+  // then space + times + 1 safety.
+  const cells = Math.max(8, width - 14 - times.length);
+  const title = `${snap.titleName ?? ""}${snap.episodeLabel ? ` EP${snap.episodeLabel}` : ""}`;
+  const pos = `${snap.queueIndex + 1}/${snap.queueLength}`;
+  const glyph = snap.status === "playing" ? "⏸" : snap.status === "starting" ? "…" : "▶";
+  const titleBudget = Math.max(8, width - 23 - pos.length); // pads (2+2+2) + poster 6 + space 1 + Queue button 9 + 1 safety
+  return (
+    <box flexDirection="row" paddingTop={1} paddingBottom={1} paddingLeft={2} paddingRight={2} backgroundColor="#131c29">
+      {props.images && snap.posterUrl ? (
+        <Poster service={props.images} url={snap.posterUrl} width={6} height={3} protocol={props.protocol ?? null} label={snap.episodeLabel ?? ""} />
+      ) : (
+        <box width={6} height={3} backgroundColor="#5e2438" justifyContent="center" alignItems="center">
+          <text fg="#ffffff" attributes={createTextAttributes({ bold: true })}>{`EP${snap.episodeLabel ?? ""}`}</text>
+        </box>
+      )}
+      <box flexDirection="column" flexGrow={1} paddingLeft={2}>
+        <box flexDirection="row" alignItems="center">
+          <text wrapMode="none" fg="#ffffff" attributes={createTextAttributes({ bold: true })}>
+            {truncate(title, titleBudget)}
+          </text>
+          <text fg="#5b6a7a"> {pos}</text>
+          <box flexGrow={1} />
+          <box
+            backgroundColor="#264f78"
+            paddingLeft={1}
+            paddingRight={1}
+            onMouseDown={(e) => {
+              if (e.button === 0) props.onExpand();
+            }}
+          >
+            <text fg="#ffffff">☰ Queue</text>
+          </box>
+        </box>
+        <box flexDirection="row">
+          <box flexGrow={1} />
+          <box backgroundColor="#1d3350" paddingLeft={2} paddingRight={2}>
+            <text fg="#d6deeb">⏮</text>
+          </box>
+          <box backgroundColor="#264f78" paddingLeft={2} paddingRight={2} marginLeft={1}>
+            <text fg="#ffffff">{glyph}</text>
+          </box>
+          <box backgroundColor="#1d3350" paddingLeft={2} paddingRight={2} marginLeft={1}>
+            <text fg="#d6deeb">⏭</text>
+          </box>
+          <box flexGrow={1} />
+        </box>
+        <box flexDirection="row">
+          {seekTrack(frac, cells)}
+          <text fg="#d6deeb"> {times}</text>
+        </box>
       </box>
     </box>
   );
 }
 
-export interface UpNextScreenProps {
-  snap: PlaybackSnapshot;
-  secondsLeft: number;
-  onPlayNow(): void;
-  onCancel(): void;
-  onEpisodes(): void;
-  images?: ImageService;
-  protocol?: ImageProtocolMode;
-  /** True while a modal (quit prompt) owns the keyboard — screen keys are gated off. */
-  inputLocked?: boolean;
+export interface WatchedBannerProps {
+  label: string;
 }
 
-export function UpNextScreen(props: UpNextScreenProps): ReactNode {
-  useKeyboard((key) => {
-    if (props.inputLocked) return;
-    if (key.name === "enter" || key.name === "return") props.onPlayNow();
-    else if (key.name === "e") props.onEpisodes();
-    // esc is handled by App (cancel semantics differ from plain back)
-  });
-  const next = props.snap.nextPlayable;
+/** Non-interruptive watched-next notice (spec §6): playback already started; skip or close. */
+export function WatchedBanner(props: WatchedBannerProps): ReactNode {
   return (
-    <box flexDirection="row" padding={1} border borderStyle="single">
-      {props.images && next?.posterUrl ? (
-        <Poster service={props.images} url={next.posterUrl} width={14} height={8} protocol={props.protocol ?? null} label={next.label} />
-      ) : null}
-      <box flexDirection="column" paddingLeft={props.images && next?.posterUrl ? 2 : 0}>
-        <text>Up Next</text>
-        <text>
-          {props.snap.titleName ?? ""} — EP{next?.label ?? "?"}
-        </text>
-        <text>Playing in {Math.ceil(props.secondsLeft)}s…</text>
-        <text>[enter] Play now · [esc] Cancel · [e] Episodes</text>
-      </box>
+    <box flexDirection="row" paddingLeft={1}>
+      <text fg="#ffb454">⚠ EP{props.label} already watched — </text>
+      <text fg="#7ab3ff" attributes={createTextAttributes({ bold: true })}>[s]</text>
+      <text fg="#ffffff"> Skip to next unwatched</text>
+      <text fg="#5b6a7a"> · </text>
+      <text fg="#7ab3ff" attributes={createTextAttributes({ bold: true })}>[esc]</text>
+      <text fg="#ffffff"> Close</text>
     </box>
   );
 }

@@ -39,7 +39,7 @@ test("openDb creates nested dirs and WAL mode; runMigrations creates all tables"
   const version = db
     .query<{ value: string }, [string]>("SELECT value FROM settings WHERE key = ?")
     .get("schema_version");
-  expect(version?.value).toBe("3");
+  expect(version?.value).toBe("5");
   db.close();
 });
 

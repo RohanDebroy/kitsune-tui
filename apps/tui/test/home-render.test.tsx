@@ -16,6 +16,7 @@ import {
 import { HomeService, type ShelfCard } from "../src/services/home";
 import type { FeedService } from "../src/services/feed";
 import { HomeScreen, wrapLines } from "../src/ui/screens";
+import { ChromeRowsContext } from "../src/ui/chrome";
 
 function makeWorld(opts?: { heroSynopsis?: string | null }) {
   const path = join(mkdtempSync(join(tmpdir(), "tui-stream-home-ui-")), "app.db");
@@ -377,6 +378,69 @@ test("preview at 100x24: CW progress label visible (poster height budgeted)", as
     const frame = setup.captureCharFrame();
     expect(frame).toContain("10:00 / 20:00");
     expect(frame).toContain("50%");
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("preview pane never overflows into the mini-player row (App-like layout, worst-case card)", async () => {
+  // CW card with every preview element (NEW + progress + synopsis + 2-line
+  // meta) at 101x24: poster 8 + fixed 10 = 18 rows vs content height 14.
+  const path = join(mkdtempSync(join(tmpdir(), "tui-stream-home-ovf-")), "app.db");
+  const db = openDb(path);
+  runMigrations(db);
+  const titles = new TitleRepo(db);
+  const playables = new PlayableRepo(db);
+  const progress = new ProgressRepo(db);
+  const watchlist = new WatchlistRepo(db);
+  const t = titles.upsertByProviderRef("lucifer-donghua", {
+    kind: "anime",
+    name: "The Great Ruler Season 2",
+    externalId: "https://x/gr/",
+    year: 2026,
+    genres: ["Action", "Adventure", "Fantasy"],
+    synopsis: "Mu Chen journeys through the Great Thousand Worlds seeking the path to the Divine Realm. ".repeat(3),
+  });
+  playables.replaceForTitle(t.id, "lucifer-donghua", [1, 2, 3].map((n) => ({ externalRef: `https://x/gr/ep-${n}/`, label: String(n), number: n })));
+  progress.upsert(t.id, playables.listForTitle(t.id)[1]!.id, 600, 1200);
+  db.query("UPDATE title SET updated_at = '2999-01-01 00:00:00' WHERE id = ?").run(t.id);
+  const stubFeed = {
+    readCached: () => ({ items: [], stale: false }),
+    refresh: async () => {},
+    listFeeds: async () => ({ specs: [], errors: [] }),
+    lastError: () => null,
+  } as unknown as import("../src/services/feed").FeedService;
+  const service = new HomeService({ titles, playables, progress, watched: new WatchedRepo(db), watchlist, shelves: new ShelfLayoutRepo(db), feed: stubFeed });
+  // App chrome: header 4 + footer 3 = 7 rows, mini-player 3 (context value).
+  const setup = await testRender(
+    <ChromeRowsContext.Provider value={3}>
+      <box flexDirection="column" width={101} height={24}>
+        <box height={4}><text>HEADER</text></box>
+        <box flexGrow={1}>
+          <HomeScreen service={service} onPlayCard={() => {}} onOpenDetails={() => {}} />
+        </box>
+        <box height={3} backgroundColor="#131c29">
+          <text>MINI-TITLE-ROW</text>
+          <text>MINI-TRANSPORT-ROW</text>
+          <text>MINI-SEEK-ROW</text>
+        </box>
+        <box height={3}><text>FOOTER</text></box>
+      </box>
+    </ChromeRowsContext.Provider>,
+    { width: 101, height: 24 },
+  );
+  try {
+    await setup.renderOnce();
+    await new Promise((r) => setTimeout(r, 150));
+    await setup.renderOnce();
+    setup.mockInput.pressKey("g"); // CW card: NEW + progress + synopsis + meta
+    await setup.renderOnce();
+    const lines = setup.captureCharFrame().split("\n");
+    const hintIdx = lines.findIndex((l) => l.includes("enter play · i info · a watchlist"));
+    const miniIdx = lines.findIndex((l) => l.includes("MINI-TITLE-ROW"));
+    expect(hintIdx).toBeGreaterThanOrEqual(0); // hint rendered (not pushed off/overwritten)
+    expect(miniIdx).toBeGreaterThan(hintIdx); // hint strictly above the mini-bar
+    expect(lines[hintIdx]).not.toContain("MINI-TITLE-ROW"); // no shared row
   } finally {
     setup.renderer.destroy();
   }

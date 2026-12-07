@@ -695,3 +695,83 @@ test("w toggles the whole selected set", async () => {
     setup.renderer.destroy();
   }
 });
+
+test("a queues the focused episode", async () => {
+  const { service, titleId, playables } = seededService();
+  const eps = playables.listForTitle(titleId);
+  const seen: [number, number[]][] = [];
+  const setup = await testRender(
+    <DetailsScreen
+      service={service}
+      titleId={titleId}
+      onQueueEpisodes={(t, ids) => {
+        seen.push([t, ids]);
+        return ids.length;
+      }}
+    />,
+    { width: 100, height: 40 },
+  );
+  try {
+    await setup.renderOnce();
+    await new Promise((r) => setTimeout(r, 50));
+    await setup.renderOnce();
+    setup.mockInput.pressKey("a");
+    await setup.renderOnce();
+    expect(seen).toEqual([[titleId, [eps[0]!.id]]]);
+    expect(setup.captureCharFrame()).toContain("Queued 1 episode(s)");
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("a queues the whole selection", async () => {
+  const { service, titleId, playables } = seededService();
+  const eps = playables.listForTitle(titleId);
+  const seen: [number, number[]][] = [];
+  const setup = await testRender(
+    <DetailsScreen
+      service={service}
+      titleId={titleId}
+      onQueueEpisodes={(t, ids) => {
+        seen.push([t, ids]);
+        return ids.length;
+      }}
+    />,
+    { width: 100, height: 40 },
+  );
+  try {
+    await setup.renderOnce();
+    await new Promise((r) => setTimeout(r, 50));
+    await setup.renderOnce();
+    setup.mockInput.pressKey(" ");
+    await setup.renderOnce();
+    setup.mockInput.pressArrow("right");
+    await setup.renderOnce();
+    setup.mockInput.pressKey(" ");
+    await setup.renderOnce();
+    setup.mockInput.pressKey("a");
+    await setup.renderOnce();
+    expect(seen).toEqual([[titleId, eps.map((e) => e.id)]]);
+    expect(setup.captureCharFrame()).toContain("Queued 2 episode(s)");
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("a with everything already queued toasts Already in queue", async () => {
+  const { service, titleId } = seededService();
+  const setup = await testRender(
+    <DetailsScreen service={service} titleId={titleId} onQueueEpisodes={() => 0} />,
+    { width: 100, height: 40 },
+  );
+  try {
+    await setup.renderOnce();
+    await new Promise((r) => setTimeout(r, 50));
+    await setup.renderOnce();
+    setup.mockInput.pressKey("a");
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("Already in queue");
+  } finally {
+    setup.renderer.destroy();
+  }
+});

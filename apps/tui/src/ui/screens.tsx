@@ -13,6 +13,7 @@ import type { DirectoryPicker } from "../services/picker";
 import type { HomeLoad, HomeService, Shelf, ShelfCard } from "../services/home";
 import type { ImageProtocolMode, ImageService } from "../services/images";
 import { Poster } from "./poster";
+import { useExtraChromeRows } from "./chrome";
 
 /**
  * Slice a long list around the cursor so it fits the terminal. Without this,
@@ -238,7 +239,8 @@ export function HomeScreen(props: {
 
   // Window rows around the focused row fitting the content height (App chrome = 7 rows:
   // two-row header with top padding + border, footer rule + hints).
-  const innerH = Math.max(1, height - 7 - (toast ? 1 : 0));
+  const extraChrome = useExtraChromeRows();
+  const innerH = Math.max(1, height - 7 - extraChrome - (toast ? 1 : 0));
   const focusRowIdx = Math.max(
     0,
     rows.findIndex((r) => r.kind === "item" && r.itemIdx === focusIdx),
@@ -276,15 +278,15 @@ export function HomeScreen(props: {
   const visibleRows = rows.slice(lo, hi);
 
   const focusedCard = focused?.card ?? null;
-  // Preview poster height budgets against terminal height so the pane bottom
-  // (progress + actions) never clips at common heights (24-29 rows).
-  const previewPosterH = Math.min(18, Math.max(8, height - 16));
-  const previewPosterW = Math.round((previewPosterH * 4) / 3);
   const previewFilled =
     focusedCard && focusedCard.progressPct !== null
       ? Math.max(0, Math.min(24, Math.round((24 * focusedCard.progressPct) / 100)))
       : 0;
-  // Pane vertical budget: poster → title (≤2) → meta (≤4) → NEW → synopsis (remainder) → progress → actions.
+  // Pane vertical budget against innerH (poster → title (≤2) → meta (≤4) →
+  // NEW → synopsis (remainder) → progress → actions). The pane must never
+  // exceed innerH or its last lines paint into the mini-player row below:
+  // poster shrinks first, then synopsis lines; pane hidden if fixed rows
+  // alone don't fit.
   const previewTitleLines = focusedCard ? wrapLines(focusedCard.titleName, 38, 2) : [];
   const previewMetaLines = focusedCard
     ? wrapLines(
@@ -300,17 +302,24 @@ export function HomeScreen(props: {
         4,
       )
     : [];
-  const previewFixedRows =
-    previewPosterH +
+  const previewNonPosterRows =
     1 + // gap after poster
     previewTitleLines.length +
     previewMetaLines.length +
     (focusedCard?.hasNewer ? 1 : 0) +
     (focusedCard?.progressPct !== null && focusedCard ? 3 : 0) + // gap + bar + label
     2; // gap + actions hint
-  const previewSynLines = focusedCard?.synopsis?.trim()
-    ? Math.max(0, Math.min(3, height - 5 - previewFixedRows - 1))
+  const previewHasSynopsis = !!focusedCard?.synopsis?.trim();
+  const previewPosterH = Math.max(
+    1,
+    Math.min(18, innerH - previewNonPosterRows - (previewHasSynopsis ? 4 : 0)),
+  );
+  const previewPosterW = Math.round((previewPosterH * 4) / 3);
+  const previewSynLines = previewHasSynopsis
+    ? Math.max(0, Math.min(3, innerH - previewNonPosterRows - previewPosterH - 1))
     : 0;
+  const previewFits =
+    previewPosterH + previewNonPosterRows + previewSynLines + (previewSynLines > 0 ? 1 : 0) <= innerH;
 
   return (
     <box flexDirection="row" paddingLeft={2} paddingRight={2}>
@@ -408,7 +417,7 @@ export function HomeScreen(props: {
         })}
         {toast ? <text>{toast}</text> : null}
       </box>
-      {showPreview && focusedCard ? (
+      {showPreview && focusedCard && previewFits ? (
         <box
           flexDirection="column"
           width={40}
@@ -536,23 +545,32 @@ export function SearchScreen(props: {
   const listW = width - 4 - (showPreview ? 42 : 0);
   const textW = Math.max(8, listW - 6);
   // Content height: App chrome (7) + bordered input block (3) + spacer (1) + warning row when shown.
-  const listH = Math.max(4, height - 11 - (warning ? 1 : 0));
+  const extraChrome = useExtraChromeRows();
+  const listH = Math.max(4, height - 11 - extraChrome - (warning ? 1 : 0));
   const visibleCount = Math.max(1, Math.floor(listH / 4));
   const { slice: resultSlice, start: resultStart } = windowedSlice(results, selected, visibleCount);
 
-  const previewPosterH = Math.min(18, Math.max(8, listH - 12));
-  const previewPosterW = Math.round((previewPosterH * 4) / 3);
   const previewTitleLines = preview ? wrapLines(preview.name, 38, 2) : [];
   const previewMetaText = preview
     ? [preview.year ? String(preview.year) : "", preview.kind, preview.genres.join(", ")]
         .filter(Boolean)
         .join(" · ")
     : "";
-  const previewMetaMax = Math.max(1, Math.min(3, listH - (previewPosterH + 1 + previewTitleLines.length + 2)));
-  const previewMetaLines = wrapLines(previewMetaText, 38, previewMetaMax);
-  const previewSynLines = preview?.synopsis?.trim()
-    ? Math.max(0, Math.min(3, listH - (previewPosterH + 1 + previewTitleLines.length + previewMetaLines.length + 2) - 1))
+  const previewMetaLines = wrapLines(previewMetaText, 38, 3);
+  // Same budget discipline as Home: pane rows must fit listH or it paints
+  // into the mini-player row below (poster shrinks first, then synopsis).
+  const previewNonPosterRows = 1 + previewTitleLines.length + previewMetaLines.length + 2;
+  const previewHasSynopsis = !!preview?.synopsis?.trim();
+  const previewPosterH = Math.max(
+    1,
+    Math.min(18, listH - previewNonPosterRows - (previewHasSynopsis ? 4 : 0)),
+  );
+  const previewPosterW = Math.round((previewPosterH * 4) / 3);
+  const previewSynLines = previewHasSynopsis
+    ? Math.max(0, Math.min(3, listH - previewNonPosterRows - previewPosterH - 1))
     : 0;
+  const previewFits =
+    previewPosterH + previewNonPosterRows + previewSynLines + (previewSynLines > 0 ? 1 : 0) <= listH;
 
   return (
     <box flexDirection="column" paddingLeft={2} paddingRight={2}>
@@ -659,7 +677,7 @@ export function SearchScreen(props: {
               );
             })}
           </box>
-          {showPreview && preview ? (
+          {showPreview && preview && previewFits ? (
             <box
               flexDirection="column"
               width={40}
@@ -876,7 +894,8 @@ export function QueueScreen(props: {
     0,
     lines.findIndex((l) => l.kind === "row" && flatIndexById.get(l.row.id) === effCursor),
   );
-  const visibleLines = Math.max(1, height - 13);
+  const extraChrome = useExtraChromeRows();
+  const visibleLines = Math.max(1, height - 13 - extraChrome);
   const { slice: lineSlice, start: lineStart } = windowedSlice(lines, focusLine, visibleLines);
   const lineEnd = lineStart + lineSlice.length;
   const confirmRow = confirmId !== null ? rows.find((r) => r.id === confirmId) : undefined;
@@ -1241,9 +1260,10 @@ export function SettingsScreen(props: {
     }
   }
   const focusLine = Math.max(0, lines.findIndex((l) => l.kind === "row" && l.index === selected));
-  const contentBudget = Math.max(5, height - 10);
+  const extraChrome = useExtraChromeRows();
+  const contentBudget = Math.max(5, height - 10 - extraChrome);
   const overflow = lines.length > contentBudget;
-  const { slice: lineSlice, start: lineStart } = windowedSlice(lines, focusLine, overflow ? Math.max(5, height - 12) : lines.length);
+  const { slice: lineSlice, start: lineStart } = windowedSlice(lines, focusLine, overflow ? Math.max(5, height - 12 - extraChrome) : lines.length);
   const lineEnd = lineStart + lineSlice.length;
   const overlayW = Math.min(76, Math.max(20, width - 6));
 
@@ -1304,6 +1324,7 @@ export function DetailsScreen(props: {
   service: DetailsService;
   titleId: number;
   onPlay?: (playableId: number) => void;
+  onQueueEpisodes?: (titleId: number, playableIds: number[]) => number;
   downloads?: DownloadService;
   images?: ImageService;
   protocol?: ImageProtocolMode;
@@ -1372,7 +1393,8 @@ export function DetailsScreen(props: {
   const posterW = Math.round((posterH * 4) / 3);
   const panelH = posterH + 2;
   const refreshError = props.service.lastError();
-  const chipAreaH = Math.max(2, height - 7 - panelH - 1 - (refreshError ? 1 : 0) - (toast ? 1 : 0));
+  const extraChrome = useExtraChromeRows();
+  const chipAreaH = Math.max(2, height - 7 - panelH - 1 - extraChrome - (refreshError ? 1 : 0) - (toast ? 1 : 0));
   const visibleChipRows = Math.max(1, Math.floor(chipAreaH / 5));
   const clampCursor = (n: number) => Math.max(0, Math.min(Math.max(0, count - 1), n));
   // Effective cursor (QueueScreen effCursor pattern): clamped per render so a
@@ -1424,6 +1446,22 @@ export function DetailsScreen(props: {
           .enqueueMany(props.titleId, ids)
           .then((queued) => setToast(`Queued ${queued.length} episode(s)`))
           .catch(() => setToast("Failed to queue downloads"));
+      }
+    }
+    else if (name === "a") {
+      const targets =
+        activeSelectedIds.length > 0
+          ? activeSelectedIds
+          : playables[effCursor]
+            ? [playables[effCursor]!.id]
+            : [];
+      if (targets.length > 0 && props.onQueueEpisodes) {
+        try {
+          const added = props.onQueueEpisodes(props.titleId, targets);
+          setToast(added > 0 ? `Queued ${added} episode(s)` : "Already in queue");
+        } catch {
+          setToast("Failed to queue episodes");
+        }
       }
     }
     else if (name === "w") {

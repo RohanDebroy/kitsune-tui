@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
 /** Current schema version; bump + add a migration step in runMigrations when tables change. */
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 5;
 
 /** Default DB location (spec §4). Env `TUI_STREAM_DB` override is applied by the caller (main). */
 export const DEFAULT_DB_PATH = join(homedir(), ".local", "share", "tui-stream", "app.db");
@@ -228,6 +228,33 @@ export function runMigrations(db: Database): void {
     db.transaction(() => {
       addColumnIfMissing(db, "downloads", "pid", "INTEGER");
       setVersion(3);
+    })();
+  }
+  if (existing < 4) {
+    // v4 (Spotify player): persisted play queue.
+    db.transaction(() => {
+      db.exec(`
+CREATE TABLE IF NOT EXISTS play_queue (
+  position INTEGER PRIMARY KEY,
+  title_id INTEGER NOT NULL REFERENCES title(id) ON DELETE CASCADE,
+  playable_id INTEGER NOT NULL REFERENCES playable(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS play_queue_state (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  current_index INTEGER NOT NULL DEFAULT 0,
+  current_playable_id INTEGER
+);
+`);
+      setVersion(4);
+    })();
+  }
+  if (existing < 5) {
+    // v5: playhead identity column. The original v4 migration shipped without
+    // it (added later to the v4 CREATE TABLE), so DBs already stamped v4 lack
+    // the column — guarded add fixes them in place; fresh DBs no-op.
+    db.transaction(() => {
+      addColumnIfMissing(db, "play_queue_state", "current_playable_id", "INTEGER");
+      setVersion(5);
     })();
   }
 }
