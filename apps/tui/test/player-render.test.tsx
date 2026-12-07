@@ -126,7 +126,7 @@ test("MiniPlayer renders title, position, progress and transport glyphs", async 
       onTogglePause={() => {}}
       onNext={() => {}}
       onPrev={() => {}}
-      onQueueToggle={() => {}}
+      onQueueToggle={() => {}} onSeekTo={() => {}}
     />,
     { width: 100, height: 10 },
   );
@@ -151,7 +151,7 @@ test("MiniPlayer renders title, position, progress and transport glyphs", async 
 
 test("MiniPlayer renders nothing when the queue is empty", async () => {
   const setup = await testRender(
-    <MiniPlayer snap={snap({ queueLength: 0, queueIndex: -1 })} onTogglePause={() => {}} onNext={() => {}} onPrev={() => {}} onQueueToggle={() => {}} />,
+    <MiniPlayer snap={snap({ queueLength: 0, queueIndex: -1 })} onTogglePause={() => {}} onNext={() => {}} onPrev={() => {}} onQueueToggle={() => {}} onSeekTo={() => {}} />,
     { width: 100, height: 10 },
   );
   try {
@@ -278,7 +278,7 @@ test("MiniPlayer ended state shows the play glyph", async () => {
       onTogglePause={() => {}}
       onNext={() => {}}
       onPrev={() => {}}
-      onQueueToggle={() => {}}
+      onQueueToggle={() => {}} onSeekTo={() => {}}
     />,
     { width: 100, height: 10 },
   );
@@ -396,7 +396,7 @@ test("QueueDrawer ✕ chip click closes", async () => {
 test("MiniPlayer Queue chip click fires onQueueToggle", async () => {
   let toggled = 0;
   const setup = await testRender(
-    <MiniPlayer snap={drawerSnap()} onTogglePause={() => {}} onNext={() => {}} onPrev={() => {}} onQueueToggle={() => { toggled++; }} />,
+    <MiniPlayer snap={drawerSnap()} onTogglePause={() => {}} onNext={() => {}} onPrev={() => {}} onQueueToggle={() => { toggled++; }} onSeekTo={() => {}} />,
     { width: 100, height: 10 },
   );
   try {
@@ -419,7 +419,7 @@ test("MiniPlayer transport glyphs are clickable (prev/pause/next)", async () => 
       onTogglePause={() => calls.push("pause")}
       onNext={() => calls.push("next")}
       onPrev={() => calls.push("prev")}
-      onQueueToggle={() => calls.push("queue")}
+      onQueueToggle={() => calls.push("queue")} onSeekTo={() => calls.push("seekto")}
     />,
     { width: 100, height: 10 },
   );
@@ -479,6 +479,56 @@ test("QueuePanel groups by title in first-added order (interleaved adds regroup)
     expect(alpha).toBeGreaterThanOrEqual(0);
     expect(ep2).toBeGreaterThan(alpha); // Alpha's EP2 sits inside the Alpha group…
     expect(beta).toBeGreaterThan(ep2); // …before the Beta group (first-added order)
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("MiniPlayer seek track click seeks to the clicked fraction", async () => {
+  const seeks: number[] = [];
+  const setup = await testRender(
+    <MiniPlayer
+      snap={snap({ queueLength: 5, queueIndex: 1, queueEntries: FIVE_EPS })}
+      onTogglePause={() => {}} onNext={() => {}} onPrev={() => {}} onQueueToggle={() => {}}
+      onSeekTo={(sec) => seeks.push(sec)}
+    />,
+    { width: 100, height: 10 },
+  );
+  try {
+    await setup.renderOnce();
+    const lines = setup.captureCharFrame().split("\n");
+    const row = lines.findIndex((l) => l.includes("●"));
+    expect(row).toBeGreaterThanOrEqual(0);
+    const origin = (lines[row] ?? "").indexOf("─");
+    expect(origin).toBe(10); // pad 2 + poster 6 + gap 2 (measured layout)
+    setup.mockMouse.click(origin + 9, row);
+    await setup.renderOnce();
+    // cells = 100 - 14 - len("10:00 / 20:00") = 73; 9/73 * 1200 ≈ 148
+    expect(seeks).toEqual([148]);
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("MiniPlayer seek track drag scrubs to the release position", async () => {
+  const seeks: number[] = [];
+  const setup = await testRender(
+    <MiniPlayer
+      snap={snap({ queueLength: 5, queueIndex: 1, queueEntries: FIVE_EPS })}
+      onTogglePause={() => {}} onNext={() => {}} onPrev={() => {}} onQueueToggle={() => {}}
+      onSeekTo={(sec) => seeks.push(sec)}
+    />,
+    { width: 100, height: 10 },
+  );
+  try {
+    await setup.renderOnce();
+    const lines = setup.captureCharFrame().split("\n");
+    const row = lines.findIndex((l) => l.includes("●"));
+    const origin = (lines[row] ?? "").indexOf("─");
+    await setup.mockMouse.drag(origin + 5, row, origin + 64, row);
+    await setup.renderOnce();
+    expect(seeks.length).toBeGreaterThanOrEqual(1);
+    expect(seeks[seeks.length - 1]).toBe(Math.round((64 / 73) * 1200));
   } finally {
     setup.renderer.destroy();
   }

@@ -1058,3 +1058,15 @@ test("extraction prefetch honors prefetchAtPct setting (default 90)", async () =
     await fake.closeAll();
   }
 });
+
+test("seekTo sends an absolute seek to mpv", async () => {
+  const { service, fake, titleId, eps } = setup();
+  try {
+    expect(await service.playPlayable(titleId, eps[0]!.id)).toBe(true);
+    await service.seekTo(300);
+    await waitFor(() => fake.lastServer().commands.some((c) => c[0] === "seek" && c[1] === 300 && c[2] === "absolute"));
+  } finally {
+    await service.stop().catch(() => {});
+    await fake.closeAll();
+  }
+});

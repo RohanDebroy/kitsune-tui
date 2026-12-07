@@ -597,6 +597,11 @@ export class PlaybackService {
     this.#current?.ipc.command("seek", sec, "relative");
   }
 
+  /** Absolute seek (mini-player seek bar clicks/drags). */
+  async seekTo(sec: number): Promise<void> {
+    this.#current?.ipc.command("seek", Math.max(0, sec), "absolute");
+  }
+
   /** Seek past the intro chapter; a no-op unless the skip prompt is currently active. */
   async skipIntro(): Promise<void> {
     const end = this.#snap.introEndAt;
