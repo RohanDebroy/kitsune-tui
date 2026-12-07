@@ -1184,6 +1184,7 @@ export function SettingsScreen(props: {
     const section = sections[si]!;
     if (si > 0) lines.push({ kind: "spacer" });
     lines.push({ kind: "header", title: section.title });
+    lines.push({ kind: "spacer" });
     for (const row of section.rows) {
       lines.push({ kind: "row", key: row.key, label: row.label, value: formatAny(row.key), index: flatIndex++ });
     }

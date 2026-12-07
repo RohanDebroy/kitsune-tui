@@ -345,6 +345,22 @@ test("blank line separates each group label from the previous group", async () =
   }
 });
 
+test("blank line below each group label before its rows", async () => {
+  const s = seeded();
+  const setup = await testRender(screen(s), { width: 80, height: 60 });
+  try {
+    await setup.renderOnce();
+    const frameLines = setup.captureCharFrame().split("\n");
+    for (const header of ["PLAYBACK", "IMAGES", "DOWNLOADS", "HOME SHELVES", "MAINTENANCE"]) {
+      const idx = frameLines.findIndex((l) => l.includes(header));
+      expect(idx).toBeGreaterThan(0);
+      expect(frameLines[idx + 1]!.trim()).toBe("");
+    }
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
 test("keys are ignored while the native picker is open", async () => {
   const s = seeded();
   const start = join(s.base, "anime");

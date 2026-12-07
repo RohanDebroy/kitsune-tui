@@ -132,7 +132,7 @@ test("pressing '?' shows the help overlay; pressing '4' opens settings with pers
     const frame = setup.captureCharFrame();
     expect(frame).toContain("Settings");
     expect(frame).toContain("85%"); // persisted watchedAtPct seeded in makeServices
-    expect(frame).toContain("Download directory"); // grouped row visible in initial window at 80x24
+    expect(frame).toContain("Image mode"); // visible in initial window at 80x24 (spaced rows)
     expect(frame).toContain("Image mode");
     expect(frame).not.toContain("Show banner"); // retired (Details banner removed); field tolerated in storage
     expect(frame).toContain("Clear image cache"); // clear-cache action row
