@@ -969,13 +969,15 @@ export function QueueScreen(props: {
 }
 
 const WATCHED_VALUES = [80, 85, 90, 95, 100];
+const PREFETCH_VALUES = [50, 60, 70, 80, 85, 90, 95];
 
-export type SettingsRowKey = "autoplayNext" | "watchedAtPct" | "imageMode" | "cacheLimitMb";
+export type SettingsRowKey = "autoplayNext" | "watchedAtPct" | "prefetchAtPct" | "imageMode" | "cacheLimitMb";
 // Note: "showBanner" retired — Details no longer has a banner strip; the
 // persisted Settings.showBanner field stays tolerated by sanitizeSettings.
 export const SETTINGS_ROWS: { key: SettingsRowKey; label: string }[] = [
   { key: "autoplayNext", label: "Autoplay next" },
   { key: "watchedAtPct", label: "Mark watched at" },
+  { key: "prefetchAtPct", label: "Prefetch next at" },
   { key: "imageMode", label: "Image mode" },
   { key: "cacheLimitMb", label: "Cache limit" },
 ];
@@ -1008,6 +1010,11 @@ export function cycleSetting(current: Settings, key: SettingsRowKey, dir: 1 | -1
       const next = WATCHED_VALUES[(idx + dir + WATCHED_VALUES.length) % WATCHED_VALUES.length]!;
       return { watchedAtPct: next };
     }
+    case "prefetchAtPct": {
+      const idx = Math.max(0, PREFETCH_VALUES.indexOf(current.prefetchAtPct));
+      const next = PREFETCH_VALUES[(idx + dir + PREFETCH_VALUES.length) % PREFETCH_VALUES.length]!;
+      return { prefetchAtPct: next };
+    }
     case "imageMode": {
       const idx = Math.max(0, IMAGE_MODES.indexOf(current.imageMode));
       const next = IMAGE_MODES[(idx + dir + IMAGE_MODES.length) % IMAGE_MODES.length]!;
@@ -1024,6 +1031,8 @@ function formatRow(key: SettingsRowKey, settings: Settings): string {
       return settings.autoplayNext ? "on" : "off";
     case "watchedAtPct":
       return `${settings.watchedAtPct}%`;
+    case "prefetchAtPct":
+      return `${settings.prefetchAtPct}%`;
     case "imageMode":
       return settings.imageMode;
     case "cacheLimitMb":
@@ -1075,7 +1084,7 @@ export function SettingsScreen(props: {
     label: SETTINGS_ROWS.find((r) => r.key === key)?.label ?? key,
   });
   const sections: { title: string; rows: { key: string; label: string }[] }[] = [
-    { title: "PLAYBACK", rows: [cycleRow("autoplayNext"), cycleRow("watchedAtPct")] },
+    { title: "PLAYBACK", rows: [cycleRow("autoplayNext"), cycleRow("watchedAtPct"), cycleRow("prefetchAtPct")] },
     {
       title: "IMAGES",
       rows: [cycleRow("imageMode"), ...(props.images ? [{ key: "__clearCache", label: "Clear image cache" }] : [])],

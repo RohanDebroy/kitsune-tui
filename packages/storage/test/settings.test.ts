@@ -17,6 +17,7 @@ test("get() returns defaults on empty DB", () => {
   const s = repo.get();
   expect(s.autoplayNext).toBe(true);
   expect(s.watchedAtPct).toBe(90);
+  expect(s.prefetchAtPct).toBe(90);
   expect("posterSize" in s).toBe(false); // retired field (homepage redesign)
   expect(s.imageMode).toBe("auto");
   expect(s.cacheLimitMb).toBe(500);
@@ -97,4 +98,23 @@ test("legacy stored posterSize key is tolerated on read and dropped on write", (
   repo.set({ autoplayNext: false });
   const raw = db.query<{ value: string }, [string]>("SELECT value FROM settings WHERE key = ?").get("app")?.value ?? "";
   expect(raw).not.toContain("posterSize");
+});
+
+test("prefetchAtPct falls back to 90 and clamps numeric garbage", () => {
+  const { repo } = freshRepo();
+  const db = (repo as unknown as { db: import("bun:sqlite").Database }).db;
+  db.query("INSERT OR REPLACE INTO settings(key, value) VALUES(?, ?)").run(
+    "app",
+    JSON.stringify({ prefetchAtPct: "soon" }),
+  );
+  expect(repo.get().prefetchAtPct).toBe(90);
+
+  db.query("INSERT OR REPLACE INTO settings(key, value) VALUES(?, ?)").run(
+    "app",
+    JSON.stringify({ prefetchAtPct: 140 }),
+  );
+  expect(repo.get().prefetchAtPct).toBe(100);
+
+  repo.set({ prefetchAtPct: 70 });
+  expect(repo.get().prefetchAtPct).toBe(70);
 });

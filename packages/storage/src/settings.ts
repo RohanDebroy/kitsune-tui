@@ -7,6 +7,7 @@ export type ImageMode = "auto" | "kitty" | "sixel" | "iterm2" | "blocks" | "off"
 export interface Settings {
   autoplayNext: boolean;
   watchedAtPct: number;
+  prefetchAtPct: number;
   imageMode: ImageMode;
   downloadDir: string;
   cacheLimitMb: number;
@@ -16,6 +17,7 @@ export interface Settings {
 export const DEFAULT_SETTINGS: Settings = {
   autoplayNext: true,
   watchedAtPct: 90,
+  prefetchAtPct: 90,
   imageMode: "auto",
   downloadDir: join(homedir(), "Videos", "anime"),
   cacheLimitMb: 500,
@@ -66,6 +68,11 @@ function sanitizeSettings(stored: Record<string, unknown>): Settings {
     typeof stored.watchedAtPct === "number" && Number.isFinite(stored.watchedAtPct)
       ? Math.min(100, Math.max(1, Math.round(stored.watchedAtPct)))
       : DEFAULT_SETTINGS.watchedAtPct;
+  // prefetchAtPct: same contract (default 90; the ≥80% extraction trigger)
+  merged.prefetchAtPct =
+    typeof stored.prefetchAtPct === "number" && Number.isFinite(stored.prefetchAtPct)
+      ? Math.min(100, Math.max(1, Math.round(stored.prefetchAtPct)))
+      : DEFAULT_SETTINGS.prefetchAtPct;
   if (IMAGE_MODES.includes(stored.imageMode as ImageMode)) merged.imageMode = stored.imageMode as ImageMode;
   return merged;
 }

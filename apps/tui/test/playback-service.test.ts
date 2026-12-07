@@ -987,13 +987,14 @@ test("90% prefetch retries after transient resolve failures until next is cached
 
 test("80% prefetch extracts next episode direct urls; next launches the direct pair from cache", async () => {
   const extractCalls: string[] = [];
-  const { service, fake, resolveCalls, titleId, eps } = setup({
+  const { service, fake, resolveCalls, settings, titleId, eps } = setup({
     extractDirectUrls: async (url) => {
       extractCalls.push(url);
       return [{ url: "https://direct/ep-video.m3u8", audioUrl: "https://direct/ep-audio.m3u8" }];
     },
   });
   try {
+    settings.set({ prefetchAtPct: 80 });
     expect(await service.playPlayable(titleId, eps[1]!.id)).toBe(true);
     const ep3 = () => resolveCalls.filter((r) => r.includes("ep-3")).length;
     await waitFor(() => ep3() === 1); // launch-neighbor page prefetch only
@@ -1030,6 +1031,28 @@ test("80% extraction failure falls back to embed-url launch", async () => {
     const last = fake.launches[fake.launches.length - 1]!;
     expect(last.url).toBe("https://dm/embed/1"); // embed fallback, mpv extracts as before
     expect(last.audioUrl).toBeUndefined();
+  } finally {
+    await service.stop().catch(() => {});
+    await fake.closeAll();
+  }
+});
+
+test("extraction prefetch honors prefetchAtPct setting (default 90)", async () => {
+  const extractCalls: string[] = [];
+  const { service, fake, titleId, eps } = setup({
+    extractDirectUrls: async (url) => {
+      extractCalls.push(url);
+      return [{ url: "https://direct/ep-video.m3u8" }];
+    },
+  });
+  try {
+    expect(service.snapshot().queueLength).toBeGreaterThanOrEqual(0);
+    expect(await service.playPlayable(titleId, eps[1]!.id)).toBe(true);
+    fake.lastServer().emitTimePos(1000); // ~83% — below the 90% default
+    await sleep(200);
+    expect(extractCalls).toHaveLength(0);
+    fake.lastServer().emitTimePos(1150); // ~96% — crosses the default
+    await waitFor(() => extractCalls.length === 1);
   } finally {
     await service.stop().catch(() => {});
     await fake.closeAll();

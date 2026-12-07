@@ -48,8 +48,8 @@ test("cache limit cycles presets and persists", async () => {
   const setup = await testRender(screen(s), { width: 80, height: 40 });
   try {
     await setup.renderOnce();
-    // Actionable order: autoplay, watched, image mode, clear cache, download dir, cache limit.
-    for (let i = 0; i < 5; i++) setup.mockInput.pressArrow("down");
+    // Actionable order: autoplay, watched, prefetch, image mode, clear cache, download dir, cache limit.
+    for (let i = 0; i < 6; i++) setup.mockInput.pressArrow("down");
     await setup.renderOnce();
     setup.mockInput.pressArrow("right");
     await setup.renderOnce();
@@ -70,7 +70,7 @@ test("cache limit snaps off-preset values to nearest then steps", async () => {
   const setup = await testRender(screen(s), { width: 80, height: 40 });
   try {
     await setup.renderOnce();
-    for (let i = 0; i < 5; i++) setup.mockInput.pressArrow("down");
+    for (let i = 0; i < 6; i++) setup.mockInput.pressArrow("down");
     await setup.renderOnce();
     setup.mockInput.pressArrow("right");
     await setup.renderOnce();
@@ -118,8 +118,8 @@ test("settings window at 80x24: navigating to the last row scrolls MAINTENANCE i
 type RenderSetup = Awaited<ReturnType<typeof testRender>>;
 
 async function focusDownloadDir(setup: RenderSetup) {
-  // Actionable order: autoplay, watched, image mode, clear cache, download dir.
-  for (let i = 0; i < 4; i++) setup.mockInput.pressArrow("down");
+  // Actionable order: autoplay, watched, prefetch, image mode, clear cache, download dir.
+  for (let i = 0; i < 5; i++) setup.mockInput.pressArrow("down");
   await setup.renderOnce();
 }
 
@@ -437,6 +437,31 @@ test("double-enter in the same tick launches the picker once", async () => {
     await new Promise((r) => setTimeout(r, 30));
     await setup.renderOnce();
     expect(calls).toBe(1);
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("prefetch-next row shows 90% default and cycles with persistence", async () => {
+  const s = seeded();
+  const setup = await testRender(screen(s), { width: 80, height: 40 });
+  try {
+    await setup.renderOnce();
+    let frame = setup.captureCharFrame();
+    expect(frame).toContain("Prefetch next at");
+    expect(frame).toContain("90%");
+    // Actionable order: autoplay, watched, prefetch, image mode, ...
+    setup.mockInput.pressArrow("down");
+    setup.mockInput.pressArrow("down");
+    await setup.renderOnce();
+    setup.mockInput.pressArrow("right");
+    await setup.renderOnce();
+    expect(s.settings.get().prefetchAtPct).toBe(95);
+    frame = setup.captureCharFrame();
+    expect(frame).toContain("95%");
+    setup.mockInput.pressArrow("left");
+    await setup.renderOnce();
+    expect(s.settings.get().prefetchAtPct).toBe(90);
   } finally {
     setup.renderer.destroy();
   }

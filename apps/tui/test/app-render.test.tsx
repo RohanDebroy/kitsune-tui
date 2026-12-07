@@ -641,9 +641,9 @@ test("Settings: K/J reorder shelves (bounds no-op); Clear feed cache empties fee
     await setup.renderOnce();
     expect(setup.captureCharFrame()).toContain("Clear image cache");
 
-    // 6 actionable rows precede shelf rows (3 settings + clear image cache +
+    // 7 actionable rows precede shelf rows (4 settings + clear image cache +
     // download directory + cache limit); first shelf = Continue Watching.
-    for (let i = 0; i < 6; i++) setup.mockInput.pressArrow("down");
+    for (let i = 0; i < 7; i++) setup.mockInput.pressArrow("down");
     await setup.renderOnce();
     setup.mockInput.pressKey("K"); // already first → no-op
     await setup.renderOnce();
@@ -659,8 +659,8 @@ test("Settings: K/J reorder shelves (bounds no-op); Clear feed cache empties fee
       "continue-watching",
     ]);
 
-    // Navigate to the last row (Clear feed cache): 15 rows total; selection followed the
-    // moved shelf to index 7, so 7 downs reach the final row.
+    // Navigate to the last row (Clear feed cache): 16 rows total; selection followed the
+    // moved shelf to index 8, so 7 downs reach the final row.
     for (let i = 0; i < 7; i++) setup.mockInput.pressArrow("down");
     await setup.renderOnce();
     expect(setup.captureCharFrame()).toContain("Clear feed cache");
@@ -921,8 +921,8 @@ test("settings download directory enter uses the wired native picker", async () 
     await new Promise((r) => setTimeout(r, 250));
     setup.mockInput.pressKey("4");
     await setup.renderOnce();
-    // Actionable order: autoplay, watched, image mode, clear cache, download directory.
-    for (let i = 0; i < 4; i++) setup.mockInput.pressArrow("down");
+    // Actionable order: autoplay, watched, prefetch, image mode, clear cache, download directory.
+    for (let i = 0; i < 5; i++) setup.mockInput.pressArrow("down");
     await setup.renderOnce();
     setup.mockInput.pressEnter();
     await new Promise((r) => setTimeout(r, 80));
@@ -943,7 +943,7 @@ test("typing in the settings path editor does not leak App-level keys", async ()
     await new Promise((r) => setTimeout(r, 250));
     setup.mockInput.pressKey("4");
     await setup.renderOnce();
-    for (let i = 0; i < 4; i++) setup.mockInput.pressArrow("down");
+    for (let i = 0; i < 5; i++) setup.mockInput.pressArrow("down");
     await setup.renderOnce();
     setup.mockInput.pressKey("e");
     await setup.renderOnce();
@@ -974,7 +974,7 @@ test("esc in the settings path editor cancels the edit without leaving Settings"
     await new Promise((r) => setTimeout(r, 250));
     setup.mockInput.pressKey("4");
     await setup.renderOnce();
-    for (let i = 0; i < 4; i++) setup.mockInput.pressArrow("down");
+    for (let i = 0; i < 5; i++) setup.mockInput.pressArrow("down");
     await setup.renderOnce();
     setup.mockInput.pressKey("e");
     await setup.renderOnce();
@@ -1194,7 +1194,7 @@ test("80x24 with mini-bar visible keeps focused settings row visible", async () 
     await new Promise((r) => setTimeout(r, 250));
     setup.mockInput.pressKey("4");
     await setup.renderOnce();
-    for (let i = 0; i < 14; i++) setup.mockInput.pressArrow("down"); // last actionable row
+    for (let i = 0; i < 15; i++) setup.mockInput.pressArrow("down"); // last actionable row
     await setup.renderOnce();
     expect(setup.captureCharFrame()).toContain("Clear feed cache");
   } finally {
@@ -1313,7 +1313,7 @@ test("clicking Queue chip while settings path editor is open does not open the d
     await new Promise((r) => setTimeout(r, 250));
     setup.mockInput.pressKey("4"); // Settings tab
     await setup.renderOnce();
-    for (let i = 0; i < 4; i++) setup.mockInput.pressArrow("down"); // download-dir row
+    for (let i = 0; i < 5; i++) setup.mockInput.pressArrow("down"); // download-dir row
     await setup.renderOnce();
     setup.mockInput.pressKey("e"); // open path editor overlay
     await setup.renderOnce();

@@ -1140,15 +1140,17 @@ export class PlaybackService {
       const { duration, timePos } = this.#snap;
       if (duration <= 0) return;
       const pct = (timePos / duration) * 100;
-      if (pct >= 80) {
+      const settings = this.#settings.get();
+      if (pct >= settings.prefetchAtPct) {
         // Retry until extracted/cached: #prefetchIdle no-ops while a resolve
         // is fresh or in flight, so failed attempts retry on the next save
         // tick instead of being marked done forever (transient challenge /
-        // timeout failures). Extraction (yt-dlp) runs only from this ≥80%
-        // path, close enough to the need point that signed urls stay valid.
+        // timeout failures). Extraction (yt-dlp) runs only from this
+        // prefetchAtPct path, close enough to the need point that signed
+        // urls stay valid.
         this.#prefetchNextEntry(true);
       }
-      if (pct >= this.#settings.get().watchedAtPct) {
+      if (pct >= settings.watchedAtPct) {
         this.#watched.mark(current.titleId, current.playableId);
         this.#progress.deleteForPlayable(current.playableId);
       } else {
