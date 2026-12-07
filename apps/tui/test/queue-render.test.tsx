@@ -208,6 +208,9 @@ test("D opens the prompt for a done row; esc cancels without calling remove", as
     const frame = setup.captureCharFrame();
     expect(frame).toContain("Move Download Show EP3 to Trash?");
     expect(frame).toContain("/dl/Download Show EP3.mp4");
+    expect(frame).toContain("[enter]");
+    expect(frame).toContain("Move to Trash");
+    expect(frame).toContain("[esc]");
     setup.mockInput.pressEscape();
     await new Promise((r) => setTimeout(r, 80)); // lone ESC parses after a short delay
     await setup.renderOnce();

@@ -888,6 +888,13 @@ export function QueueScreen(props: {
         ? `Cancel and remove ${confirmRow.titleName} EP${confirmRow.epLabel} from the queue?`
         : `Remove ${confirmRow.titleName} EP${confirmRow.epLabel} from the queue?`;
   const confirmW = Math.min(76, Math.max(20, width - 6));
+  const confirmLabel = !confirmRow
+    ? ""
+    : confirmRow.status === "done"
+      ? "Move to Trash"
+      : confirmRow.status === "paused" || confirmRow.status === "downloading"
+        ? "Cancel & remove"
+        : "Remove from queue";
 
   return (
     <box flexDirection="column" padding={1}>
@@ -917,15 +924,21 @@ export function QueueScreen(props: {
           border
           borderStyle="single"
           borderColor="#4f8ff7"
-          backgroundColor="#0d1420"
+          backgroundColor="#101c2b"
         >
-          <text fg="#ffffff">{promptTitle}</text>
+          <text fg="#ffffff" attributes={createTextAttributes({ bold: true })}>{promptTitle}</text>
           {confirmRow.status === "done" && confirmRow.path ? (
-            <text wrapMode="none" fg="#8b98a9">
+            <text wrapMode="none" fg="#d6deeb">
               {truncate(confirmRow.path, confirmW - 4)}
             </text>
           ) : null}
-          <text fg="#5b6a7a">enter confirm · esc back</text>
+          <box flexDirection="row">
+            <text fg="#7ab3ff" attributes={createTextAttributes({ bold: true })}>[enter]</text>
+            <text fg="#ffffff"> {confirmLabel}</text>
+            <text>{"   "}</text>
+            <text fg="#7ab3ff" attributes={createTextAttributes({ bold: true })}>[esc]</text>
+            <text fg="#ffffff"> Cancel</text>
+          </box>
         </box>
       ) : null}
     </box>
@@ -1249,7 +1262,7 @@ export function SettingsScreen(props: {
           border
           borderStyle="single"
           borderColor="#4f8ff7"
-          backgroundColor="#0d1420"
+          backgroundColor="#101c2b"
         >
           <text fg="#ffffff">Download directory</text>
           <box flexDirection="row">
@@ -1258,7 +1271,7 @@ export function SettingsScreen(props: {
             <text fg="#9fc2e8">{editing.draft[editing.cursor] ?? "▌"}</text>
             <text>{editing.draft.slice(editing.cursor + 1)}</text>
           </box>
-          <text fg="#5b6a7a">~ expands to your home directory · folder is created if missing</text>
+          <text fg="#9fb2c8">~ expands to your home directory · folder is created if missing</text>
           {editing.error ? <text fg="#d9534f">{editing.error}</text> : null}
           <text fg="#5b6a7a">enter save · esc cancel</text>
         </box>
