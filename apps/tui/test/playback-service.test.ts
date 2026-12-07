@@ -1190,3 +1190,28 @@ test("stream error mid-playback retries once in slave session, then surfaces", a
     await fake.closeAll();
   }
 });
+
+test("extracted audio attaches only after the new entry file-loaded (OSC advance)", async () => {
+  const { service, fake, settings, titleId, eps } = setup({
+    behaviorFor: (i) => (i === 0 ? "slow-load" : "ok"),
+    extractDirectUrls: async () => [{ url: "https://direct/ep3-video.m3u8", audioUrl: "https://direct/ep3-audio.m3u8" }],
+  });
+  try {
+    settings.set({ prefetchAtPct: 80 });
+    expect(await service.playPlayable(titleId, eps[1]!.id)).toBe(true);
+    const server = fake.lastServer();
+    await waitFor(() => server.playlist.length === 3);
+    server.emitTimePos(1000); // >=80%: extraction upgrades EP3 entry
+    await waitFor(() => server.playlist[2] === "https://direct/ep3-video.m3u8");
+    server.emitOscNext(); // pos event now, file-loaded ~1.2s later (slow-load)
+    await waitFor(() => server.eventsLog.filter((e) => e === "send:file-loaded").length >= 2, 6_000);
+    await waitFor(() => service.snapshot().queueIndex === 2);
+    await waitFor(() => server.eventsLog.includes("recv:audio-add"), 6_000);
+    const lastLoaded = server.eventsLog.lastIndexOf("send:file-loaded");
+    const firstAudioAdd = server.eventsLog.indexOf("recv:audio-add", lastLoaded);
+    expect(firstAudioAdd).toBeGreaterThan(lastLoaded); // audio-add only after the new entry loaded
+  } finally {
+    await service.stop().catch(() => {});
+    await fake.closeAll();
+  }
+});

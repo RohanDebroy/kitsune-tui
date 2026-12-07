@@ -245,6 +245,8 @@ export class PlaybackService {
   /** Playable mirrored-to by the last playlist-pos sync (EOF double-advance guard). */
   #slaveSyncForPlayableId: number | null = null;
   #slaveSyncAt = 0;
+  /** Playable whose extracted audio was already attached in this load cycle. */
+  #audioAttachedFor: number | null = null;
   /** Playables already retried once after a mid-playback stream error in this session. */
   readonly #streamErrorRetried = new Set<number>();
   readonly #resolveCache = new Map<number, ResolveCacheEntry>();
@@ -816,6 +818,7 @@ export class PlaybackService {
       // silently loses the audio track. audio-add after load is reliable.
       try {
         ipc.command("audio-add", audioUrl);
+        this.#audioAttachedFor = playable.id;
         this.#debugLog(`launch playable=${playable.id} audio-add sent`);
       } catch {}
     }
@@ -894,6 +897,14 @@ export class PlaybackService {
     ipc.onEvent("end-file", (msg) => {
       if (msg.reason === "eof") this.#handleEof(current);
       else if (msg.reason === "error") this.#handleStreamError(current, msg);
+    });
+    ipc.onEvent("file-loaded", () => {
+      // Attach extracted audio only once the (mirrored-to) entry has actually
+      // loaded: mpv drops audio-add issued before file-loaded completes.
+      if (this.#slaveStart === null || this.#current !== current) return;
+      if (this.#slaveSyncForPlayableId !== current.playableId) return;
+      if (this.#audioAttachedFor === current.playableId) return;
+      this.#attachAudioForEntry(current.playableId, true);
     });
   }
 
@@ -994,15 +1005,19 @@ export class PlaybackService {
     });
     this.#debugLog(`slave sync queueIndex=${qIdx} playable=${entry.playableId}`);
     this.#prefetchNeighbors();
-    this.#attachAudioForEntry(entry.playableId);
+    // Best-effort early audio attach (works when the entry already loaded);
+    // the file-loaded handler re-attaches reliably when it lands after us.
+    this.#audioAttachedFor = null;
+    this.#attachAudioForEntry(entry.playableId, false);
     void this.#extendSlaveWindow(this.#slaveGen);
   }
 
-  #attachAudioForEntry(playableId: number): void {
+  #attachAudioForEntry(playableId: number, mark: boolean): void {
     const cand = this.#freshCacheEntry(playableId)?.candidates[0];
     if (!cand?.audioUrl || !this.#current) return;
     try {
       this.#current.ipc.command("audio-add", cand.audioUrl);
+      if (mark) this.#audioAttachedFor = playableId;
     } catch {}
   }
 
@@ -1111,6 +1126,7 @@ export class PlaybackService {
     this.#slaveEntries = [];
     this.#slaveLastPos = null;
     this.#slaveSyncForPlayableId = null;
+    this.#audioAttachedFor = null;
     this.#introCandidate = null;
     const current = this.#current;
     if (!current) {

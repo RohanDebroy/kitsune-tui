@@ -91,6 +91,8 @@ export class FakeMpv {
 export class FakeMpvServer {
   readonly ready: Promise<void>;
   commands: unknown[][] = [];
+  /** Interleaved send/recv log for ordering assertions: "send:<event>" / "recv:<command>". */
+  eventsLog: string[] = [];
   timePos = 0;
   duration = 1200;
   paused = false;
@@ -154,6 +156,7 @@ export class FakeMpvServer {
     if (!Array.isArray(msg.command)) return;
     const cmd = msg.command as [string, ...unknown[]];
     this.commands.push(cmd);
+    this.eventsLog.push(`recv:${String(cmd[0])}`);
     const [op, a, b] = cmd;
     if (op === "observe_property" && typeof a === "number" && typeof b === "string") {
       this.#send({ request_id: 0, error: "success" });
@@ -231,6 +234,8 @@ export class FakeMpvServer {
   }
 
   #send(obj: unknown): void {
+    const ev = (obj as { event?: unknown }).event;
+    if (typeof ev === "string") this.eventsLog.push(`send:${ev}`);
     const line = `${JSON.stringify(obj)}\n`;
     for (const s of this.#sockets) s.write(line);
   }
@@ -239,14 +244,22 @@ export class FakeMpvServer {
     this.#send({ event: "property-change", name, data });
   }
 
+  #emitFileLoadedDelayed(): void {
+    if (this.fileLoadedDelayMs > 10) {
+      setTimeout(() => this.#send({ event: "file-loaded" }), this.fileLoadedDelayMs);
+    } else {
+      this.#send({ event: "file-loaded" });
+    }
+  }
+
   #advance(dir: 1 | -1): void {
     const next = Math.max(0, Math.min(this.playlist.length - 1, this.playlistPos + dir));
     if (next === this.playlistPos) return;
     this.playlistPos = next;
     this.timePos = 0;
     this.#send({ event: "end-file", reason: "stop" });
-    this.#send({ event: "file-loaded" });
     this.#sendProp("playlist-current-pos", next);
+    this.#emitFileLoadedDelayed();
     this.#sendProp("time-pos", 0);
   }
 
@@ -270,7 +283,7 @@ export class FakeMpvServer {
     this.playlistPos++;
     this.timePos = 0;
     this.#sendProp("playlist-current-pos", this.playlistPos);
-    this.#send({ event: "file-loaded" });
+    this.#emitFileLoadedDelayed();
     this.#sendProp("time-pos", 0);
   }
 
