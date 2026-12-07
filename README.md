@@ -32,7 +32,7 @@ bun run dev        # launch the TUI
 | `ctrl+p` | Play next unwatched (Search) |
 | `d` / `D` | Download focused / selected episodes (Details) |
 | `space` | Pause/resume (Queue) · Select episode (Details) |
-| `x` / `r` / `K`/`J` / `c` | Cancel · Retry · Reorder · Clear finished (Queue) |
+| `x` / `r` / `K`/`J` / `D` / `c` | Cancel · Retry · Reorder · Remove… (prompt; done→Trash, in-progress→cancel+forget) · Clear finished entries (Queue) |
 | `K` / `J` | Reorder shelf up/down (Settings, on a shelf row) |
 | `?` | Help overlay |
 | `esc` | Back |
@@ -77,7 +77,7 @@ Monorepo layout (dependency rule: UI → services → aggregator/storage; only `
 
 ## Phase 6 exit checklist
 
-- [x] Queue manager: pool of 2, persistent rows, live progress (log-tail parsing), pause/resume/cancel/retry/reorder/clear
+- [x] Queue manager: pool of 2, persistent rows, live progress (log-tail parsing), pause/resume/cancel/retry/reorder/remove (done→Trash)/clear
 - [x] Details: `d` single + `D` batch enqueue, multi-select, status icons (○ ↓ ⇣ ✓)
 - [x] Local-first playback for finished downloads; Queue `p` plays completed episodes
 - [x] Quit prompt: continue detached (relaunch reconciles/reattaches) or stop & requeue
