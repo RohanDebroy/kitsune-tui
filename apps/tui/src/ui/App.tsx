@@ -13,7 +13,8 @@ import type { DirectoryPicker } from "../services/picker";
 import type { DownloadRow } from "@tui-stream/storage";
 import { protocolForMode, type ImageService } from "../services/images";
 import { keyToAction } from "./keys";
-import { PlayerScreen } from "./player";
+import { MiniPlayer, PlayerScreen, WatchedBanner } from "./player";
+import { ChromeRowsContext } from "./chrome";
 import { DetailsScreen, HomeScreen, QueueScreen, SearchScreen, SettingsScreen } from "./screens";import { initialUiState, uiReducer, type TabName } from "./state";
 
 export interface AppServices {
@@ -81,6 +82,7 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
   // Settings path editor / native picker owns the keyboard while open: App-level
   // keys (tabs, search, help, quit) must not leak through the editor.
   const editorLockedRef = useRef(false);
+  const playerOpenRef = useRef(false);
   const handleEditorLockChange = useCallback((locked: boolean) => {
     editorLockedRef.current = locked;
   }, []);
@@ -92,6 +94,11 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
   const screenName = state.screen.name;
   const inputFocused = searchFocused && screenName === "search";
   const playback = props.services.playback;
+  const miniVisible = snap.queueLength > 0 && screenName !== "player";
+  const extraRows = (miniVisible ? 3 : 0) + (snap.watchedNotice ? 1 : 0);
+  useEffect(() => {
+    if (screenName !== "player") playerOpenRef.current = false;
+  }, [screenName]);
 
   useEffect(() => playback.subscribe(setSnap), [playback]);
 
@@ -174,13 +181,13 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
   // Player auto-exit: external mpv exit (idle) or caught-up EOF (ended, no next).
   useEffect(() => {
     if (screenName !== "player") return;
-    if (snap.status === "idle") {
+    if (snap.status === "idle" && snap.queueLength === 0) {
       dispatch({ type: "back" });
     } else if (snap.status === "ended" && !snap.nextPlayable) {
       void playback.stop().catch(() => {});
       dispatch({ type: "back" });
     }
-  }, [screenName, snap.status, snap.nextPlayable, playback]);
+  }, [screenName, snap.status, snap.nextPlayable, snap.queueLength, playback]);
 
   useKeyboard((key) => {
     if (editorLockedRef.current) return;
@@ -192,6 +199,40 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
     }
     if (state.helpOpen && key.name === "escape") {
       dispatch({ type: "closeHelp" });
+      return;
+    }
+    if (snap.watchedNotice && !inputFocused) {
+      if (key.name === "s") {
+        void playback.skipWatched();
+        return;
+      }
+      if (key.name === "escape") {
+        playback.dismissWatchedNotice();
+        return;
+      }
+    }
+    if (!inputFocused && screenName !== "player") {
+      if (key.name === "p" && screenName !== "queue") {
+        void playback.pauseToggle();
+        return;
+      }
+      if (key.name === "n" && !key.shift) {
+        void playback.nextEpisode();
+        return;
+      }
+      if (key.name === "N" || (key.name === "n" && key.shift)) {
+        void playback.previousEpisode();
+        return;
+      }
+    }
+    if (key.name === "v" && !inputFocused) {
+      if (playerOpenRef.current) {
+        playerOpenRef.current = false;
+        dispatch({ type: "back" });
+      } else if (snap.queueLength > 0) {
+        playerOpenRef.current = true;
+        dispatch({ type: "open", screen: { name: "player" } });
+      }
       return;
     }
     const action = keyToAction(key, { searchFocused: inputFocused });
@@ -271,6 +312,7 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
           })}
         </box>
       </box>
+      <ChromeRowsContext.Provider value={extraRows}>
       <box flexGrow={1}>
         {screenName === "home" ? (
           <HomeScreen
@@ -354,6 +396,19 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
         ) : null}
         {state.helpOpen ? <HelpOverlay /> : null}
       </box>
+      </ChromeRowsContext.Provider>
+      {snap.watchedNotice ? <WatchedBanner label={snap.watchedNotice.label} /> : null}
+      {miniVisible ? (
+        <MiniPlayer
+          snap={snap}
+          onTogglePause={() => void playback.pauseToggle()}
+          onNext={() => void playback.nextEpisode()}
+          onPrev={() => void playback.previousEpisode()}
+          onExpand={() => dispatch({ type: "open", screen: { name: "player" } })}
+          images={props.services.images}
+          protocol={imageProtocol}
+        />
+      ) : null}
       {toasts.length > 0 ? (
         <box
           position="absolute"

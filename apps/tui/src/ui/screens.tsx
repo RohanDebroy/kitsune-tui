@@ -13,6 +13,7 @@ import type { DirectoryPicker } from "../services/picker";
 import type { HomeLoad, HomeService, Shelf, ShelfCard } from "../services/home";
 import type { ImageProtocolMode, ImageService } from "../services/images";
 import { Poster } from "./poster";
+import { useExtraChromeRows } from "./chrome";
 
 /**
  * Slice a long list around the cursor so it fits the terminal. Without this,
@@ -238,7 +239,8 @@ export function HomeScreen(props: {
 
   // Window rows around the focused row fitting the content height (App chrome = 7 rows:
   // two-row header with top padding + border, footer rule + hints).
-  const innerH = Math.max(1, height - 7 - (toast ? 1 : 0));
+  const extraChrome = useExtraChromeRows();
+  const innerH = Math.max(1, height - 7 - extraChrome - (toast ? 1 : 0));
   const focusRowIdx = Math.max(
     0,
     rows.findIndex((r) => r.kind === "item" && r.itemIdx === focusIdx),
@@ -278,7 +280,7 @@ export function HomeScreen(props: {
   const focusedCard = focused?.card ?? null;
   // Preview poster height budgets against terminal height so the pane bottom
   // (progress + actions) never clips at common heights (24-29 rows).
-  const previewPosterH = Math.min(18, Math.max(8, height - 16));
+  const previewPosterH = Math.min(18, Math.max(8, height - 16 - extraChrome));
   const previewPosterW = Math.round((previewPosterH * 4) / 3);
   const previewFilled =
     focusedCard && focusedCard.progressPct !== null
@@ -309,7 +311,7 @@ export function HomeScreen(props: {
     (focusedCard?.progressPct !== null && focusedCard ? 3 : 0) + // gap + bar + label
     2; // gap + actions hint
   const previewSynLines = focusedCard?.synopsis?.trim()
-    ? Math.max(0, Math.min(3, height - 5 - previewFixedRows - 1))
+    ? Math.max(0, Math.min(3, height - 5 - extraChrome - previewFixedRows - 1))
     : 0;
 
   return (
@@ -536,7 +538,8 @@ export function SearchScreen(props: {
   const listW = width - 4 - (showPreview ? 42 : 0);
   const textW = Math.max(8, listW - 6);
   // Content height: App chrome (7) + bordered input block (3) + spacer (1) + warning row when shown.
-  const listH = Math.max(4, height - 11 - (warning ? 1 : 0));
+  const extraChrome = useExtraChromeRows();
+  const listH = Math.max(4, height - 11 - extraChrome - (warning ? 1 : 0));
   const visibleCount = Math.max(1, Math.floor(listH / 4));
   const { slice: resultSlice, start: resultStart } = windowedSlice(results, selected, visibleCount);
 
@@ -876,7 +879,8 @@ export function QueueScreen(props: {
     0,
     lines.findIndex((l) => l.kind === "row" && flatIndexById.get(l.row.id) === effCursor),
   );
-  const visibleLines = Math.max(1, height - 13);
+  const extraChrome = useExtraChromeRows();
+  const visibleLines = Math.max(1, height - 13 - extraChrome);
   const { slice: lineSlice, start: lineStart } = windowedSlice(lines, focusLine, visibleLines);
   const lineEnd = lineStart + lineSlice.length;
   const confirmRow = confirmId !== null ? rows.find((r) => r.id === confirmId) : undefined;
@@ -1241,9 +1245,10 @@ export function SettingsScreen(props: {
     }
   }
   const focusLine = Math.max(0, lines.findIndex((l) => l.kind === "row" && l.index === selected));
-  const contentBudget = Math.max(5, height - 10);
+  const extraChrome = useExtraChromeRows();
+  const contentBudget = Math.max(5, height - 10 - extraChrome);
   const overflow = lines.length > contentBudget;
-  const { slice: lineSlice, start: lineStart } = windowedSlice(lines, focusLine, overflow ? Math.max(5, height - 12) : lines.length);
+  const { slice: lineSlice, start: lineStart } = windowedSlice(lines, focusLine, overflow ? Math.max(5, height - 12 - extraChrome) : lines.length);
   const lineEnd = lineStart + lineSlice.length;
   const overlayW = Math.min(76, Math.max(20, width - 6));
 
@@ -1372,7 +1377,8 @@ export function DetailsScreen(props: {
   const posterW = Math.round((posterH * 4) / 3);
   const panelH = posterH + 2;
   const refreshError = props.service.lastError();
-  const chipAreaH = Math.max(2, height - 7 - panelH - 1 - (refreshError ? 1 : 0) - (toast ? 1 : 0));
+  const extraChrome = useExtraChromeRows();
+  const chipAreaH = Math.max(2, height - 7 - panelH - 1 - extraChrome - (refreshError ? 1 : 0) - (toast ? 1 : 0));
   const visibleChipRows = Math.max(1, Math.floor(chipAreaH / 5));
   const clampCursor = (n: number) => Math.max(0, Math.min(Math.max(0, count - 1), n));
   // Effective cursor (QueueScreen effCursor pattern): clamped per render so a

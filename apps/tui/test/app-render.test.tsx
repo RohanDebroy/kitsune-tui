@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { testRender } from "@opentui/react/test-utils";
 import { Aggregator, Registry, type Fetcher, type PageData, type Provider } from "@tui-stream/core";
 import { createLuciferProvider } from "@tui-stream/provider-lucifer";
-import { openDb, runMigrations, FeedCacheRepo, DownloadRepo, PlayableRepo, ProgressRepo, ProviderRefRepo, ProviderStateRepo, SettingsRepo, ShelfLayoutRepo, TitleRepo, WatchedRepo, WatchlistRepo } from "@tui-stream/storage";
+import { openDb, runMigrations, FeedCacheRepo, DownloadRepo, PlayableRepo, ProgressRepo, ProviderRefRepo, ProviderStateRepo, SettingsRepo, ShelfLayoutRepo, TitleRepo, WatchedRepo, WatchlistRepo, PlayQueueRepo } from "@tui-stream/storage";
 import { App, type AppServices } from "../src/ui/App";
 import { SearchService } from "../src/services/search";
 import { DetailsService } from "../src/services/details";
@@ -53,6 +53,7 @@ function makeServices(seedDb?: (db: import("bun:sqlite").Database) => void, opts
     playables: new PlayableRepo(db),
     progress: new ProgressRepo(db),
     watched: new WatchedRepo(db),
+    playQueue: new PlayQueueRepo(db),
     settings,
     launcher: new FakeMpv().launcher,
     mpvAvailable: true,
@@ -986,6 +987,100 @@ test("esc in the settings path editor cancels the edit without leaving Settings"
     expect(frame).toContain("DOWNLOADS"); // still on Settings
     expect(frame).not.toContain("folder is created if missing"); // overlay closed
     expect(services.settings.get().downloadDir).toBe(start);
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+function queueSeededServices() {
+  return makeServices((db) => {
+    const titles = new TitleRepo(db);
+    const playables = new PlayableRepo(db);
+    const t = titles.upsertByProviderRef("lucifer-donghua", { kind: "anime", name: "Queue Head Show", externalId: "https://x/qh/" });
+    playables.replaceForTitle(t.id, "lucifer-donghua", [
+      { externalRef: "https://x/qh/ep-1/", label: "1", number: 1 },
+      { externalRef: "https://x/qh/ep-2/", label: "2", number: 2 },
+      { externalRef: "https://x/qh/ep-3/", label: "3", number: 3 },
+    ]);
+    const eps = playables.listForTitle(t.id);
+    new PlayQueueRepo(db).save(eps.map((e) => ({ titleId: t.id, playableId: e.id })), 0);
+  });
+}
+
+test("mini-bar shows restored queue on Home and hides when queue empty", async () => {
+  const services = queueSeededServices();
+  const setup = await testRender(<App services={services} onQuit={() => {}} />, { width: 80, height: 40 });
+  try {
+    await setup.renderOnce();
+    await new Promise((r) => setTimeout(r, 250));
+    await setup.renderOnce();
+    const frame = setup.captureCharFrame();
+    expect(frame).toContain("Queue Head Show EP1");
+    expect(frame).toContain("1/3");
+  } finally {
+    setup.renderer.destroy();
+  }
+
+  const empty = makeServices();
+  const bare = await testRender(<App services={empty} onQuit={() => {}} />, { width: 80, height: 40 });
+  try {
+    await bare.renderOnce();
+    await new Promise((r) => setTimeout(r, 250));
+    await bare.renderOnce();
+    expect(bare.captureCharFrame()).not.toContain("1/3");
+  } finally {
+    bare.renderer.destroy();
+  }
+});
+
+test("global v expands and collapses the player from Home", async () => {
+  const services = queueSeededServices();
+  const setup = await testRender(<App services={services} onQuit={() => {}} />, { width: 80, height: 40 });
+  try {
+    await setup.renderOnce();
+    await new Promise((r) => setTimeout(r, 250));
+    setup.mockInput.pressKey("v");
+    await new Promise((r) => setTimeout(r, 80)); // let the expand commit land before the next press
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("Vol"); // full player controls line
+    setup.mockInput.pressKey("v");
+    await new Promise((r) => setTimeout(r, 80));
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("Nothing here yet"); // back on Home
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("global p does not pause while search is focused", async () => {
+  const services = queueSeededServices();
+  const setup = await testRender(<App services={services} onQuit={() => {}} />, { width: 80, height: 40 });
+  try {
+    await setup.renderOnce();
+    await new Promise((r) => setTimeout(r, 250));
+    setup.mockInput.pressKey("/");
+    await setup.renderOnce();
+    setup.mockInput.typeText("p");
+    await setup.renderOnce();
+    const searchLine = setup.captureCharFrame().split("\n").find((l) => l.includes("Search:")) ?? "";
+    expect(searchLine).toContain("p");
+    expect(services.playback.snapshot().paused).toBe(false);
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("80x24 with mini-bar visible keeps focused settings row visible", async () => {
+  const services = queueSeededServices();
+  const setup = await testRender(<App services={services} onQuit={() => {}} />, { width: 80, height: 24 });
+  try {
+    await setup.renderOnce();
+    await new Promise((r) => setTimeout(r, 250));
+    setup.mockInput.pressKey("4");
+    await setup.renderOnce();
+    for (let i = 0; i < 14; i++) setup.mockInput.pressArrow("down"); // last actionable row
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("Clear feed cache");
   } finally {
     setup.renderer.destroy();
   }

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { testRender } from "@opentui/react/test-utils";
 import type { PlaybackSnapshot } from "../src/services/playback";
-import { PlayerScreen, UpNextScreen } from "../src/ui/player";
+import { MiniPlayer, PlayerScreen, UpNextScreen, WatchedBanner } from "../src/ui/player";
 
 const snap = (over: Partial<PlaybackSnapshot> = {}): PlaybackSnapshot => ({
   status: "playing",
@@ -175,6 +175,57 @@ test("UpNextScreen requests the next-episode poster image", async () => {
     await setup.renderOnce();
     expect(fetched).toContain("https://img.example/next.webp");
     expect(setup.captureCharFrame()).toContain("36");
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("MiniPlayer renders title, position, progress and transport glyphs", async () => {
+  const setup = await testRender(
+    <MiniPlayer
+      snap={snap({ queueLength: 52, queueIndex: 4, status: "paused", paused: true })}
+      onTogglePause={() => {}}
+      onNext={() => {}}
+      onPrev={() => {}}
+      onExpand={() => {}}
+    />,
+    { width: 100, height: 10 },
+  );
+  try {
+    await setup.renderOnce();
+    const frame = setup.captureCharFrame();
+    expect(frame).toContain("The Great Ruler [Da Zhuzai] EP35");
+    expect(frame).toContain("5/52");
+    expect(frame).toContain("10:00 / 20:00");
+    expect(frame).toContain("▶"); // paused state glyph
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("MiniPlayer renders nothing when the queue is empty", async () => {
+  const setup = await testRender(
+    <MiniPlayer snap={snap({ queueLength: 0, queueIndex: -1 })} onTogglePause={() => {}} onNext={() => {}} onPrev={() => {}} onExpand={() => {}} />,
+    { width: 100, height: 10 },
+  );
+  try {
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).not.toContain("The Great Ruler");
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("WatchedBanner renders label with skip/close actions", async () => {
+  const setup = await testRender(<WatchedBanner label="6" />, { width: 100, height: 6 });
+  try {
+    await setup.renderOnce();
+    const frame = setup.captureCharFrame();
+    expect(frame).toContain("EP6 already watched");
+    expect(frame).toContain("[s]");
+    expect(frame).toContain("Skip to next unwatched");
+    expect(frame).toContain("[esc]");
+    expect(frame).toContain("Close");
   } finally {
     setup.renderer.destroy();
   }

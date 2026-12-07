@@ -1,6 +1,7 @@
 /** Player remote-control screen + Up Next overlay (spec §3.5/§3.6). Dumb components: render snapshots, emit key actions. */
 
-import { useKeyboard } from "@opentui/react";
+import { createTextAttributes } from "@opentui/core";
+import { useKeyboard, useTerminalDimensions } from "@opentui/react";
 import type { ReactNode } from "react";
 import type { PlaybackSnapshot } from "../services/playback";
 import type { ImageProtocolMode, ImageService } from "../services/images";
@@ -15,6 +16,10 @@ function fmt(sec: number): string {
     return `${h}:${String(m % 60).padStart(2, "0")}:${String(ss).padStart(2, "0")}`;
   }
   return `${m}:${String(ss).padStart(2, "0")}`;
+}
+
+function truncate(s: string, n: number): string {
+  return s.length > n ? `${s.slice(0, n - 1)}…` : s;
 }
 
 function bar(frac: number, cells = 24): string {
@@ -123,6 +128,72 @@ export function UpNextScreen(props: UpNextScreenProps): ReactNode {
         <text>Playing in {Math.ceil(props.secondsLeft)}s…</text>
         <text>[enter] Play now · [esc] Cancel · [e] Episodes</text>
       </box>
+    </box>
+  );
+}
+
+export interface MiniPlayerProps {
+  snap: PlaybackSnapshot;
+  onTogglePause(): void;
+  onNext(): void;
+  onPrev(): void;
+  onExpand(): void;
+  images?: ImageService;
+  protocol?: ImageProtocolMode;
+}
+
+/** Persistent bottom mini-bar (spec §7.1): visible on every view while a queue exists. */
+export function MiniPlayer(props: MiniPlayerProps): ReactNode {
+  const { snap } = props;
+  const { width } = useTerminalDimensions();
+  if (snap.queueLength === 0) return null;
+  const frac = snap.duration > 0 ? snap.timePos / snap.duration : 0;
+  const times = `${fmt(snap.timePos)} / ${fmt(snap.duration)}`;
+  const cells = Math.max(8, width - 4 - times.length - 1);
+  const title = `${snap.titleName ?? ""}${snap.episodeLabel ? ` EP${snap.episodeLabel}` : ""}`;
+  const pos = `${snap.queueIndex + 1}/${snap.queueLength}`;
+  const glyph = snap.paused || snap.status === "paused" || snap.status === "idle" ? "▶" : "⏸";
+  const titleBudget = Math.max(8, width - 28 - pos.length);
+  return (
+    <box flexDirection="column" paddingLeft={1} paddingRight={1} backgroundColor="#0d1420">
+      <box flexDirection="row">
+        {props.images && snap.posterUrl ? (
+          <Poster service={props.images} url={snap.posterUrl} width={5} height={2} protocol={props.protocol ?? null} label={snap.episodeLabel ?? ""} />
+        ) : (
+          <box width={5} height={2} backgroundColor="#22344d" justifyContent="center" alignItems="center">
+            <text fg="#9fc2e8">{`EP${snap.episodeLabel ?? ""}`}</text>
+          </box>
+        )}
+        <text wrapMode="none" fg="#ffffff" attributes={createTextAttributes({ bold: true })}>
+          {" "}
+          {truncate(title, titleBudget)}
+        </text>
+        <text fg="#5b6a7a"> {pos}</text>
+        <box flexGrow={1} />
+        <text fg="#d6deeb">{`⏮ ${glyph} ⏭`}</text>
+      </box>
+      <box flexDirection="row">
+        <text fg="#9fc2e8">{bar(frac, cells)}</text>
+        <text fg="#8b98a9"> {times}</text>
+      </box>
+    </box>
+  );
+}
+
+export interface WatchedBannerProps {
+  label: string;
+}
+
+/** Non-interruptive watched-next notice (spec §6): playback already started; skip or close. */
+export function WatchedBanner(props: WatchedBannerProps): ReactNode {
+  return (
+    <box flexDirection="row" paddingLeft={1}>
+      <text fg="#ffb454">⚠ EP{props.label} already watched — </text>
+      <text fg="#7ab3ff" attributes={createTextAttributes({ bold: true })}>[s]</text>
+      <text fg="#ffffff"> Skip to next unwatched</text>
+      <text fg="#5b6a7a"> · </text>
+      <text fg="#7ab3ff" attributes={createTextAttributes({ bold: true })}>[esc]</text>
+      <text fg="#ffffff"> Close</text>
     </box>
   );
 }
