@@ -101,7 +101,7 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
   const miniVisible = snap.queueLength > 0 && screenName !== "player";
   const extraRows = (miniVisible ? 3 : 0) + (snap.watchedNotice ? 1 : 0);
   useEffect(() => {
-    if (screenName !== "player") playerOpenRef.current = false;
+    playerOpenRef.current = screenName === "player";
   }, [screenName]);
 
   useEffect(() => playback.subscribe(setSnap), [playback]);
@@ -156,7 +156,10 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
   const downloadsActive = dlRows.some((r) => r.status === "downloading" || r.status === "paused");
 
   const openPlayer = () => {
-    if (screenName !== "player") dispatch({ type: "open", screen: { name: "player" } });
+    if (screenName !== "player") {
+      playerOpenRef.current = true;
+      dispatch({ type: "open", screen: { name: "player" } });
+    }
   };
   const toastIfPlayFailed = (ok: boolean) => {
     if (ok) return;
@@ -416,7 +419,10 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
           onTogglePause={() => void playback.pauseToggle()}
           onNext={() => void playback.nextEpisode()}
           onPrev={() => void playback.previousEpisode()}
-          onExpand={() => dispatch({ type: "open", screen: { name: "player" } })}
+          onExpand={() => {
+            playerOpenRef.current = true;
+            dispatch({ type: "open", screen: { name: "player" } });
+          }}
           images={props.services.images}
           protocol={imageProtocol}
         />

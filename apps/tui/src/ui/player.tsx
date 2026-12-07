@@ -6,6 +6,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import type { PlaybackSnapshot } from "../services/playback";
 import type { ImageProtocolMode, ImageService } from "../services/images";
 import { Poster } from "./poster";
+import { useExtraChromeRows } from "./chrome";
 
 function fmt(sec: number): string {
   const s = Math.max(0, Math.round(sec));
@@ -51,6 +52,7 @@ export interface PlayerScreenProps {
 export function PlayerScreen(props: PlayerScreenProps): ReactNode {
   const { snap } = props;
   const { width, height } = useTerminalDimensions();
+  const extraChrome = useExtraChromeRows();
   const [queueFocus, setQueueFocus] = useState(false);
   const [queueCursor, setQueueCursor] = useState(Math.max(0, snap.queueIndex));
   const entries = snap.queueEntries ?? [];
@@ -151,7 +153,7 @@ export function PlayerScreen(props: PlayerScreenProps): ReactNode {
   const titles = new Set(entries.map((e) => e.titleName));
   const mixed = titles.size > 1;
   const queueTitle = mixed ? "Mixed" : (entries[0]?.titleName ?? "");
-  const visibleQ = Math.max(1, height - 8);
+  const visibleQ = Math.max(1, height - 12 - extraChrome);
   const qStart = Math.min(
     Math.max(0, queueCursor - Math.floor(visibleQ / 2)),
     Math.max(0, entries.length - visibleQ),
@@ -230,7 +232,7 @@ export function MiniPlayer(props: MiniPlayerProps): ReactNode {
   const cells = Math.max(8, width - 4 - times.length - 1);
   const title = `${snap.titleName ?? ""}${snap.episodeLabel ? ` EP${snap.episodeLabel}` : ""}`;
   const pos = `${snap.queueIndex + 1}/${snap.queueLength}`;
-  const glyph = snap.paused || snap.status === "paused" || snap.status === "idle" ? "▶" : "⏸";
+  const glyph = snap.status === "playing" ? "⏸" : snap.status === "starting" ? "…" : "▶";
   const titleBudget = Math.max(8, width - 28 - pos.length);
   return (
     <box flexDirection="column" paddingLeft={1} paddingRight={1} backgroundColor="#0d1420">

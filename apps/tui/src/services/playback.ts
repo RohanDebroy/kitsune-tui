@@ -221,6 +221,8 @@ export class PlaybackService {
   readonly #resolveCache = new Map<number, { urls: string[]; resolvedAt: number }>();
   readonly #resolveInflight = new Map<number, Promise<string[]>>();
   readonly #prefetched90 = new Set<number>();
+  #navToken = 0;
+  #launchingPlayableId: number | null = null;
 
   #snap: PlaybackSnapshot = idleSnapshot();
   readonly #listeners = new Set<(s: PlaybackSnapshot) => void>();
@@ -323,6 +325,7 @@ export class PlaybackService {
   }
 
   #persistQueue(): void {
+    this.#pruneQueue();
     try {
       this.#playQueue?.save(this.#queue, Math.max(0, this.#queueIndex));
     } catch {}
@@ -330,8 +333,20 @@ export class PlaybackService {
 
   #loadQueue(): void {
     const loaded = this.#playQueue?.load() ?? { entries: [] as PlayQueueEntry[], currentIndex: 0 };
+    this.#queue = loaded.entries;
+    this.#queueIndex = loaded.currentIndex;
+    const changed = this.#pruneQueue();
+    this.#setSnap({ ...this.#queueSnapFields(), watchedNotice: null });
+    if (changed) this.#persistQueue();
+  }
+
+  /** Drop entries whose playable no longer exists; playhead follows its playable when it survives. */
+  #pruneQueue(): boolean {
+    if (this.#queue.length === 0) return false;
+    const currentId = this.#queue[this.#queueIndex]?.playableId;
     const byTitle = new Map<number, Set<number>>();
-    const entries = loaded.entries.filter((e) => {
+    const before = this.#queue.length;
+    this.#queue = this.#queue.filter((e) => {
       let ids = byTitle.get(e.titleId);
       if (!ids) {
         ids = new Set(this.#playables.listForTitle(e.titleId).map((p) => p.id));
@@ -339,10 +354,15 @@ export class PlaybackService {
       }
       return ids.has(e.playableId);
     });
-    this.#queue = entries;
+    if (this.#queue.length === before) return false;
+    const ident = currentId !== undefined ? this.#queue.findIndex((e) => e.playableId === currentId) : -1;
     this.#queueIndex =
-      entries.length === 0 ? -1 : Math.min(Math.max(0, loaded.currentIndex), entries.length - 1);
-    this.#setSnap({ ...this.#queueSnapFields(), watchedNotice: null });
+      this.#queue.length === 0
+        ? -1
+        : ident >= 0
+          ? ident
+          : Math.min(Math.max(0, this.#queueIndex), this.#queue.length - 1);
+    return true;
   }
 
   /** Jump playhead to an already-queued playable, or rebuild the queue as the title's full season. */
@@ -360,14 +380,26 @@ export class PlaybackService {
   }
 
   async #playQueueIndexLocked(index: number, gen: number): Promise<boolean> {
-    const entry = this.#queue[index];
-    if (!entry) return false;
-    const playable = this.#playables.listForTitle(entry.titleId).find((p) => p.id === entry.playableId);
-    if (!playable) return false;
-    this.#queueIndex = index;
-    this.#persistQueue();
-    this.#setSnap({ ...this.#queueSnapFields(), watchedNotice: null });
-    return this.#playLocked(entry.titleId, playable, this.#resumeSecFor(entry.titleId, entry.playableId), gen);
+    for (let guard = 0; guard <= this.#queue.length; guard++) {
+      const entry = this.#queue[index];
+      if (!entry) return false;
+      const playable = this.#playables.listForTitle(entry.titleId).find((p) => p.id === entry.playableId);
+      if (!playable) {
+        // Dead entry (playable deleted mid-session): prune it and retry the same index.
+        this.#queue.splice(index, 1);
+        if (index < this.#queueIndex) this.#queueIndex--;
+        this.#queueIndex = Math.min(Math.max(0, this.#queueIndex), Math.max(-1, this.#queue.length - 1));
+        if (this.#queue.length === 0) this.#queueIndex = -1;
+        this.#persistQueue();
+        this.#syncQueueSnap();
+        continue;
+      }
+      this.#queueIndex = index;
+      this.#persistQueue();
+      this.#setSnap({ ...this.#queueSnapFields(), watchedNotice: null });
+      return this.#playLocked(entry.titleId, playable, this.#resumeSecFor(entry.titleId, entry.playableId), gen);
+    }
+    return false;
   }
 
   isPlayingPlayable(playableId: number): boolean {
@@ -379,6 +411,7 @@ export class PlaybackService {
 
   playPlayable(titleId: number, playableId: number): Promise<boolean> {
     const gen = this.#generation;
+    ++this.#navToken; // invalidate any pending auto-advance
     return this.#enqueue(async () => {
       if (gen !== this.#generation) return false;
       const playable = this.#playables.listForTitle(titleId).find((p) => p.id === playableId);
@@ -393,6 +426,7 @@ export class PlaybackService {
 
   playNextForTitle(titleId: number): Promise<boolean> {
     const gen = this.#generation;
+    ++this.#navToken; // invalidate any pending auto-advance
     return this.#enqueue(async () => {
       if (gen !== this.#generation) return false;
       const playables = await this.#ensurePlayables(titleId);
@@ -413,6 +447,7 @@ export class PlaybackService {
 
   async nextEpisode(): Promise<boolean> {
     const gen = this.#generation;
+    ++this.#navToken; // invalidate any pending auto-advance
     return this.#enqueue(async () => {
       if (gen !== this.#generation) return false;
       const target = this.#queueIndex + 1;
@@ -423,6 +458,7 @@ export class PlaybackService {
 
   async previousEpisode(): Promise<boolean> {
     const gen = this.#generation;
+    ++this.#navToken; // invalidate any pending auto-advance
     return this.#enqueue(async () => {
       if (gen !== this.#generation) return false;
       const target = this.#queueIndex - 1;
@@ -433,6 +469,7 @@ export class PlaybackService {
 
   async playQueueIndex(index: number): Promise<boolean> {
     const gen = this.#generation;
+    ++this.#navToken; // invalidate any pending auto-advance
     return this.#enqueue(async () => {
       if (gen !== this.#generation) return false;
       if (index < 0 || index >= this.#queue.length) return false;
@@ -467,7 +504,9 @@ export class PlaybackService {
 
   removeFromQueue(index: number): void {
     if (index < 0 || index >= this.#queue.length) return;
-    const removingPlaying = index === this.#queueIndex && this.#current !== null;
+    const removedId = this.#queue[index]!.playableId;
+    const removingPlaying =
+      removedId === this.#launchingPlayableId || (index === this.#queueIndex && this.#current !== null);
     this.#queue.splice(index, 1);
     if (this.#queue.length === 0) this.#queueIndex = -1;
     else if (index < this.#queueIndex) this.#queueIndex--;
@@ -493,6 +532,7 @@ export class PlaybackService {
   /** Skip the watched entry the auto-advance notice is about: play the next unwatched entry, if any. */
   async skipWatched(): Promise<boolean> {
     const gen = this.#generation;
+    ++this.#navToken; // invalidate any pending auto-advance
     return this.#enqueue(async () => {
       if (gen !== this.#generation) return false;
       if (!this.#snap.watchedNotice) return false;
@@ -514,7 +554,17 @@ export class PlaybackService {
   }
 
   async pauseToggle(): Promise<void> {
-    this.#current?.ipc.command("cycle", "pause");
+    const live =
+      this.#current !== null &&
+      (this.#snap.status === "playing" || this.#snap.status === "paused" || this.#snap.status === "starting");
+    if (live) {
+      this.#current!.ipc.command("cycle", "pause");
+      return;
+    }
+    // Stopped (restored queue) or ended at queue end: p starts/replays the playhead entry.
+    if (this.#queueIndex >= 0 && this.#queue.length > 0) {
+      await this.playQueueIndex(this.#queueIndex);
+    }
   }
 
   async seekBy(sec: number): Promise<void> {
@@ -557,6 +607,15 @@ export class PlaybackService {
   }
 
   async #playLocked(titleId: number, playable: PlayableRow, resumeSec: number, gen: number): Promise<boolean> {
+    this.#launchingPlayableId = playable.id;
+    try {
+      return await this.#playLockedInner(titleId, playable, resumeSec, gen);
+    } finally {
+      if (this.#launchingPlayableId === playable.id) this.#launchingPlayableId = null;
+    }
+  }
+
+  async #playLockedInner(titleId: number, playable: PlayableRow, resumeSec: number, gen: number): Promise<boolean> {
     if (gen !== this.#generation) return false;
     if (!this.#available) {
       this.#setSnap({ status: "error", error: "mpv not found — install: brew install mpv" });
@@ -767,9 +826,10 @@ export class PlaybackService {
       const entry = this.#queue[nextIndex]!;
       const targetWatched = this.#watched.has(entry.playableId);
       const gen = this.#generation;
+      const token = this.#navToken;
       this.#setSnap({ status: "ended", timePos: this.#snap.duration });
       void this.#enqueue(async () => {
-        if (gen !== this.#generation) return;
+        if (gen !== this.#generation || token !== this.#navToken) return;
         if (this.#queueIndex !== nextIndex - 1) return; // user moved the playhead meanwhile
         const playable = this.#playables
           .listForTitle(entry.titleId)

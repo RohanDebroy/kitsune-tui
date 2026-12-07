@@ -241,7 +241,8 @@ CREATE TABLE IF NOT EXISTS play_queue (
 );
 CREATE TABLE IF NOT EXISTS play_queue_state (
   id INTEGER PRIMARY KEY CHECK (id = 1),
-  current_index INTEGER NOT NULL DEFAULT 0
+  current_index INTEGER NOT NULL DEFAULT 0,
+  current_playable_id INTEGER
 );
 `);
       setVersion(4);

@@ -259,3 +259,24 @@ test("mixed queue header shows Mixed", async () => {
     setup.renderer.destroy();
   }
 });
+
+test("MiniPlayer ended state shows the play glyph", async () => {
+  const setup = await testRender(
+    <MiniPlayer
+      snap={snap({ queueLength: 3, queueIndex: 2, status: "ended", paused: false })}
+      onTogglePause={() => {}}
+      onNext={() => {}}
+      onPrev={() => {}}
+      onExpand={() => {}}
+    />,
+    { width: 100, height: 10 },
+  );
+  try {
+    await setup.renderOnce();
+    const frame = setup.captureCharFrame();
+    expect(frame).toContain("▶");
+    expect(frame).not.toContain("⏸");
+  } finally {
+    setup.renderer.destroy();
+  }
+});

@@ -1085,3 +1085,73 @@ test("80x24 with mini-bar visible keeps focused settings row visible", async () 
     setup.renderer.destroy();
   }
 });
+
+test("v after play-open collapses once and reopens once (no stack pollution)", async () => {
+  const services = makeServices((db) => {
+    const titles = new TitleRepo(db);
+    const playables = new PlayableRepo(db);
+    const t = titles.upsertByProviderRef("lucifer-donghua", { kind: "anime", name: "Queue Head Show", externalId: "https://x/qh/" });
+    playables.replaceForTitle(t.id, "lucifer-donghua", [
+      { externalRef: "https://x/qh/ep-1/", label: "1", number: 1 },
+      { externalRef: "https://x/qh/ep-2/", label: "2", number: 2 },
+      { externalRef: "https://x/qh/ep-3/", label: "3", number: 3 },
+    ]);
+    const eps = playables.listForTitle(t.id);
+    new PlayQueueRepo(db).save(eps.map((e) => ({ titleId: t.id, playableId: e.id })), 0);
+    new ProgressRepo(db).upsert(t.id, eps[0]!.id, 100, 1400); // Continue Watching card
+  });
+  const setup = await testRender(<App services={services} onQuit={() => {}} />, { width: 80, height: 40 });
+  try {
+    await setup.renderOnce();
+    await new Promise((r) => setTimeout(r, 250));
+    setup.mockInput.pressEnter(); // play CW card -> openPlayer
+    await new Promise((r) => setTimeout(r, 200));
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("Vol"); // full player open via play
+    setup.mockInput.pressKey("v");
+    await new Promise((r) => setTimeout(r, 80));
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).not.toContain("Vol"); // collapsed to browsing
+    expect(setup.captureCharFrame()).toContain("1/3"); // mini-bar still visible
+    setup.mockInput.pressKey("v");
+    await new Promise((r) => setTimeout(r, 80));
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("Vol"); // reopened exactly once
+    setup.mockInput.pressEscape();
+    await new Promise((r) => setTimeout(r, 80));
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).not.toContain("Vol"); // single esc leaves (no stacked player frames)
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("player queue panel at 80x24 in-App shows the last entry when browsed to it", async () => {
+  const services = makeServices((db) => {
+    const titles = new TitleRepo(db);
+    const playables = new PlayableRepo(db);
+    const t = titles.upsertByProviderRef("lucifer-donghua", { kind: "anime", name: "Long Queue Show", externalId: "https://x/lq/" });
+    playables.replaceForTitle(
+      t.id,
+      "lucifer-donghua",
+      Array.from({ length: 20 }, (_, i) => ({ externalRef: `https://x/lq/ep-${i + 1}/`, label: String(i + 1), number: i + 1 })),
+    );
+    const eps = playables.listForTitle(t.id);
+    new PlayQueueRepo(db).save(eps.map((e) => ({ titleId: t.id, playableId: e.id })), 0);
+  });
+  const setup = await testRender(<App services={services} onQuit={() => {}} />, { width: 80, height: 24 });
+  try {
+    await setup.renderOnce();
+    await new Promise((r) => setTimeout(r, 250));
+    setup.mockInput.pressKey("v"); // expand player
+    await new Promise((r) => setTimeout(r, 80));
+    await setup.renderOnce();
+    setup.mockInput.pressTab(); // focus queue panel
+    await setup.renderOnce();
+    for (let i = 0; i < 25; i++) setup.mockInput.pressArrow("down");
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("EP20");
+  } finally {
+    setup.renderer.destroy();
+  }
+});

@@ -34,6 +34,7 @@ function setup(opts?: {
   mpvAvailable?: boolean;
   seedPlayables?: boolean;
   poster?: string;
+  resolveGate?: Promise<void>;
 }) {
   const dir = mkdtempSync(join(tmpdir(), "tui-stream-playback-"));
   const db = openDb(join(dir, "app.db"));
@@ -69,6 +70,7 @@ function setup(opts?: {
     kinds: new Set(["anime"]),
     capabilities: new Set(["RESOLVE", "DETAILS", "PLAYABLES"]),
     resolve: async (ref: string) => {
+      if (opts?.resolveGate) await opts.resolveGate;
       resolveCalls.push(ref);
       return (opts?.candidates ?? ["https://dm/embed/1", "https://dm/embed/2"]).map((url) => ({
         provider: "dailymotion",
@@ -739,18 +741,18 @@ test("restored queue prunes entries with missing playables", async () => {
   await w.fake.closeAll();
 });
 
-test("manual next racing auto-advance does not double-launch or skip", async () => {
+test("manual next racing EOF auto-advance does not double-launch or skip", async () => {
   const { service, fake, titleId, eps } = setup();
   try {
     expect(await service.playPlayable(titleId, eps[0]!.id)).toBe(true);
-    fake.lastServer().emitEof();
-    const raced = service.nextEpisode(); // same tick as EOF auto-advance
+    const raced = service.nextEpisode(); // manual next enqueued first (bumps nav token)
+    fake.lastServer().emitEof(); // EOF for ep1 arrives after; advance must not fire again
     await raced;
     await waitFor(() => service.snapshot().status === "playing");
-    await sleep(150); // let any serialized advance settle
+    await sleep(150); // let any queued advance settle
     expect(fake.maxLiveHandles).toBe(1); // never two mpvs at once
-    expect([eps[1]!.id, eps[2]!.id]).toContain(service.snapshot().playableId!); // landed ep2 or ep3
-    expect(fake.launches.length).toBeLessThanOrEqual(3);
+    expect(service.snapshot().playableId).toBe(eps[1]!.id); // landed ep2 exactly once
+    expect(fake.launches.length).toBe(2); // ep1 + ep2 only
   } finally {
     await service.stop().catch(() => {});
     await fake.closeAll();
@@ -837,5 +839,121 @@ test("local downloaded file bypasses resolve entirely", async () => {
   } finally {
     await w.service.stop().catch(() => {});
     await w.fake.closeAll();
+  }
+});
+
+test("pauseToggle starts playback from a restored stopped queue", async () => {
+  const w = setup();
+  try {
+    const entries = w.eps.map((e) => ({ titleId: w.titleId, playableId: e.id }));
+    w.playQueue.save(entries, 1);
+    const fresh = new (await import("../src/services/playback")).PlaybackService({
+      aggregator: w.aggregator,
+      titles: w.titles,
+      refs: w.refs,
+      playables: w.playablesRepo,
+      progress: w.progress,
+      watched: w.watched,
+      settings: w.settings,
+      playQueue: w.playQueue,
+      launcher: w.fake.launcher,
+      mpvAvailable: true,
+      socketPath: () => join(tmpdir(), `tui-stream-restart-${Date.now()}.sock`),
+      saveIntervalMs: 40,
+      startupTimeoutMs: 2_000,
+    });
+    expect(fresh.snapshot().status).toBe("idle");
+    expect(fresh.snapshot().playableId).toBe(w.eps[1]!.id);
+    await fresh.pauseToggle();
+    await waitFor(() => fresh.snapshot().status === "playing");
+    expect(fresh.snapshot().playableId).toBe(w.eps[1]!.id);
+    await fresh.stop().catch(() => {});
+  } finally {
+    await w.fake.closeAll();
+  }
+});
+
+test("pauseToggle replays the final entry after queue-end ended", async () => {
+  const { service, fake, titleId, eps } = setup();
+  try {
+    expect(await service.playPlayable(titleId, eps[2]!.id)).toBe(true);
+    fake.lastServer().emitEof();
+    await waitFor(() => service.snapshot().status === "ended");
+    const launchesBefore = fake.launches.length;
+    await service.pauseToggle();
+    await waitFor(() => service.snapshot().status === "playing");
+    expect(service.snapshot().playableId).toBe(eps[2]!.id);
+    expect(fake.launches.length).toBe(launchesBefore + 1);
+  } finally {
+    await service.stop().catch(() => {});
+    await fake.closeAll();
+  }
+});
+
+test("removing the starting entry during resolve aborts the launch", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => {
+    release = r;
+  });
+  const w = setup({ resolveGate: gate });
+  try {
+    const playing = w.service.playPlayable(w.titleId, w.eps[0]!.id);
+    await waitFor(() => w.resolveCalls.length >= 0 && w.service.snapshot().queueLength === 3);
+    await sleep(50); // launch is parked inside the gated resolve
+    w.service.removeFromQueue(0);
+    release();
+    expect(await playing).toBe(false);
+    expect(w.fake.launches.length).toBe(0);
+    await waitFor(() => w.service.snapshot().status === "idle");
+    expect(w.service.snapshot().queueLength).toBe(2);
+  } finally {
+    await w.service.stop().catch(() => {});
+    await w.fake.closeAll();
+  }
+});
+
+test("restored playhead follows its playable when an earlier entry is pruned", async () => {
+  const w = setup();
+  const entries = w.eps.map((e) => ({ titleId: w.titleId, playableId: e.id }));
+  w.playQueue.save(entries, 1); // playhead on ep2
+  w.db.query("DELETE FROM playable WHERE id = ?").run(w.eps[0]!.id);
+  const fresh = new (await import("../src/services/playback")).PlaybackService({
+    aggregator: w.aggregator,
+    titles: w.titles,
+    refs: w.refs,
+    playables: w.playablesRepo,
+    progress: w.progress,
+    watched: w.watched,
+    settings: w.settings,
+    playQueue: w.playQueue,
+    launcher: w.fake.launcher,
+    mpvAvailable: true,
+    socketPath: () => join(tmpdir(), `tui-stream-prune2-${Date.now()}.sock`),
+    saveIntervalMs: 40,
+    startupTimeoutMs: 2_000,
+  });
+  const snap = fresh.snapshot();
+  expect(snap.queueLength).toBe(2);
+  expect(snap.playableId).toBe(w.eps[1]!.id); // identity-following, not numeric clamp onto ep3
+  expect(snap.queueIndex).toBe(0);
+  expect(w.playQueue.load()).toEqual({ entries: [entries[1]!, entries[2]!], currentIndex: 0 });
+  await fresh.stop().catch(() => {});
+  await w.fake.closeAll();
+});
+
+test("queue entries dropped mid-session are pruned before next playback", async () => {
+  const { service, fake, playablesRepo, playQueue, titleId, eps } = setup();
+  try {
+    expect(await service.playPlayable(titleId, eps[0]!.id)).toBe(true);
+    playablesRepo.replaceForTitle(titleId, "lucifer-donghua", [
+      { externalRef: "https://x/ep-1/", label: "1", number: 1 },
+      { externalRef: "https://x/ep-3/", label: "3", number: 3 },
+    ], new Date().toISOString());
+    expect(await service.nextEpisode()).toBe(true);
+    expect(service.snapshot().playableId).toBe(eps[2]!.id); // ep3, dead ep2 pruned
+    expect(playQueue.load().entries.map((e) => e.playableId)).toEqual([eps[0]!.id, eps[2]!.id]);
+  } finally {
+    await service.stop().catch(() => {});
+    await fake.closeAll();
   }
 });

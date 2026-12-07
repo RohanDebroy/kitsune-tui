@@ -16,12 +16,19 @@ export class PlayQueueRepo {
       )
       .all();
     const state = this.db
-      .query<{ current_index: number }, [number]>("SELECT current_index FROM play_queue_state WHERE id = 1")
+      .query<{ current_index: number; current_playable_id: number | null }, [number]>(
+        "SELECT current_index, current_playable_id FROM play_queue_state WHERE id = 1",
+      )
       .get(1);
-    return {
-      entries: rows.map((r) => ({ titleId: r.title_id, playableId: r.playable_id })),
-      currentIndex: state?.current_index ?? 0,
-    };
+    const entries = rows.map((r) => ({ titleId: r.title_id, playableId: r.playable_id }));
+    // Identity wins over the stored index: cascade deletes can shift rows
+    // without updating current_index.
+    const byId =
+      state?.current_playable_id != null
+        ? entries.findIndex((e) => e.playableId === state.current_playable_id)
+        : -1;
+    const clamped = Math.min(Math.max(0, state?.current_index ?? 0), Math.max(0, entries.length - 1));
+    return { entries, currentIndex: entries.length === 0 ? 0 : byId >= 0 ? byId : clamped };
   }
 
   save(entries: PlayQueueEntry[], currentIndex: number): void {
@@ -32,8 +39,8 @@ export class PlayQueueRepo {
       );
       entries.forEach((e, i) => insert.run(i, e.titleId, e.playableId));
       this.db
-        .query("INSERT OR REPLACE INTO play_queue_state(id, current_index) VALUES (1, ?)")
-        .run(currentIndex);
+        .query("INSERT OR REPLACE INTO play_queue_state(id, current_index, current_playable_id) VALUES (1, ?, ?)")
+        .run(currentIndex, entries[currentIndex]?.playableId ?? null);
     })();
   }
 
