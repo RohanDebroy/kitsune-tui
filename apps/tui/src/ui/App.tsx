@@ -56,7 +56,7 @@ const FOOTER_HINTS: Record<string, string> = {
   search: "type to search · ↑↓ move · enter open · ctrl+p play next · esc back · ? help",
   queue: "↑↓ move · space pause/resume · x cancel · r retry · K/J reorder · D remove… · c clear · p play · esc back",
   settings: "↑↓ choose · ←→/enter change · enter on directory: browse · e: edit path · K/J reorder shelves",
-  details: "↑↓ episode · g/G first/last · enter play · space select · d/D download · w mark watched · r refresh · esc back",
+  details: "↑↓ episode · g/G first/last · enter play · space select · d/D download · a queue · w mark watched · r refresh · esc back",
   player: "space pause · ←→ seek · ↑↓ volume · n/N episode · s subs · a audio · esc back",
 };
 
@@ -376,6 +376,9 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
             onPlay={(playableId) => {
               if (state.screen.name === "details") void handlePlay(state.screen.titleId, playableId);
             }}
+            onQueueEpisodes={(titleId, ids) =>
+              playback.addToQueue(ids.map((playableId) => ({ titleId, playableId })))
+            }
           />
         ) : null}
         {screenName === "player" ? (

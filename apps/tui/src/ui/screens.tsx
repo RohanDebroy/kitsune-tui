@@ -1309,6 +1309,7 @@ export function DetailsScreen(props: {
   service: DetailsService;
   titleId: number;
   onPlay?: (playableId: number) => void;
+  onQueueEpisodes?: (titleId: number, playableIds: number[]) => number;
   downloads?: DownloadService;
   images?: ImageService;
   protocol?: ImageProtocolMode;
@@ -1430,6 +1431,22 @@ export function DetailsScreen(props: {
           .enqueueMany(props.titleId, ids)
           .then((queued) => setToast(`Queued ${queued.length} episode(s)`))
           .catch(() => setToast("Failed to queue downloads"));
+      }
+    }
+    else if (name === "a") {
+      const targets =
+        activeSelectedIds.length > 0
+          ? activeSelectedIds
+          : playables[effCursor]
+            ? [playables[effCursor]!.id]
+            : [];
+      if (targets.length > 0 && props.onQueueEpisodes) {
+        try {
+          const added = props.onQueueEpisodes(props.titleId, targets);
+          setToast(added > 0 ? `Queued ${added} episode(s)` : "Already in queue");
+        } catch {
+          setToast("Failed to queue episodes");
+        }
       }
     }
     else if (name === "w") {

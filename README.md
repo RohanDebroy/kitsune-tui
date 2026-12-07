@@ -33,6 +33,8 @@ bun run dev        # launch the TUI
 | `d` / `D` | Download focused / selected episodes (Details) |
 | `space` | Pause/resume (Queue) · Select episode (Details) |
 | `x` / `r` / `K`/`J` / `D` / `c` | Cancel · Retry · Reorder · Remove… (prompt; done→Trash, in-progress→cancel+forget) · Clear finished entries (Queue) |
+| `a` | Add focused/selected episodes to play queue (Details) |
+| `p` / `n` / `N` / `v` | Pause/resume · Next/prev in queue · Expand/collapse player (when not typing) |
 | `K` / `J` | Reorder shelf up/down (Settings, on a shelf row) |
 | `enter` / `e` | Browse for download directory (native picker on macOS; falls back to text editor) / Edit download directory as text (Settings, on the Download directory row) |
 | `?` | Help overlay |
@@ -79,7 +81,7 @@ Monorepo layout (dependency rule: UI → services → aggregator/storage; only `
 
 ## Phase 6 exit checklist
 
-- [x] Queue manager: pool of 2, persistent rows, live progress (log-tail parsing), pause/resume/cancel/retry/reorder/remove (done→Trash)/clear
+- [x] Queue manager: pool of 2, persistent rows, live progress (log-tail parsing), pause/resume/cancel/retry/reorder/remove (done→Trash)/clear; persistent play queue + mini-player
 - [x] Details: `d` single + `D` batch enqueue, multi-select, status icons (○ ↓ ⇣ ✓)
 - [x] Local-first playback for finished downloads; Queue `p` plays completed episodes
 - [x] Quit prompt: continue detached (relaunch reconciles/reattaches) or stop & requeue

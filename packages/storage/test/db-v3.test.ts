@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { openDb, runMigrations, MIGRATION_V1_SQL } from "../src/db";
 import { DownloadRepo } from "../src/downloads";
 
-test("v2 DB upgrades to v3 preserving download rows; pid defaults null", () => {
+test("v2 DB upgrades to v4 preserving download rows; pid defaults null", () => {
   const path = join(mkdtempSync(join(tmpdir(), "tui-stream-v3-")), "app.db");
   let db = openDb(path);
   db.exec(MIGRATION_V1_SQL);
@@ -20,7 +20,7 @@ test("v2 DB upgrades to v3 preserving download rows; pid defaults null", () => {
   db = openDb(path);
   runMigrations(db);
   const version = db.query<{ value: string }, [string]>("SELECT value FROM settings WHERE key = ?").get("schema_version");
-  expect(version?.value).toBe("3");
+  expect(version?.value).toBe("4");
   const repo = new DownloadRepo(db);
   const rows = repo.list();
   expect(rows).toHaveLength(1);
@@ -30,13 +30,13 @@ test("v2 DB upgrades to v3 preserving download rows; pid defaults null", () => {
   db.close();
 });
 
-test("fresh DB lands at v3 with pid column", () => {
+test("fresh DB lands at v4 with pid column", () => {
   const path = join(mkdtempSync(join(tmpdir(), "tui-stream-v3fresh-")), "app.db");
   const db = openDb(path);
   runMigrations(db);
   const cols = db.query<{ name: string }, []>("PRAGMA table_info(downloads)").all().map((c) => c.name);
   expect(cols).toContain("pid");
   const version = db.query<{ value: string }, [string]>("SELECT value FROM settings WHERE key = ?").get("schema_version");
-  expect(version?.value).toBe("3");
+  expect(version?.value).toBe("4");
   db.close();
 });
