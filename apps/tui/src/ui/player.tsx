@@ -257,7 +257,11 @@ export function MiniPlayer(props: MiniPlayerProps): ReactNode {
           >
             <text fg="#9fc2e8">☰ Queue</text>
           </box>
-          <text fg="#d6deeb">{`  ⏮ ${glyph} ⏭`}</text>
+        </box>
+        <box flexDirection="row">
+          <box flexGrow={1} />
+          <text fg="#d6deeb">{`⏮ ${glyph} ⏭`}</text>
+          <box flexGrow={1} />
         </box>
         <box flexDirection="row">
           <text fg="#9fc2e8">{bar(frac, cells)}</text>
