@@ -51,7 +51,7 @@ const TABS: { name: TabName; label: string; key: string }[] = [
 const FOOTER_HINTS: Record<string, string> = {
   home: "↑↓ move · ←→ section · enter play · i info · a watchlist · esc back",
   search: "type to search · ↑↓ move · enter open · ctrl+p play next · esc back · ? help",
-  queue: "space pause/resume · x cancel · r retry · K/J reorder · c clear · p play · esc back",
+  queue: "↑↓ move · space pause/resume · x cancel · r retry · K/J reorder · D remove… · c clear · p play · esc back",
   settings: "↑↓ choose · ←→/enter change · esc back",
   details: "↑↓ episode · g/G first/last · enter play · space select · d/D download · r refresh · esc back",
   player: "space pause · ←→ seek · ↑↓ volume · n/N episode · s subs · a audio · esc back",

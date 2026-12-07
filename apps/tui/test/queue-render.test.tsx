@@ -51,6 +51,10 @@ function stubService() {
     },
     move: (id: number, dir: number) => calls.push(`move:${id}:${dir}`),
     clearDone: () => calls.push("clear"),
+    removeDownload: async (id: number) => {
+      calls.push(`remove:${id}`);
+      return { kind: "removed" as const };
+    },
   } as unknown as DownloadService;
   return { service, calls };
 }
@@ -119,7 +123,7 @@ test("renders Downloading/Waiting/Completed sections with live progress", async 
     expect(frame).toContain("Waiting (1)");
     expect(frame).toContain("Completed (2)");
     expect(frame).toContain("45%");
-    expect(frame).toContain("Download Show EP3.mp4");
+    expect(frame).toContain("✓ done · p play");
     expect(frame).toContain("HTTP 403");
   } finally {
     setup.renderer.destroy();
@@ -163,6 +167,107 @@ test("keys dispatch pause/resume/cancel/retry/move/clear/play", async () => {
     expect(calls).toContain("cancel:4");
     expect(calls).toContain("clear");
     expect(played).toEqual([[10, 102]]);
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("rows are single-line with right-aligned status and wash focus", async () => {
+  const { service } = stubService();
+  const setup = await testRender(<QueueScreen service={service} onPlay={() => {}} />, { width: 100, height: 40 });
+  try {
+    await setup.renderOnce();
+    const frameLines = setup.captureCharFrame().split("\n");
+    const ep1 = frameLines.find((l) => l.includes("Download Show EP1")) ?? "";
+    expect(ep1).toContain("45%");
+    expect(ep1).toContain("▶ Download Show EP1");
+    const waitingIdx = frameLines.findIndex((l) => l.includes("Waiting"));
+    expect(waitingIdx).toBeGreaterThan(0);
+    expect(frameLines[waitingIdx - 1]!.trim()).toBe("");
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("D opens the prompt for a done row; esc cancels without calling remove", async () => {
+  const { service, calls } = stubService();
+  const setup = await testRender(<QueueScreen service={service} onPlay={() => {}} />, { width: 100, height: 40 });
+  try {
+    await setup.renderOnce();
+    setup.mockInput.pressArrow("down");
+    await setup.renderOnce();
+    setup.mockInput.pressArrow("down"); // done EP3
+    await setup.renderOnce();
+    setup.mockInput.pressKey("D");
+    await setup.renderOnce();
+    const frame = setup.captureCharFrame();
+    expect(frame).toContain("Move Download Show EP3 to Trash?");
+    expect(frame).toContain("/dl/Download Show EP3.mp4");
+    setup.mockInput.pressEscape();
+    await new Promise((r) => setTimeout(r, 80)); // lone ESC parses after a short delay
+    await setup.renderOnce();
+    expect(calls).not.toContain("remove:3");
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("enter confirms removal and shows the status line", async () => {
+  const { service, calls } = stubService();
+  const setup = await testRender(<QueueScreen service={service} onPlay={() => {}} />, { width: 100, height: 40 });
+  try {
+    await setup.renderOnce();
+    setup.mockInput.pressArrow("down");
+    await setup.renderOnce();
+    setup.mockInput.pressArrow("down"); // done EP3
+    await setup.renderOnce();
+    setup.mockInput.pressKey("D");
+    await setup.renderOnce();
+    setup.mockInput.pressEnter();
+    await new Promise((r) => setTimeout(r, 50));
+    await setup.renderOnce();
+    expect(calls).toContain("remove:3");
+    expect(setup.captureCharFrame()).toContain("Removed Download Show EP3 from queue");
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("D on a downloading row prompts cancel-and-remove", async () => {
+  const { service } = stubService();
+  const setup = await testRender(<QueueScreen service={service} onPlay={() => {}} />, { width: 100, height: 40 });
+  try {
+    await setup.renderOnce();
+    setup.mockInput.pressKey("D");
+    await setup.renderOnce();
+    expect(setup.captureCharFrame()).toContain("Cancel and remove Download Show EP1 from the queue?");
+  } finally {
+    setup.renderer.destroy();
+  }
+});
+
+test("long title truncates to one line and status stays visible at 80 cols", async () => {
+  const longRow = row({
+    id: 9,
+    playableId: 109,
+    epLabel: "9",
+    status: "queued",
+    pid: null,
+    titleName: "Download Show With An Extremely Long Title That Goes On And On And On For Testing Truncation",
+  });
+  const service = {
+    subscribe: (cb: (rows: DownloadListRow[], live: Map<number, never>) => void) => {
+      cb([longRow], new Map<number, never>());
+      return () => {};
+    },
+    list: () => [longRow],
+  } as unknown as DownloadService;
+  const setup = await testRender(<QueueScreen service={service} onPlay={() => {}} />, { width: 80, height: 24 });
+  try {
+    await setup.renderOnce();
+    const queuedLines = setup.captureCharFrame().split("\n").filter((l) => l.includes("queued"));
+    expect(queuedLines).toHaveLength(1);
+    expect(queuedLines[0]!.trimEnd().length).toBeLessThanOrEqual(80);
   } finally {
     setup.renderer.destroy();
   }

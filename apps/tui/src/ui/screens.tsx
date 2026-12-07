@@ -76,11 +76,6 @@ export function wrapLines(s: string, width: number, maxLines: number): string[] 
   return lines;
 }
 
-function pctBar(pct: number): string {
-  const f = Math.max(0, Math.min(20, Math.round(pct / 5)));
-  return `[${"█".repeat(f)}${"░".repeat(20 - f)}]`;
-}
-
 /**
  * Home (spec §3.1, 2026-12-07 list+preview redesign): grouped title list on the
  * left (3-row blocks: thumb + title/meta/progress), poster preview pane on the
@@ -732,7 +727,9 @@ export function QueueScreen(props: {
   const [rows, setRows] = useState<DownloadListRow[]>(() => props.service.list());
   const [live, setLive] = useState<Map<number, DownloadLiveProgress>>(new Map());
   const [cursor, setCursor] = useState(0);
-  const { height } = useTerminalDimensions();
+  const [confirmId, setConfirmId] = useState<number | null>(null);
+  const [status, setStatus] = useState<string | null>(null);
+  const { width, height } = useTerminalDimensions();
 
   useEffect(() => props.service.subscribe((r, l) => {
     setRows(r);
@@ -749,10 +746,36 @@ export function QueueScreen(props: {
 
   useKeyboard((key) => {
     if (props.inputLocked) return;
+    if (confirmId !== null) {
+      if (key.name === "escape") {
+        setConfirmId(null);
+      } else if (key.name === "enter" || key.name === "return") {
+        const target = rows.find((r) => r.id === confirmId);
+        setConfirmId(null);
+        if (target) {
+          void (async () => {
+            try {
+              const outcome = await props.service.removeDownload(target.id);
+              if (outcome.kind === "trashed") setStatus(`Moved ${target.titleName} EP${target.epLabel} to Trash`);
+              else if (outcome.kind === "removed") setStatus(`Removed ${target.titleName} EP${target.epLabel} from queue`);
+            } catch (cause) {
+              setStatus(`Could not move file to Trash: ${cause instanceof Error ? cause.message : String(cause)}`);
+            }
+          })();
+        }
+      }
+      return;
+    }
     const name = key.shift && (key.name === "k" || key.name === "j") ? key.name.toUpperCase() : key.name;
-    if (name === "up" || name === "k") setCursor((c) => Math.max(0, c - 1));
-    else if (name === "down" || name === "j") setCursor((c) => Math.min(Math.max(0, flat.length - 1), c + 1));
-    else if (key.name === "space" && focused) {
+    if (name === "up" || name === "k") {
+      setCursor((c) => Math.max(0, c - 1));
+      setStatus(null);
+    } else if (name === "down" || name === "j") {
+      setCursor((c) => Math.min(Math.max(0, flat.length - 1), c + 1));
+      setStatus(null);
+    } else if (key.name === "d" && key.shift && focused) {
+      setConfirmId(focused.id);
+    } else if (key.name === "space" && focused) {
       if (focused.status === "downloading") props.service.pause(focused.id);
       else if (focused.status === "paused" || focused.status === "queued") void props.service.resume(focused.id);
     } else if (name === "x" && focused) void props.service.cancel(focused.id);
@@ -774,55 +797,116 @@ export function QueueScreen(props: {
     );
   }
 
-  // Each row is 2 lines; reserve lines for App chrome (header+footer ≈2, padding ≈2)
-  // and up to 3 section headers + scroll indicators.
-  const visibleRows = Math.max(1, Math.floor(Math.max(6, height - 9) / 2));
+  // Single-line rows; reserve lines for App chrome, padding, section
+  // headers/spacers, scroll indicators, and the status line.
+  const visibleRows = Math.max(1, height - 14);
   const { slice: windowSlice, start: windowStart } = windowedSlice(flat, Math.max(0, effCursor), visibleRows);
   const visibleIds = new Set(windowSlice.map((r) => r.id));
 
+  const statusText = (row: DownloadListRow): string => {
+    const lv = live.get(row.id);
+    switch (row.status) {
+      case "downloading":
+        return lv ? `⇣${lv.pct ?? 0}% · ${fmtBytes(lv.bytesDone)}/${fmtBytes(lv.bytesTotal)}` : "downloading…";
+      case "paused": {
+        const pct = lv?.pct ?? (row.bytesTotal > 0 ? Math.round((row.bytesDone / row.bytesTotal) * 100) : null);
+        return pct !== null ? `⏸ paused ${pct}%` : "⏸ paused";
+      }
+      case "queued":
+        return "queued";
+      case "done":
+        return "✓ done · p play";
+      case "failed":
+        return `✗ ${row.error?.split("\n")[0] ?? "failed"} · r retry`;
+      default:
+        return "✗ cancelled · r retry";
+    }
+  };
+
   const rowLine = (row: DownloadListRow) => {
     const i = flatIndexById.get(row.id) ?? -1;
-    const lv = live.get(row.id);
-    let detail = "";
-    if (row.status === "downloading") {
-      detail = lv
-        ? `${pctBar(lv.pct ?? 0)} ${lv.pct ?? 0}% · ${fmtBytes(lv.bytesDone)}/${fmtBytes(lv.bytesTotal)}${lv.speed ? ` · ${lv.speed}` : ""}${lv.eta ? ` · ETA ${lv.eta}` : ""}`
-        : "downloading…";
-    } else if (row.status === "paused") detail = "⏸ paused";
-    else if (row.status === "queued") detail = "queued";
-    else if (row.status === "done") detail = `✓ ${row.path ? basename(row.path) : "done"} · p to play`;
-    else if (row.status === "failed") detail = `✗ ${row.error ?? "failed"} · r retry`;
-    else detail = "✗ cancelled · r retry";
+    const isFocused = i === effCursor;
+    const status = statusText(row);
+    const label = `${row.titleName} EP${row.epLabel}`;
+    const budget = Math.max(8, width - 2 - 2 - status.length - 1);
+    const statusColor =
+      row.status === "done"
+        ? "#3fb68b"
+        : row.status === "failed" || row.status === "cancelled"
+          ? "#d9534f"
+          : row.status === "paused"
+            ? "#d9a13b"
+            : "#9fc2e8";
     return (
-      <box key={row.id} flexDirection="column">
-        <text>
-          {i === effCursor ? "▶ " : "  "}
-          {row.titleName} EP{row.epLabel}
+      <box key={row.id} flexDirection="row" width={width - 2} {...(isFocused ? { backgroundColor: "#1d3350" } : {})}>
+        <text fg={isFocused ? "#ffffff" : "#4f8ff7"}>{isFocused ? "▶ " : "  "}</text>
+        <text wrapMode="none" fg={isFocused ? "#ffffff" : "#d6deeb"}>
+          {truncate(label, budget)}
         </text>
-        <text>  {detail}</text>
+        <box flexGrow={1} />
+        <text wrapMode="none" fg={isFocused ? "#ffffff" : statusColor}>
+          {status}
+        </text>
       </box>
     );
   };
 
-  const section = (label: string, sectionRows: DownloadListRow[]) => {
-    const visible = sectionRows.filter((r) => visibleIds.has(r.id));
-    if (visible.length === 0) return null;
-    return (
-      <>
-        <text>{label}</text>
-        {visible.map(rowLine)}
-      </>
-    );
-  };
+  const sections: { label: string; rows: DownloadListRow[] }[] = [
+    { label: "Downloading", rows: downloading },
+    { label: `Waiting (${waiting.length})`, rows: waiting },
+    { label: `Completed (${completed.length})`, rows: completed },
+  ];
+  const visibleSections = sections
+    .map((s) => ({ ...s, visible: s.rows.filter((r) => visibleIds.has(r.id)) }))
+    .filter((s) => s.visible.length > 0);
+  const confirmRow = confirmId !== null ? rows.find((r) => r.id === confirmId) : undefined;
+  const promptTitle = !confirmRow
+    ? ""
+    : confirmRow.status === "done"
+      ? `Move ${confirmRow.titleName} EP${confirmRow.epLabel} to Trash?`
+      : confirmRow.status === "paused" || confirmRow.status === "downloading"
+        ? `Cancel and remove ${confirmRow.titleName} EP${confirmRow.epLabel} from the queue?`
+        : `Remove ${confirmRow.titleName} EP${confirmRow.epLabel} from the queue?`;
+  const confirmW = Math.min(76, Math.max(20, width - 6));
 
   return (
     <box flexDirection="column" padding={1}>
-      {windowStart > 0 ? <text>▲ {windowStart} above</text> : null}
-      {section("Downloading", downloading)}
-      {section(`Waiting (${waiting.length})`, waiting)}
-      {section(`Completed (${completed.length})`, completed)}
+      {windowStart > 0 ? <text fg="#5b6a7a">▲ {windowStart} above</text> : null}
+      {visibleSections.map((s, si) => (
+        <box key={s.label} flexDirection="column">
+          {si > 0 ? <box height={1} /> : null}
+          <text fg="#5b6a7a">
+            {"  "}
+            {s.label}
+          </text>
+          {s.visible.map(rowLine)}
+        </box>
+      ))}
       {windowStart + windowSlice.length < flat.length ? (
-        <text>▼ {flat.length - (windowStart + windowSlice.length)} below</text>
+        <text fg="#5b6a7a">▼ {flat.length - (windowStart + windowSlice.length)} below</text>
+      ) : null}
+      {status ? <text>{status}</text> : null}
+      {confirmRow ? (
+        <box
+          position="absolute"
+          top={4}
+          left={Math.max(1, Math.floor((width - confirmW) / 2))}
+          width={confirmW}
+          flexDirection="column"
+          padding={1}
+          border
+          borderStyle="single"
+          borderColor="#4f8ff7"
+          backgroundColor="#0d1420"
+        >
+          <text fg="#ffffff">{promptTitle}</text>
+          {confirmRow.status === "done" && confirmRow.path ? (
+            <text wrapMode="none" fg="#8b98a9">
+              {truncate(confirmRow.path, confirmW - 4)}
+            </text>
+          ) : null}
+          <text fg="#5b6a7a">enter confirm · esc back</text>
+        </box>
       ) : null}
     </box>
   );
