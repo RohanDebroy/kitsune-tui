@@ -405,6 +405,7 @@ export interface MiniPlayerProps {
   onNext(): void;
   onPrev(): void;
   onQueueToggle(): void;
+  onSeekTo(sec: number): void;
   images?: ImageService;
   protocol?: ImageProtocolMode;
 }
@@ -424,6 +425,13 @@ export function MiniPlayer(props: MiniPlayerProps): ReactNode {
   const pos = `${snap.queueIndex + 1}/${snap.queueLength}`;
   const glyph = snap.status === "playing" ? "⏸" : snap.status === "starting" ? "…" : "▶";
   const titleBudget = Math.max(8, width - 23 - pos.length); // pads (2+2+2) + poster 6 + space 1 + Queue button 9 + 1 safety
+  // Seek track starts after root paddingLeft (2) + poster (6) + column paddingLeft (2).
+  const seekOriginX = 10;
+  const seekFromX = (x: number): void => {
+    if (snap.duration <= 0) return;
+    const fracX = Math.min(1, Math.max(0, (x - seekOriginX) / cells));
+    props.onSeekTo(Math.round(fracX * snap.duration));
+  };
   return (
     <box flexDirection="row" paddingTop={1} paddingBottom={1} paddingLeft={2} paddingRight={2} backgroundColor="#131c29">
       {props.images && snap.posterUrl ? (
@@ -480,7 +488,18 @@ export function MiniPlayer(props: MiniPlayerProps): ReactNode {
           <box flexGrow={1} />
         </box>
         <box flexDirection="row">
-          {seekTrack(frac, cells)}
+          <box
+            flexDirection="row"
+            width={cells}
+            onMouseDown={(e) => {
+              if (e.button === 0) seekFromX(e.x);
+            }}
+            onMouseDrag={(e) => {
+              seekFromX(e.x);
+            }}
+          >
+            {seekTrack(frac, cells)}
+          </box>
           <text fg="#d6deeb"> {times}</text>
         </box>
       </box>

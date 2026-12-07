@@ -1008,7 +1008,9 @@ test("80% prefetch extracts next episode direct urls; next launches the direct p
     expect(ep3()).toBe(1); // page resolve served from cache/pre-fetch, not re-run
     const last = fake.launches[fake.launches.length - 1]!;
     expect(last.url).toBe("https://direct/ep-video.m3u8");
-    expect(last.audioUrl).toBe("https://direct/ep-audio.m3u8");
+    // Audio attaches via IPC audio-add after load (CLI --audio-files is a
+    // colon-split list option and mangles https:// urls).
+    await waitFor(() => fake.lastServer().commands.some((c) => c[0] === "audio-add" && c[1] === "https://direct/ep-audio.m3u8"));
   } finally {
     await service.stop().catch(() => {});
     await fake.closeAll();
@@ -1030,7 +1032,7 @@ test("80% extraction failure falls back to embed-url launch", async () => {
     expect(await service.nextEpisode()).toBe(true);
     const last = fake.launches[fake.launches.length - 1]!;
     expect(last.url).toBe("https://dm/embed/1"); // embed fallback, mpv extracts as before
-    expect(last.audioUrl).toBeUndefined();
+    expect(fake.lastServer().commands.some((c) => c[0] === "audio-add")).toBe(false);
   } finally {
     await service.stop().catch(() => {});
     await fake.closeAll();
@@ -1053,6 +1055,18 @@ test("extraction prefetch honors prefetchAtPct setting (default 90)", async () =
     expect(extractCalls).toHaveLength(0);
     fake.lastServer().emitTimePos(1150); // ~96% — crosses the default
     await waitFor(() => extractCalls.length === 1);
+  } finally {
+    await service.stop().catch(() => {});
+    await fake.closeAll();
+  }
+});
+
+test("seekTo sends an absolute seek to mpv", async () => {
+  const { service, fake, titleId, eps } = setup();
+  try {
+    expect(await service.playPlayable(titleId, eps[0]!.id)).toBe(true);
+    await service.seekTo(300);
+    await waitFor(() => fake.lastServer().commands.some((c) => c[0] === "seek" && c[1] === 300 && c[2] === "absolute"));
   } finally {
     await service.stop().catch(() => {});
     await fake.closeAll();

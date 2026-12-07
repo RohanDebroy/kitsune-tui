@@ -460,6 +460,7 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
             if (queueDrawerOpenRef.current) closeQueueDrawer();
             else openQueueDrawer();
           }}
+          onSeekTo={(sec) => void playback.seekTo(sec)}
           images={props.services.images}
           protocol={imageProtocol}
         />

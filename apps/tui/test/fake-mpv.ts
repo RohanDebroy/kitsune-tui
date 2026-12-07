@@ -7,7 +7,6 @@ export type FakeBehavior = "ok" | "exit-early" | "error-early" | "ignore-term" |
 interface LaunchRecord {
   ipcSocket: string;
   url: string;
-  audioUrl?: string;
   startSec?: number;
   title?: string;
 }
