@@ -115,7 +115,7 @@ test("inputLocked gates queue keys (quit prompt modal: c does not clear, space d
 
 test("renders Downloading/Waiting/Completed sections with live progress", async () => {
   const { service } = stubService();
-  const setup = await testRender(<QueueScreen service={service} onPlay={() => {}} />, { width: 90, height: 24 });
+  const setup = await testRender(<QueueScreen service={service} onPlay={() => {}} />, { width: 90, height: 40 });
   try {
     await setup.renderOnce();
     const frame = setup.captureCharFrame();
@@ -184,6 +184,10 @@ test("rows are single-line with right-aligned status and wash focus", async () =
     const waitingIdx = frameLines.findIndex((l) => l.includes("Waiting"));
     expect(waitingIdx).toBeGreaterThan(0);
     expect(frameLines[waitingIdx - 1]!.trim()).toBe("");
+    const completedIdx = frameLines.findIndex((l) => l.includes("Completed"));
+    expect(frameLines[completedIdx + 1]!.trim()).toBe(""); // blank below group label
+    const ep3Idx = frameLines.findIndex((l) => l.includes("Download Show EP3"));
+    expect(frameLines[ep3Idx + 1]!.trim()).toBe(""); // blank between individual rows
   } finally {
     setup.renderer.destroy();
   }

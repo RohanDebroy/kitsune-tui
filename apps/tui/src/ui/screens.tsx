@@ -797,11 +797,7 @@ export function QueueScreen(props: {
     );
   }
 
-  // Single-line rows; reserve lines for App chrome, padding, section
-  // headers/spacers, scroll indicators, and the status line.
-  const visibleRows = Math.max(1, height - 14);
-  const { slice: windowSlice, start: windowStart } = windowedSlice(flat, Math.max(0, effCursor), visibleRows);
-  const visibleIds = new Set(windowSlice.map((r) => r.id));
+  // Windowing is over visual lines (headers/spacers/rows) further below.
 
   const statusText = (row: DownloadListRow): string => {
     const lv = live.get(row.id);
@@ -856,9 +852,29 @@ export function QueueScreen(props: {
     { label: `Waiting (${waiting.length})`, rows: waiting },
     { label: `Completed (${completed.length})`, rows: completed },
   ];
-  const visibleSections = sections
-    .map((s) => ({ ...s, visible: s.rows.filter((r) => visibleIds.has(r.id)) }))
-    .filter((s) => s.visible.length > 0);
+  type QLine =
+    | { kind: "spacer" }
+    | { kind: "header"; label: string }
+    | { kind: "row"; row: DownloadListRow };
+  const lines: QLine[] = [];
+  let renderedSections = 0;
+  for (const s of sections) {
+    if (s.rows.length === 0) continue;
+    if (renderedSections++ > 0) lines.push({ kind: "spacer" });
+    lines.push({ kind: "header", label: s.label });
+    lines.push({ kind: "spacer" });
+    s.rows.forEach((row, ri) => {
+      if (ri > 0) lines.push({ kind: "spacer" });
+      lines.push({ kind: "row", row });
+    });
+  }
+  const focusLine = Math.max(
+    0,
+    lines.findIndex((l) => l.kind === "row" && flatIndexById.get(l.row.id) === effCursor),
+  );
+  const visibleLines = Math.max(1, height - 13);
+  const { slice: lineSlice, start: lineStart } = windowedSlice(lines, focusLine, visibleLines);
+  const lineEnd = lineStart + lineSlice.length;
   const confirmRow = confirmId !== null ? rows.find((r) => r.id === confirmId) : undefined;
   const promptTitle = !confirmRow
     ? ""
@@ -871,20 +887,20 @@ export function QueueScreen(props: {
 
   return (
     <box flexDirection="column" padding={1}>
-      {windowStart > 0 ? <text fg="#5b6a7a">▲ {windowStart} above</text> : null}
-      {visibleSections.map((s, si) => (
-        <box key={s.label} flexDirection="column">
-          {si > 0 ? <box height={1} /> : null}
-          <text fg="#5b6a7a">
+      {lineStart > 0 ? <text fg="#5b6a7a">▲ {lineStart} above</text> : null}
+      {lineSlice.map((line, li) =>
+        line.kind === "spacer" ? (
+          <box key={`qsp-${lineStart + li}`} height={1} />
+        ) : line.kind === "header" ? (
+          <text key={`qh-${line.label}`} fg="#5b6a7a">
             {"  "}
-            {s.label}
+            {line.label}
           </text>
-          {s.visible.map(rowLine)}
-        </box>
-      ))}
-      {windowStart + windowSlice.length < flat.length ? (
-        <text fg="#5b6a7a">▼ {flat.length - (windowStart + windowSlice.length)} below</text>
-      ) : null}
+        ) : (
+          rowLine(line.row)
+        ),
+      )}
+      {lineEnd < lines.length ? <text fg="#5b6a7a">▼ {lines.length - lineEnd} below</text> : null}
       {status ? <text>{status}</text> : null}
       {confirmRow ? (
         <box
