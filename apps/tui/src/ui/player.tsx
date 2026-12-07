@@ -23,9 +23,15 @@ function truncate(s: string, n: number): string {
   return s.length > n ? `${s.slice(0, n - 1)}…` : s;
 }
 
-function bar(frac: number, cells = 24): string {
-  const f = Math.max(0, Math.min(cells, Math.round(frac * cells)));
-  return `${"█".repeat(f)}${"░".repeat(cells - f)}`;
+function seekTrack(frac: number, cells: number): ReactNode {
+  const f = Math.max(0, Math.min(cells - 1, Math.round(frac * cells)));
+  return (
+    <>
+      <text fg="#9fc2e8">{"─".repeat(f)}</text>
+      <text fg="#ffffff">●</text>
+      <text fg="#2a3648">{"─".repeat(Math.max(0, cells - f - 1))}</text>
+    </>
+  );
 }
 
 export interface PlayerScreenProps {
@@ -172,9 +178,14 @@ export function PlayerScreen(props: PlayerScreenProps): ReactNode {
             {snap.episodeLabel ? `EP${snap.episodeLabel}` : (snap.titleName ?? "Nothing playing")}
           </text>
           <text fg="#8b98a9">{snap.titleName ?? ""}</text>
-          <text>
-            {statusText} {bar(snap.duration > 0 ? snap.timePos / snap.duration : 0, seekCells)} {fmt(snap.timePos)} / {fmt(snap.duration)}
-          </text>
+          <box flexDirection="row">
+            <text>{statusText} </text>
+            {seekTrack(snap.duration > 0 ? snap.timePos / snap.duration : 0, seekCells)}
+            <text>
+              {" "}
+              {fmt(snap.timePos)} / {fmt(snap.duration)}
+            </text>
+          </box>
           <text fg="#d6deeb">{`⏮ ${snap.paused || snap.status === "paused" ? "▶" : "⏸"} ⏭`}</text>
           <text>
             Vol {snap.volume} · Subs: {snap.subTrack ?? "—"} · Audio: {snap.audioTrack ?? "—"}
@@ -236,21 +247,22 @@ export function MiniPlayer(props: MiniPlayerProps): ReactNode {
   const titleBudget = Math.max(8, width - 24 - pos.length);
   return (
     <box flexDirection="row" paddingRight={1} border={["top"]} borderStyle="single" borderColor="#2a3648" backgroundColor="#131c29">
-      {props.images && snap.posterUrl ? (
-        <Poster service={props.images} url={snap.posterUrl} width={6} height={3} protocol={props.protocol ?? null} label={snap.episodeLabel ?? ""} />
-      ) : (
-        <box width={6} height={3} backgroundColor="#22344d" justifyContent="center" alignItems="center">
-          <text fg="#9fc2e8">{`EP${snap.episodeLabel ?? ""}`}</text>
-        </box>
-      )}
+      <box width={6} height={3} backgroundColor="#5e2438" justifyContent="center" alignItems="center">
+        <text fg="#ffffff" attributes={createTextAttributes({ bold: true })}>{`EP${snap.episodeLabel ?? ""}`}</text>
+      </box>
       <box flexDirection="column" flexGrow={1} paddingLeft={1}>
-        <box flexDirection="row">
+        <box flexDirection="row" alignItems="center">
           <text wrapMode="none" fg="#ffffff" attributes={createTextAttributes({ bold: true })}>
             {truncate(title, titleBudget)}
           </text>
           <text fg="#5b6a7a"> {pos}</text>
           <box flexGrow={1} />
           <box
+            border
+            borderStyle="single"
+            borderColor="#2a4a73"
+            paddingLeft={1}
+            paddingRight={1}
             onMouseDown={(e) => {
               if (e.button === 0) props.onExpand();
             }}
@@ -260,11 +272,19 @@ export function MiniPlayer(props: MiniPlayerProps): ReactNode {
         </box>
         <box flexDirection="row">
           <box flexGrow={1} />
-          <text fg="#d6deeb">{`⏮ ${glyph} ⏭`}</text>
+          <box backgroundColor="#1d3350" paddingLeft={2} paddingRight={2}>
+            <text fg="#d6deeb">⏮</text>
+          </box>
+          <box backgroundColor="#264f78" paddingLeft={2} paddingRight={2} marginLeft={1}>
+            <text fg="#ffffff">{glyph}</text>
+          </box>
+          <box backgroundColor="#1d3350" paddingLeft={2} paddingRight={2} marginLeft={1}>
+            <text fg="#d6deeb">⏭</text>
+          </box>
           <box flexGrow={1} />
         </box>
         <box flexDirection="row">
-          <text fg="#9fc2e8">{bar(frac, cells)}</text>
+          {seekTrack(frac, cells)}
           <text fg="#d6deeb"> {times}</text>
         </box>
       </box>
