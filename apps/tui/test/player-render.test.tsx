@@ -137,6 +137,7 @@ test("MiniPlayer renders title, position, progress and transport glyphs", async 
     expect(frame).toContain("5/52");
     expect(frame).toContain("10:00 / 20:00");
     expect(frame).toContain("▶"); // paused state glyph
+    expect(frame).toContain("Queue"); // visible queue button (opens full player)
   } finally {
     setup.renderer.destroy();
   }

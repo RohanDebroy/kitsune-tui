@@ -25,7 +25,7 @@ function truncate(s: string, n: number): string {
 
 function bar(frac: number, cells = 24): string {
   const f = Math.max(0, Math.min(cells, Math.round(frac * cells)));
-  return `[${"█".repeat(f)}${"░".repeat(cells - f)}]`;
+  return `${"█".repeat(f)}${"░".repeat(cells - f)}`;
 }
 
 export interface PlayerScreenProps {
@@ -229,18 +229,18 @@ export function MiniPlayer(props: MiniPlayerProps): ReactNode {
   if (snap.queueLength === 0) return null;
   const frac = snap.duration > 0 ? snap.timePos / snap.duration : 0;
   const times = `${fmt(snap.timePos)} / ${fmt(snap.duration)}`;
-  const cells = Math.max(8, width - 4 - times.length - 1);
+  const cells = Math.max(8, width - 3 - times.length);
   const title = `${snap.titleName ?? ""}${snap.episodeLabel ? ` EP${snap.episodeLabel}` : ""}`;
   const pos = `${snap.queueIndex + 1}/${snap.queueLength}`;
   const glyph = snap.status === "playing" ? "⏸" : snap.status === "starting" ? "…" : "▶";
-  const titleBudget = Math.max(8, width - 28 - pos.length);
+  const titleBudget = Math.max(8, width - 32 - pos.length);
   return (
-    <box flexDirection="column" paddingLeft={1} paddingRight={1} backgroundColor="#0d1420">
+    <box flexDirection="column" paddingLeft={1} paddingRight={1} border={["top"]} borderStyle="single" borderColor="#2a3648" backgroundColor="#131c29">
       <box flexDirection="row">
         {props.images && snap.posterUrl ? (
-          <Poster service={props.images} url={snap.posterUrl} width={5} height={2} protocol={props.protocol ?? null} label={snap.episodeLabel ?? ""} />
+          <Poster service={props.images} url={snap.posterUrl} width={6} height={2} protocol={props.protocol ?? null} label={snap.episodeLabel ?? ""} />
         ) : (
-          <box width={5} height={2} backgroundColor="#22344d" justifyContent="center" alignItems="center">
+          <box width={6} height={2} backgroundColor="#22344d" justifyContent="center" alignItems="center">
             <text fg="#9fc2e8">{`EP${snap.episodeLabel ?? ""}`}</text>
           </box>
         )}
@@ -250,11 +250,18 @@ export function MiniPlayer(props: MiniPlayerProps): ReactNode {
         </text>
         <text fg="#5b6a7a"> {pos}</text>
         <box flexGrow={1} />
-        <text fg="#d6deeb">{`⏮ ${glyph} ⏭`}</text>
+        <box
+          onMouseDown={(e) => {
+            if (e.button === 0) props.onExpand();
+          }}
+        >
+          <text fg="#9fc2e8">☰ Queue</text>
+        </box>
+        <text fg="#d6deeb">{`  ⏮ ${glyph} ⏭`}</text>
       </box>
       <box flexDirection="row">
         <text fg="#9fc2e8">{bar(frac, cells)}</text>
-        <text fg="#8b98a9"> {times}</text>
+        <text fg="#d6deeb"> {times}</text>
       </box>
     </box>
   );

@@ -1017,6 +1017,7 @@ test("mini-bar shows restored queue on Home and hides when queue empty", async (
     const frame = setup.captureCharFrame();
     expect(frame).toContain("Queue Head Show EP1");
     expect(frame).toContain("1/3");
+    expect(frame).toContain("v player"); // transport keys discoverable in footer
   } finally {
     setup.renderer.destroy();
   }
@@ -1028,6 +1029,7 @@ test("mini-bar shows restored queue on Home and hides when queue empty", async (
     await new Promise((r) => setTimeout(r, 250));
     await bare.renderOnce();
     expect(bare.captureCharFrame()).not.toContain("1/3");
+    expect(bare.captureCharFrame()).not.toContain("v player");
   } finally {
     bare.renderer.destroy();
   }
