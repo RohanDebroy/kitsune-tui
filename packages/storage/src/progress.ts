@@ -98,6 +98,10 @@ export class WatchedRepo {
       .run(titleId, playableId);
   }
 
+  unmark(playableId: number): void {
+    this.db.query("DELETE FROM watched WHERE playable_id = ?").run(playableId);
+  }
+
   has(playableId: number): boolean {
     const row = this.db
       .query<{ id: number }, [number]>("SELECT playable_id AS id FROM watched WHERE playable_id = ? LIMIT 1")

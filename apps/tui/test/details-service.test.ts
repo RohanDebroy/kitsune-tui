@@ -3,7 +3,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Aggregator, Registry, type Provider, type TitleDTO } from "@tui-stream/core";
-import { openDb, runMigrations, PlayableRepo, ProviderRefRepo, TitleRepo } from "@tui-stream/storage";
+import { openDb, runMigrations, PlayableRepo, ProgressRepo, ProviderRefRepo, TitleRepo, WatchedRepo } from "@tui-stream/storage";
 import { DetailsService } from "../src/services/details";
 
 const NOW = Date.parse("2026-12-06T12:00:00.000Z");
@@ -31,6 +31,8 @@ function setup(provider: Provider) {
   const titles = new TitleRepo(db);
   const refs = new ProviderRefRepo(db);
   const playables = new PlayableRepo(db);
+  const watched = new WatchedRepo(db);
+  const progress = new ProgressRepo(db);
   const title = titles.upsertByProviderRef("lucifer-donghua", {
     kind: "anime",
     name: "Great Show",
@@ -41,9 +43,11 @@ function setup(provider: Provider) {
     titles,
     refs,
     playables,
+    watched,
+    progress,
     now: () => NOW,
   });
-  return { service, titles, refs, playables, title };
+  return { service, titles, refs, playables, watched, progress, title };
 }
 
 test("cache younger than 5min is served without any provider call", async () => {
@@ -190,4 +194,44 @@ test("manual provider_ref wins over automatic when both exist", async () => {
   refs.upsert(title.id, "lucifer-donghua", "https://x/manual-ref", 1, true);
   await service.refresh(title.id);
   expect(seen).toEqual(["https://x/manual-ref"]);
+});
+
+async function seededEps(w: ReturnType<typeof setup>) {
+  await w.service.refresh(w.title.id);
+  return w.playables.listForTitle(w.title.id);
+}
+
+test("toggleWatched marks unwatched targets and clears their progress", async () => {
+  const w = setup(fakeProvider({}));
+  const eps = await seededEps(w);
+  w.progress.upsert(w.title.id, eps[0]!.id, 100, 1400);
+  w.progress.upsert(w.title.id, eps[1]!.id, 50, 1400);
+  expect(w.service.toggleWatched(w.title.id, eps.map((e) => e.id))).toEqual({ watched: true, count: 2 });
+  expect([...w.watched.watchedIdsForTitle(w.title.id)].sort()).toEqual(eps.map((e) => e.id).sort());
+  expect(w.progress.getByTitle(w.title.id)).toBeNull();
+});
+
+test("toggleWatched with a mixed set marks all watched", async () => {
+  const w = setup(fakeProvider({}));
+  const eps = await seededEps(w);
+  w.watched.mark(w.title.id, eps[0]!.id);
+  expect(w.service.toggleWatched(w.title.id, eps.map((e) => e.id))).toEqual({ watched: true, count: 2 });
+  expect([...w.watched.watchedIdsForTitle(w.title.id)].sort()).toEqual(eps.map((e) => e.id).sort());
+});
+
+test("toggleWatched with all watched unmarks all and leaves progress", async () => {
+  const w = setup(fakeProvider({}));
+  const eps = await seededEps(w);
+  for (const ep of eps) w.watched.mark(w.title.id, ep.id);
+  w.progress.upsert(w.title.id, eps[0]!.id, 100, 1400);
+  expect(w.service.toggleWatched(w.title.id, eps.map((e) => e.id))).toEqual({ watched: false, count: 2 });
+  expect(w.watched.watchedIdsForTitle(w.title.id).size).toBe(0);
+  expect(w.progress.getByTitle(w.title.id)?.playableId).toBe(eps[0]!.id);
+});
+
+test("toggleWatched ignores unknown ids", async () => {
+  const w = setup(fakeProvider({}));
+  await seededEps(w);
+  expect(w.service.toggleWatched(w.title.id, [999_999])).toEqual({ watched: false, count: 0 });
+  expect(w.watched.watchedIdsForTitle(w.title.id).size).toBe(0);
 });

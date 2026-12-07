@@ -3,6 +3,7 @@ import type {
   DownloadRepo,
   DownloadStatus,
   PlayableRepo,
+  ProgressRepo,
   ProviderRefRepo,
   TitleRepo,
   TitleRow,
@@ -31,6 +32,7 @@ export class DetailsService {
   readonly #refs: ProviderRefRepo;
   readonly #playables: PlayableRepo;
   readonly #watched: WatchedRepo | undefined;
+  readonly #progress: ProgressRepo | undefined;
   readonly #downloads: DownloadRepo | undefined;
   readonly #now: () => number;
   readonly #inflight = new Map<number, Promise<void>>();
@@ -42,6 +44,7 @@ export class DetailsService {
     refs: ProviderRefRepo;
     playables: PlayableRepo;
     watched?: WatchedRepo;
+    progress?: ProgressRepo;
     downloads?: DownloadRepo;
     now?: () => number;
   }) {
@@ -50,6 +53,7 @@ export class DetailsService {
     this.#refs = deps.refs;
     this.#playables = deps.playables;
     this.#watched = deps.watched;
+    this.#progress = deps.progress;
     this.#downloads = deps.downloads;
     this.#now = deps.now ?? Date.now;
   }
@@ -71,6 +75,29 @@ export class DetailsService {
       }
     }
     return { title, playables, stale, watchedIds, downloadStatusByPlayableId };
+  }
+
+  /**
+   * Manual watched toggle (spec §3–4): targets intersected with the title's
+   * playables; any unwatched target → mark all (clearing progress rows like
+   * auto-mark), otherwise unmark all.
+   */
+  toggleWatched(titleId: number, playableIds: number[]): { watched: boolean; count: number } {
+    if (!this.#watched) return { watched: false, count: 0 };
+    const valid = new Set(this.#playables.listForTitle(titleId).map((e) => e.id));
+    const targets = [...new Set(playableIds)].filter((id) => valid.has(id));
+    if (targets.length === 0) return { watched: false, count: 0 };
+    const watchedIds = this.#watched.watchedIdsForTitle(titleId);
+    const markAll = targets.some((id) => !watchedIds.has(id));
+    for (const id of targets) {
+      if (markAll) {
+        this.#watched.mark(titleId, id);
+        this.#progress?.deleteForPlayable(id);
+      } else {
+        this.#watched.unmark(id);
+      }
+    }
+    return { watched: markAll, count: targets.length };
   }
 
   /** Deduped refresh: concurrent calls share one in-flight promise. Rejects on failure (and records lastError). */

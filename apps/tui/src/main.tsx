@@ -96,7 +96,7 @@ export function buildServices(db: Database, fetcher: Fetcher = new ResilientFetc
     downloads: downloadRepo,
     settings,
   });
-  const details = new DetailsService({ aggregator, titles, refs, playables, watched, downloads: downloadRepo });
+  const details = new DetailsService({ aggregator, titles, refs, playables, watched, progress, downloads: downloadRepo });
   const playback = new PlaybackService({
     aggregator,
     titles,
