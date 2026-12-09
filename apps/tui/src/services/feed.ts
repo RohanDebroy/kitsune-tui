@@ -1,5 +1,5 @@
-import type { Aggregator, AggregatorError, FeedSpec, TitleDTO } from "@tui-stream/core";
-import type { FeedCacheRepo, TitleRepo, TitleRow } from "@tui-stream/storage";
+import type { Aggregator, AggregatorError, FeedSpec, TitleDTO } from "@kitsune/core";
+import type { FeedCacheRepo, TitleRepo, TitleRow } from "@kitsune/storage";
 
 export const FEED_TTL_MS = 30 * 60_000; // 30m (spec §3.4)
 

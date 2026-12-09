@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { acquireDbLock } from "../src/db";
 
 function dbPath(): string {
-  return join(mkdtempSync(join(tmpdir(), "tui-stream-lock-")), "app.db");
+  return join(mkdtempSync(join(tmpdir(), "kitsune-lock-")), "app.db");
 }
 
 test("acquire creates lock with own pid; second acquire while held throws", () => {

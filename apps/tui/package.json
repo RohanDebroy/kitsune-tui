@@ -1,13 +1,13 @@
 {
-  "name": "@tui-stream/tui",
+  "name": "@kitsune/tui",
   "version": "0.1.0",
   "type": "module",
   "dependencies": {
     "@opentui/core": "^0.9.13",
     "@opentui/react": "^0.9.13",
-    "@tui-stream/core": "workspace:*",
-    "@tui-stream/provider-lucifer": "workspace:*",
-    "@tui-stream/storage": "workspace:*",
+    "@kitsune/core": "workspace:*",
+    "@kitsune/provider-lucifer": "workspace:*",
+    "@kitsune/storage": "workspace:*",
     "react": "^19.3.1"
   },
   "devDependencies": {

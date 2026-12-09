@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { openDb, runMigrations, DownloadRepo, PlayableRepo, TitleRepo } from "../src/index";
 
 function setup() {
-  const path = join(mkdtempSync(join(tmpdir(), "tui-stream-dl-")), "app.db");
+  const path = join(mkdtempSync(join(tmpdir(), "kitsune-dl-")), "app.db");
   const db = openDb(path);
   runMigrations(db);
   const titles = new TitleRepo(db);

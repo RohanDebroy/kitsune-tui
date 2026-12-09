@@ -3,13 +3,13 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { testRender } from "@opentui/react/test-utils";
-import { Aggregator, Registry, type Provider } from "@tui-stream/core";
-import { openDb, runMigrations, DownloadRepo, PlayableRepo, ProgressRepo, ProviderRefRepo, TitleRepo, WatchedRepo, } from "@tui-stream/storage";
+import { Aggregator, Registry, type Provider } from "@kitsune/core";
+import { openDb, runMigrations, DownloadRepo, PlayableRepo, ProgressRepo, ProviderRefRepo, TitleRepo, WatchedRepo, } from "@kitsune/storage";
 import { DetailsService } from "../src/services/details";
 import { DetailsScreen } from "../src/ui/screens";
 
 function seededService(provider?: Provider): { service: DetailsService; titleId: number; db: import("bun:sqlite").Database; playables: PlayableRepo } {
-  const path = join(mkdtempSync(join(tmpdir(), "tui-stream-details-ui-")), "app.db");
+  const path = join(mkdtempSync(join(tmpdir(), "kitsune-details-ui-")), "app.db");
   const db = openDb(path);
   runMigrations(db);
   const titles = new TitleRepo(db);
@@ -145,7 +145,7 @@ test("chip grid at 80x24: header panel + first chip row visible", async () => {
 });
 
 test("52-episode chip grid at 80x24: G/↓/g navigation keeps marker visible", async () => {
-  const path = join(mkdtempSync(join(tmpdir(), "tui-stream-window-")), "app.db");
+  const path = join(mkdtempSync(join(tmpdir(), "kitsune-window-")), "app.db");
   const db = openDb(path);
   runMigrations(db);
   const titles = new TitleRepo(db);
@@ -263,7 +263,7 @@ test("space selects chip (stats line), D enqueues selection", async () => {
 });
 
 test("long episode labels truncate inside their chip (no wrap) at preview widths", async () => {
-  const path = join(mkdtempSync(join(tmpdir(), "tui-stream-chipwrap-")), "app.db");
+  const path = join(mkdtempSync(join(tmpdir(), "kitsune-chipwrap-")), "app.db");
   const db = openDb(path);
   runMigrations(db);
   const titles = new TitleRepo(db);
@@ -375,7 +375,7 @@ test("live downloading percentage is clamped to 100", async () => {
 });
 
 test("chip labels: fractional, numberless, and hyphenated episodes render cleanly", async () => {
-  const path = join(mkdtempSync(join(tmpdir(), "tui-stream-labels-")), "app.db");
+  const path = join(mkdtempSync(join(tmpdir(), "kitsune-labels-")), "app.db");
   const db = openDb(path);
   runMigrations(db);
   const titles = new TitleRepo(db);
@@ -424,7 +424,7 @@ test("chip labels: fractional, numberless, and hyphenated episodes render cleanl
 });
 
 test("focus and selection survive the episode list shrinking (refresh)", async () => {
-  const path = join(mkdtempSync(join(tmpdir(), "tui-stream-shrink-")), "app.db");
+  const path = join(mkdtempSync(join(tmpdir(), "kitsune-shrink-")), "app.db");
   const db = openDb(path);
   runMigrations(db);
   const titles = new TitleRepo(db);
@@ -568,7 +568,7 @@ test("left/right arrows move chip focus", async () => {
 });
 
 test("poster-present details at 80x24: G still reaches the last chip", async () => {
-  const path = join(mkdtempSync(join(tmpdir(), "tui-stream-poster-g-")), "app.db");
+  const path = join(mkdtempSync(join(tmpdir(), "kitsune-poster-g-")), "app.db");
   const db = openDb(path);
   runMigrations(db);
   const titles = new TitleRepo(db);

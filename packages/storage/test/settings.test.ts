@@ -6,7 +6,7 @@ import { openDb, runMigrations } from "../src/db";
 import { SettingsRepo } from "../src/settings";
 
 function freshRepo(): { repo: SettingsRepo; path: string } {
-  const path = join(mkdtempSync(join(tmpdir(), "tui-stream-settings-")), "app.db");
+  const path = join(mkdtempSync(join(tmpdir(), "kitsune-settings-")), "app.db");
   const db = openDb(path);
   runMigrations(db);
   return { repo: new SettingsRepo(db), path };

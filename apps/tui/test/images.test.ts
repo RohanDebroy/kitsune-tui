@@ -9,7 +9,7 @@ const WEBP = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x24, 0x00, 0x00, 0x00, 0x5
 const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 9, 9, 9]);
 
 function setup(opts?: { maxBytes?: number; fetchImpl?: (url: string) => Promise<Response> }) {
-  const dir = mkdtempSync(join(tmpdir(), "tui-stream-img-"));
+  const dir = mkdtempSync(join(tmpdir(), "kitsune-img-"));
   let fetchCalls = 0;
   const fetchFn = async (url: string): Promise<Response> => {
     fetchCalls++;
@@ -34,7 +34,7 @@ test("concurrent ensure() calls dedupe to one fetch", async () => {
   const gate = new Promise<Response>((r) => {
     release = r;
   });
-  const dir = mkdtempSync(join(tmpdir(), "tui-stream-img-dedupe-"));
+  const dir = mkdtempSync(join(tmpdir(), "kitsune-img-dedupe-"));
   let fetchCalls = 0;
   const service = new ImageService({
     cacheDir: dir,

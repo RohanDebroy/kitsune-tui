@@ -10,7 +10,7 @@ test("trashDirFor maps home-volume and external-volume paths", () => {
 });
 
 test("moveToTrash moves the file into ~/.Trash on darwin", async () => {
-  const home = mkdtempSync(join(tmpdir(), "tui-stream-trash-"));
+  const home = mkdtempSync(join(tmpdir(), "kitsune-trash-"));
   const videos = join(home, "Videos");
   mkdirSync(videos, { recursive: true });
   const src = join(videos, "a.mkv");
@@ -22,7 +22,7 @@ test("moveToTrash moves the file into ~/.Trash on darwin", async () => {
 });
 
 test("moveToTrash suffixes collisions instead of overwriting", async () => {
-  const home = mkdtempSync(join(tmpdir(), "tui-stream-trash-"));
+  const home = mkdtempSync(join(tmpdir(), "kitsune-trash-"));
   const videos = join(home, "Videos");
   const trash = join(home, ".Trash");
   mkdirSync(videos, { recursive: true });
@@ -37,12 +37,12 @@ test("moveToTrash suffixes collisions instead of overwriting", async () => {
 });
 
 test("moveToTrash rejects for a missing source file", async () => {
-  const home = mkdtempSync(join(tmpdir(), "tui-stream-trash-"));
+  const home = mkdtempSync(join(tmpdir(), "kitsune-trash-"));
   await expect(moveToTrash(join(home, "nope.mkv"), { platform: "darwin", home, uid: 501 })).rejects.toThrow();
 });
 
 test("moveToTrash unlinks permanently off darwin", async () => {
-  const home = mkdtempSync(join(tmpdir(), "tui-stream-trash-"));
+  const home = mkdtempSync(join(tmpdir(), "kitsune-trash-"));
   const src = join(home, "a.mkv");
   writeFileSync(src, "video-bytes");
   const dest = await moveToTrash(src, { platform: "linux", home, uid: 501 });

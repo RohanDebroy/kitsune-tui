@@ -30,7 +30,7 @@ import {
   type Provider,
   type StreamDTO,
   type TitleDTO,
-} from "@tui-stream/core";
+} from "@kitsune/core";
 
 const FEEDS: FeedSpec[] = [
   { id: "popular-today", title: "Popular Today" },

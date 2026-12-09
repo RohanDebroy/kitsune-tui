@@ -24,14 +24,14 @@ test("validateDownloadDir rejects relative paths", () => {
 });
 
 test("validateDownloadDir creates a nested absolute directory and normalizes the trailing slash", () => {
-  const tmp = mkdtempSync(join(tmpdir(), "tui-stream-dldir-"));
+  const tmp = mkdtempSync(join(tmpdir(), "kitsune-dldir-"));
   const result = validateDownloadDir(`${tmp}/a/b/`);
   expect(result).toEqual({ ok: true, path: `${tmp}/a/b` });
   expect(existsSync(`${tmp}/a/b`)).toBe(true);
 });
 
 test("validateDownloadDir rejects a path that is an existing file", () => {
-  const tmp = mkdtempSync(join(tmpdir(), "tui-stream-dldir-file-"));
+  const tmp = mkdtempSync(join(tmpdir(), "kitsune-dldir-file-"));
   const filePath = join(tmp, "afile");
   writeFileSync(filePath, "x");
   const result = validateDownloadDir(filePath);

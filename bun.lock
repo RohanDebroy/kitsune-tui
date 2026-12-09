@@ -10,14 +10,14 @@
       },
     },
     "apps/tui": {
-      "name": "@tui-stream/tui",
+      "name": "@kitsune/tui",
       "version": "0.1.0",
       "dependencies": {
+        "@kitsune/core": "workspace:*",
+        "@kitsune/provider-lucifer": "workspace:*",
+        "@kitsune/storage": "workspace:*",
         "@opentui/core": "^0.9.13",
         "@opentui/react": "^0.9.13",
-        "@tui-stream/core": "workspace:*",
-        "@tui-stream/provider-lucifer": "workspace:*",
-        "@tui-stream/storage": "workspace:*",
         "react": "^19.3.1",
       },
       "devDependencies": {
@@ -25,7 +25,7 @@
       },
     },
     "packages/core": {
-      "name": "@tui-stream/core",
+      "name": "@kitsune/core",
       "version": "0.1.0",
       "dependencies": {
         "playwright": "^1.65.2",
@@ -34,21 +34,29 @@
       },
     },
     "packages/storage": {
-      "name": "@tui-stream/storage",
+      "name": "@kitsune/storage",
       "version": "0.1.0",
       "dependencies": {
-        "@tui-stream/core": "workspace:*",
+        "@kitsune/core": "workspace:*",
       },
     },
     "providers/lucifer": {
-      "name": "@tui-stream/provider-lucifer",
+      "name": "@kitsune/provider-lucifer",
       "version": "0.1.0",
       "dependencies": {
-        "@tui-stream/core": "workspace:*",
+        "@kitsune/core": "workspace:*",
       },
     },
   },
   "packages": {
+    "@kitsune/core": ["@kitsune/core@workspace:packages/core"],
+
+    "@kitsune/provider-lucifer": ["@kitsune/provider-lucifer@workspace:providers/lucifer"],
+
+    "@kitsune/storage": ["@kitsune/storage@workspace:packages/storage"],
+
+    "@kitsune/tui": ["@kitsune/tui@workspace:apps/tui"],
+
     "@opentui/core": ["@opentui/core@0.9.13", "", { "dependencies": { "bun-ffi-structs": "0.3.1", "diff": "9.0.0", "string-width": "7.2.0" }, "optionalDependencies": { "@opentui/core-darwin-arm64": "0.9.13", "@opentui/core-darwin-x64": "0.9.13", "@opentui/core-linux-arm64": "0.9.13", "@opentui/core-linux-arm64-musl": "0.9.13", "@opentui/core-linux-x64": "0.9.13", "@opentui/core-linux-x64-musl": "0.9.13", "@opentui/core-win32-arm64": "0.9.13", "@opentui/core-win32-x64": "0.9.13" }, "peerDependencies": { "web-tree-sitter": "0.25.10" } }, "sha512-jEq8bxDnaGJSAXrgx2qmrbP+3Q2tKlsXp/C2lcH59017QlcC7CAYETnaCZ27CVtJ/gGmznJUAOiZt1YppRifaw=="],
 
     "@opentui/core-darwin-arm64": ["@opentui/core-darwin-arm64@0.9.13", "", { "os": "darwin", "cpu": "arm64" }, "sha512-KHOfP/L8uoYdYNabDa03ttPxCfZoKE1uFGdgsEDp9iTEEfc9e/Y/5AcgnsWbO3kdtfujG94sryno5QcBwxq7sg=="],
@@ -68,14 +76,6 @@
     "@opentui/core-win32-x64": ["@opentui/core-win32-x64@0.9.13", "", { "os": "win32", "cpu": "x64" }, "sha512-DbkSWgKKNgi2gO0FgRmqEB1opSUo44hiEpwuktbVcwgB886V6zNMbTPP/sfMMUT7F156jaxhguMxutw4QZm8Rw=="],
 
     "@opentui/react": ["@opentui/react@0.9.13", "", { "dependencies": { "@opentui/core": "0.9.13", "react-reconciler": "^0.33.0" }, "peerDependencies": { "react": ">=19.2.0", "react-devtools-core": "^7.0.1", "ws": "^8.18.0" } }, "sha512-QcqRCKRMVuCI2Z2XY1RffEubwLr/eU88x2UiIfSzd+q4UCAU0468PCyhBNsizqMRDMjoB1bEAw4u8JrifLpY9A=="],
-
-    "@tui-stream/core": ["@tui-stream/core@workspace:packages/core"],
-
-    "@tui-stream/provider-lucifer": ["@tui-stream/provider-lucifer@workspace:providers/lucifer"],
-
-    "@tui-stream/storage": ["@tui-stream/storage@workspace:packages/storage"],
-
-    "@tui-stream/tui": ["@tui-stream/tui@workspace:apps/tui"],
 
     "@types/bun": ["@types/bun@1.4.5", "", { "dependencies": { "bun-types": "1.4.5" } }, "sha512-DpgwNI9z0L1S0gtb45QLCWgwCUcMLnsHYMJHQvpNj7erGiCGBvpggltAIeARrtobNMKMuy0UP7i56tKKgwFs/Q=="],
 

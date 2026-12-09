@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import { normalizeTitleKey, type PlayableDTO, type TitleDTO } from "@tui-stream/core";
+import { normalizeTitleKey, type PlayableDTO, type TitleDTO } from "@kitsune/core";
 
 /** camelCase row shape over the snake_case `title` table (aliases/genres are JSON text). */
 export interface TitleRow {

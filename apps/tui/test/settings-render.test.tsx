@@ -3,11 +3,11 @@ import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { testRender } from "@opentui/react/test-utils";
-import { FeedCacheRepo, openDb, runMigrations, SettingsRepo, ShelfLayoutRepo } from "@tui-stream/storage";
+import { FeedCacheRepo, openDb, runMigrations, SettingsRepo, ShelfLayoutRepo } from "@kitsune/storage";
 import { SettingsScreen, cycleCacheLimitMb } from "../src/ui/screens";
 
 function seeded(opts?: { downloadDir?: string; cacheLimitMb?: number }) {
-  const base = mkdtempSync(join(tmpdir(), "tui-stream-settings-ui-"));
+  const base = mkdtempSync(join(tmpdir(), "kitsune-settings-ui-"));
   const db = openDb(join(base, "app.db"));
   runMigrations(db);
   const settings = new SettingsRepo(db);
@@ -27,7 +27,7 @@ const screen = (s: ReturnType<typeof seeded>) => (
 );
 
 test("settings sections render in order with cache limit and download directory", async () => {
-  const s = seeded({ downloadDir: join(mkdtempSync(join(tmpdir(), "tui-stream-settings-dl-")), "anime") });
+  const s = seeded({ downloadDir: join(mkdtempSync(join(tmpdir(), "kitsune-settings-dl-")), "anime") });
   const setup = await testRender(screen(s), { width: 80, height: 40 });
   try {
     await setup.renderOnce();
@@ -81,7 +81,7 @@ test("cache limit snaps off-preset values to nearest then steps", async () => {
 });
 
 test("long download directory truncates to one line", async () => {
-  const longDir = join(mkdtempSync(join(tmpdir(), "tui-stream-settings-long-")), "a-very-long-directory-name-for-downloads-2026", "nested");
+  const longDir = join(mkdtempSync(join(tmpdir(), "kitsune-settings-long-")), "a-very-long-directory-name-for-downloads-2026", "nested");
   const s = seeded({ downloadDir: longDir });
   const setup = await testRender(screen(s), { width: 80, height: 40 });
   try {

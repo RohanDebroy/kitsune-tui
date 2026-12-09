@@ -2,8 +2,8 @@ import { expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Aggregator, Registry, type Provider, type TitleDTO } from "@tui-stream/core";
-import { openDb, runMigrations, PlayableRepo, ProgressRepo, ProviderRefRepo, TitleRepo, WatchedRepo } from "@tui-stream/storage";
+import { Aggregator, Registry, type Provider, type TitleDTO } from "@kitsune/core";
+import { openDb, runMigrations, PlayableRepo, ProgressRepo, ProviderRefRepo, TitleRepo, WatchedRepo } from "@kitsune/storage";
 import { DetailsService } from "../src/services/details";
 
 const NOW = Date.parse("2026-12-06T12:00:00.000Z");
@@ -25,7 +25,7 @@ function fakeProvider(over: Partial<Provider>): Provider {
 }
 
 function setup(provider: Provider) {
-  const path = join(mkdtempSync(join(tmpdir(), "tui-stream-details-")), "app.db");
+  const path = join(mkdtempSync(join(tmpdir(), "kitsune-details-")), "app.db");
   const db = openDb(path);
   runMigrations(db);
   const titles = new TitleRepo(db);

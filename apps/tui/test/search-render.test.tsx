@@ -3,7 +3,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { testRender } from "@opentui/react/test-utils";
-import type { TitleRow } from "@tui-stream/storage";
+import type { TitleRow } from "@kitsune/storage";
 import type { SearchService } from "../src/services/search";
 import { ImageService } from "../src/services/images";
 import { SearchScreen } from "../src/ui/screens";
@@ -45,7 +45,7 @@ function stubService(): SearchService {
 function stubImages() {
   const fetched: string[] = [];
   const images = new ImageService({
-    cacheDir: join(mkdtempSync(join(tmpdir(), "tui-stream-search-img-")), "cache"),
+    cacheDir: join(mkdtempSync(join(tmpdir(), "kitsune-search-img-")), "cache"),
     fetchFn: async (url: string) => {
       fetched.push(url);
       return new Response(Uint8Array.from({ length: 16 }, (_, i) => i));

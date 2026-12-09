@@ -4,7 +4,7 @@ import { appendFileSync } from "node:fs";
 import { createConnection, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Aggregator } from "@tui-stream/core";
+import type { Aggregator } from "@kitsune/core";
 import type {
   PlayableRepo,
   PlayableRow,
@@ -15,7 +15,7 @@ import type {
   SettingsRepo,
   TitleRepo,
   WatchedRepo,
-} from "@tui-stream/storage";
+} from "@kitsune/storage";
 import { chooseNextPlayable } from "./next-episode";
 
 export interface PlaybackSnapshot {
@@ -261,7 +261,7 @@ export class PlaybackService {
   readonly #resolveInflight = new Map<number, Promise<ResolvedCandidate[]>>();
   readonly #extractInflight = new Set<number>();
   readonly #extractDirectUrls: (url: string) => Promise<ResolvedCandidate[] | null>;
-  /** Opt-in diagnostics file (`TUI_STREAM_DEBUG_LOG`): resolve/prefetch/launch timings. Null = off. */
+  /** Opt-in diagnostics file (`KITSUNE_DEBUG_LOG`): resolve/prefetch/launch timings. Null = off. */
   readonly #debugLogPath: string | null;
   #navToken = 0;
   #launchingPlayableId: number | null = null;
@@ -289,13 +289,13 @@ export class PlaybackService {
     const mpvPath = deps.mpvPath ?? "mpv";
     this.#available =
       deps.mpvAvailable ?? (typeof Bun.which === "function" ? Bun.which(mpvPath) !== null : true);
-    this.#socketPath = deps.socketPath ?? (() => join(tmpdir(), `tui-stream-${process.pid}.sock`));
+    this.#socketPath = deps.socketPath ?? (() => join(tmpdir(), `kitsune-${process.pid}.sock`));
     this.#saveIntervalMs = deps.saveIntervalMs ?? 10_000;
     // mpv delegates extraction to yt-dlp for embed/stream URLs; that routinely
     // takes >8s on slow networks, so a short per-candidate budget just burns
     // 8s per dead candidate. 20s lets a slow-but-working first candidate win.
     this.#startupTimeoutMs = deps.startupTimeoutMs ?? 20_000;
-    this.#debugLogPath = process.env.TUI_STREAM_DEBUG_LOG || null;
+    this.#debugLogPath = process.env.KITSUNE_DEBUG_LOG || null;
     this.#localFileFor = deps.localFileFor;
     this.#extractDirectUrls = deps.extractDirectUrls ?? defaultExtractDirectUrls;
     this.#playQueue = deps.playQueue;

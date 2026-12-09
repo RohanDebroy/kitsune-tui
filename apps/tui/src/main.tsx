@@ -4,11 +4,11 @@ import type { Database } from "bun:sqlite";
 import type { CliRenderer } from "@opentui/core";
 import { createCliRenderer } from "@opentui/core";
 import { createRoot } from "@opentui/react";
-import { Aggregator, BrowserFetcher, FetchFetcher, Registry, ResilientFetcher, type Fetcher } from "@tui-stream/core";
-import { createLuciferProvider } from "@tui-stream/provider-lucifer";
+import { Aggregator, BrowserFetcher, FetchFetcher, Registry, ResilientFetcher, type Fetcher } from "@kitsune/core";
+import { createLuciferProvider } from "@kitsune/provider-lucifer";
 import {
   acquireDbLock,
-  DEFAULT_DB_PATH,
+  resolveDbPath,
   type DbLockHandle,
   DownloadRepo,
   FeedCacheRepo,
@@ -24,7 +24,7 @@ import {
   TitleRepo,
   WatchedRepo,
   WatchlistRepo,
-} from "@tui-stream/storage";
+} from "@kitsune/storage";
 import { SearchService } from "./services/search";
 import { DetailsService } from "./services/details";
 import { createDirectoryPicker, type DirectoryPicker } from "./services/picker";
@@ -56,7 +56,7 @@ export interface BuiltServices {
 
 /** Wire the whole service graph over an open DB. Extracted so composition is testable (regression pin for unwired deps). */
 export function buildServices(db: Database, fetcher: Fetcher = new ResilientFetcher(new FetchFetcher(), new BrowserFetcher(), {
-  forceBrowser: process.env.TUI_STREAM_FETCHER === "browser",
+  forceBrowser: process.env.KITSUNE_FETCHER === "browser",
 })): BuiltServices {
   const luciferProvider = createLuciferProvider(fetcher);
   const registry = new Registry([{ provider: luciferProvider, priority: 10, enabled: true }]);
@@ -131,7 +131,7 @@ export async function runTui(): Promise<void> {
   let toastsToDispose: ToastService | undefined;
   let instanceLock: DbLockHandle | undefined;
   try {
-    const dbPath = process.env.TUI_STREAM_DB ?? DEFAULT_DB_PATH;
+    const dbPath = process.env.KITSUNE_DB ?? resolveDbPath();
     instanceLock = acquireDbLock(dbPath);
     db = openDb(dbPath);
     runMigrations(db);
@@ -182,7 +182,7 @@ export async function runTui(): Promise<void> {
   } catch (cause) {
     // Startup failures (unopenable DB, unsupported schema, no TTY) get one clean line, not a stack trace.
     renderer?.destroy();
-    console.error(`tui-stream: ${cause instanceof Error ? cause.message : String(cause)}`);
+    console.error(`kitsune: ${cause instanceof Error ? cause.message : String(cause)}`);
     process.exitCode = 1;
   } finally {
     toastsToDispose?.dispose();

@@ -7,7 +7,7 @@ import { FeedCacheRepo, ProviderStateRepo } from "../src/feeds";
 import { PlayableRepo, TitleRepo } from "../src/titles";
 
 function fresh() {
-  const path = join(mkdtempSync(join(tmpdir(), "tui-stream-feeds-")), "app.db");
+  const path = join(mkdtempSync(join(tmpdir(), "kitsune-feeds-")), "app.db");
   const db = openDb(path);
   runMigrations(db);
   return { db, titles: new TitleRepo(db), playables: new PlayableRepo(db) };

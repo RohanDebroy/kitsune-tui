@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { testRender } from "@opentui/react/test-utils";
-import type { DownloadListRow } from "@tui-stream/storage";
+import type { DownloadListRow } from "@kitsune/storage";
 import type { DownloadService } from "../src/services/downloads";
 import { QueueScreen } from "../src/ui/screens";
 

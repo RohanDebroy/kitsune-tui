@@ -12,14 +12,14 @@ import {
   TitleRepo,
   WatchedRepo,
   WatchlistRepo,
-} from "@tui-stream/storage";
+} from "@kitsune/storage";
 import { HomeService, type ShelfCard } from "../src/services/home";
 import type { FeedService } from "../src/services/feed";
 import { HomeScreen, wrapLines } from "../src/ui/screens";
 import { ChromeRowsContext } from "../src/ui/chrome";
 
 function makeWorld(opts?: { heroSynopsis?: string | null }) {
-  const path = join(mkdtempSync(join(tmpdir(), "tui-stream-home-ui-")), "app.db");
+  const path = join(mkdtempSync(join(tmpdir(), "kitsune-home-ui-")), "app.db");
   const db = openDb(path);
   runMigrations(db);
   const titles = new TitleRepo(db);
@@ -171,7 +171,7 @@ test("'i' opens details for the focused item; 'a' toggles its watchlist and pers
 });
 
 test("no-hero home focuses the first item (Enter plays it)", async () => {
-  const path = join(mkdtempSync(join(tmpdir(), "tui-stream-home-nohero-")), "app.db");
+  const path = join(mkdtempSync(join(tmpdir(), "kitsune-home-nohero-")), "app.db");
   const db = openDb(path);
   runMigrations(db);
   const titles = new TitleRepo(db);
@@ -386,7 +386,7 @@ test("preview at 100x24: CW progress label visible (poster height budgeted)", as
 test("preview pane never overflows into the mini-player row (App-like layout, worst-case card)", async () => {
   // CW card with every preview element (NEW + progress + synopsis + 2-line
   // meta) at 101x24: poster 8 + fixed 10 = 18 rows vs content height 14.
-  const path = join(mkdtempSync(join(tmpdir(), "tui-stream-home-ovf-")), "app.db");
+  const path = join(mkdtempSync(join(tmpdir(), "kitsune-home-ovf-")), "app.db");
   const db = openDb(path);
   runMigrations(db);
   const titles = new TitleRepo(db);
@@ -483,13 +483,13 @@ test("overflow list (35 items) at 80x24: G and PgDn land on visible marker rows"
 });
 
 test("feed preview with absent title row degrades cleanly and fetches preview poster", async () => {
-  const path = join(mkdtempSync(join(tmpdir(), "tui-stream-home-feedprev-")), "app.db");
+  const path = join(mkdtempSync(join(tmpdir(), "kitsune-home-feedprev-")), "app.db");
   const db = openDb(path);
   runMigrations(db);
   const { ImageService } = await import("../src/services/images");
   const fetched: string[] = [];
   const images = new ImageService({
-    cacheDir: join(mkdtempSync(join(tmpdir(), "tui-stream-feedprev-img-")), "cache"),
+    cacheDir: join(mkdtempSync(join(tmpdir(), "kitsune-feedprev-img-")), "cache"),
     fetchFn: async (url: string) => {
       fetched.push(url);
       return new Response(Uint8Array.from({ length: 16 }, (_, i) => i));

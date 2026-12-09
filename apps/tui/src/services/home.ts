@@ -5,8 +5,8 @@ import type {
   TitleRepo,
   WatchedRepo,
   WatchlistRepo,
-} from "@tui-stream/storage";
-import { SHELF_LABELS } from "@tui-stream/storage";
+} from "@kitsune/storage";
+import { SHELF_LABELS } from "@kitsune/storage";
 import type { FeedService } from "./feed";
 
 export interface ShelfCard {

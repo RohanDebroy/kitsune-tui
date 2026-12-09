@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Aggregator, Registry, type Provider } from "@tui-stream/core";
+import { Aggregator, Registry, type Provider } from "@kitsune/core";
 import {
   openDb,
   runMigrations,
@@ -14,7 +14,7 @@ import {
   SettingsRepo,
   TitleRepo,
   WatchedRepo,
-} from "@tui-stream/storage";
+} from "@kitsune/storage";
 import { PlaybackService, type ResolvedCandidate } from "../src/services/playback";
 import { FakeMpv, type FakeBehavior } from "./fake-mpv";
 
@@ -40,7 +40,7 @@ function setup(opts?: {
   /** Fake yt-dlp extraction (prefetch path only). */
   extractDirectUrls?: (url: string) => Promise<ResolvedCandidate[] | null>;
 }) {
-  const dir = mkdtempSync(join(tmpdir(), "tui-stream-playback-"));
+  const dir = mkdtempSync(join(tmpdir(), "kitsune-playback-"));
   const db = openDb(join(dir, "app.db"));
   runMigrations(db);
   const titles = new TitleRepo(db);
@@ -317,7 +317,7 @@ test("first candidate errors before file-loaded → falls through to second cand
   }
 });
 
-test("a throwing progress repo cannot crash playback (save failures are swallowed)", async () => {  const dir = mkdtempSync(join(tmpdir(), "tui-stream-savethrow-"));
+test("a throwing progress repo cannot crash playback (save failures are swallowed)", async () => {  const dir = mkdtempSync(join(tmpdir(), "kitsune-savethrow-"));
   const db = openDb(join(dir, "app.db"));
   runMigrations(db);
   const titles = new TitleRepo(db);
@@ -745,7 +745,7 @@ test("restored queue prunes entries with missing playables", async () => {
     settings: w.settings,
     launcher: w.fake.launcher,
     mpvAvailable: true,
-    socketPath: () => join(tmpdir(), `tui-stream-prune-${Date.now()}.sock`),
+    socketPath: () => join(tmpdir(), `kitsune-prune-${Date.now()}.sock`),
     saveIntervalMs: 40,
     startupTimeoutMs: 2_000,
   });
@@ -874,7 +874,7 @@ test("pauseToggle starts playback from a restored stopped queue", async () => {
       playQueue: w.playQueue,
       launcher: w.fake.launcher,
       mpvAvailable: true,
-      socketPath: () => join(tmpdir(), `tui-stream-restart-${Date.now()}.sock`),
+      socketPath: () => join(tmpdir(), `kitsune-restart-${Date.now()}.sock`),
       saveIntervalMs: 40,
       startupTimeoutMs: 2_000,
     });
@@ -944,7 +944,7 @@ test("restored playhead follows its playable when an earlier entry is pruned", a
     playQueue: w.playQueue,
     launcher: w.fake.launcher,
     mpvAvailable: true,
-    socketPath: () => join(tmpdir(), `tui-stream-prune2-${Date.now()}.sock`),
+    socketPath: () => join(tmpdir(), `kitsune-prune2-${Date.now()}.sock`),
     saveIntervalMs: 40,
     startupTimeoutMs: 2_000,
   });

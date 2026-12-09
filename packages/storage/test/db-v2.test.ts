@@ -6,7 +6,7 @@ import { openDb, runMigrations, MIGRATION_V1_SQL } from "../src/db";
 import { TitleRepo } from "../src/titles";
 
 function tmpPath(): string {
-  return join(mkdtempSync(join(tmpdir(), "tui-stream-v2-")), "app.db");
+  return join(mkdtempSync(join(tmpdir(), "kitsune-v2-")), "app.db");
 }
 
 test("v1 DB upgrades to v2 preserving rows; new columns null on old rows", () => {

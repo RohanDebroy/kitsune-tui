@@ -13,7 +13,7 @@ import {
   type TitleRow,
   WatchedRepo,
   WatchlistRepo,
-} from "@tui-stream/storage";
+} from "@kitsune/storage";
 import type { FeedService } from "../src/services/feed";
 import { HomeService } from "../src/services/home";
 
@@ -44,7 +44,7 @@ function seedPlayables(playables: PlayableRepo, titleId: number, count: number):
 }
 
 function makeWorld(feedStale = true): World {
-  const path = join(mkdtempSync(join(tmpdir(), "tui-stream-home-")), "app.db");
+  const path = join(mkdtempSync(join(tmpdir(), "kitsune-home-")), "app.db");
   const db = openDb(path);
   runMigrations(db);
   const titles = new TitleRepo(db);
@@ -145,7 +145,7 @@ test("feed shelf cards from FeedService items; staleFeeds propagates", async () 
 });
 
 test("hero falls back to first enabled feed shelf top item when nothing followed", async () => {
-  const path = join(mkdtempSync(join(tmpdir(), "tui-stream-home-fallback-")), "app.db");
+  const path = join(mkdtempSync(join(tmpdir(), "kitsune-home-fallback-")), "app.db");
   const db = openDb(path);
   runMigrations(db);
   const titles = new TitleRepo(db);
@@ -222,7 +222,7 @@ test("load() is cache-only: a failing refresh keeps cached feed cards (no blanki
 });
 
 test("feed-fallback hero carries synopsis/year/genres from the cached title row", async () => {
-  const path = join(mkdtempSync(join(tmpdir(), "tui-stream-home-fallback-")), "app.db");
+  const path = join(mkdtempSync(join(tmpdir(), "kitsune-home-fallback-")), "app.db");
   const db = openDb(path);
   runMigrations(db);
   const titles = new TitleRepo(db);

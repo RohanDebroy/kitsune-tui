@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { Settings } from "@tui-stream/storage";
+import type { Settings } from "@kitsune/storage";
 
 export type ImageProtocolMode = "auto" | "kitty" | "sixel" | "blocks" | null;
 
@@ -63,7 +63,7 @@ export class ImageService {
   readonly #inflight = new Map<string, Promise<Uint8Array | null>>();
 
   constructor(deps?: ImageServiceDeps) {
-    this.#cacheDir = deps?.cacheDir ?? join(homedir(), ".cache", "tui-stream", "images");
+    this.#cacheDir = deps?.cacheDir ?? join(homedir(), ".cache", "kitsune", "images");
     const ua = deps?.userAgent ?? DEFAULT_UA;
     const timeoutMs = deps?.timeoutMs ?? 15_000;
     this.#fetchFn =

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import type { Fetcher, PageData } from "@tui-stream/core";
+import type { Fetcher, PageData } from "@kitsune/core";
 import { createLuciferProvider } from "../src/lucifer";
 
 const fixture = (name: string) => readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8");

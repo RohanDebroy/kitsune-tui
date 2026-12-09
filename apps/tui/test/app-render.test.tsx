@@ -3,9 +3,9 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { testRender } from "@opentui/react/test-utils";
-import { Aggregator, Registry, type Fetcher, type PageData, type Provider } from "@tui-stream/core";
-import { createLuciferProvider } from "@tui-stream/provider-lucifer";
-import { openDb, runMigrations, FeedCacheRepo, DownloadRepo, PlayableRepo, ProgressRepo, ProviderRefRepo, ProviderStateRepo, SettingsRepo, ShelfLayoutRepo, TitleRepo, WatchedRepo, WatchlistRepo, PlayQueueRepo } from "@tui-stream/storage";
+import { Aggregator, Registry, type Fetcher, type PageData, type Provider } from "@kitsune/core";
+import { createLuciferProvider } from "@kitsune/provider-lucifer";
+import { openDb, runMigrations, FeedCacheRepo, DownloadRepo, PlayableRepo, ProgressRepo, ProviderRefRepo, ProviderStateRepo, SettingsRepo, ShelfLayoutRepo, TitleRepo, WatchedRepo, WatchlistRepo, PlayQueueRepo } from "@kitsune/storage";
 import { App, type AppServices } from "../src/ui/App";
 import { SearchService } from "../src/services/search";
 import { DetailsService } from "../src/services/details";
@@ -22,7 +22,7 @@ const IMG_BYTES = Uint8Array.from(atob("UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEA
 import { readFileSync } from "node:fs";
 
 function makeServices(seedDb?: (db: import("bun:sqlite").Database) => void, opts?: { pickDirectory?: DirectoryPicker }): AppServices {
-  const path = join(mkdtempSync(join(tmpdir(), "tui-stream-app-")), "app.db");
+  const path = join(mkdtempSync(join(tmpdir(), "kitsune-app-")), "app.db");
   const db = openDb(path);
   runMigrations(db);
   seedDb?.(db);
@@ -57,7 +57,7 @@ function makeServices(seedDb?: (db: import("bun:sqlite").Database) => void, opts
     settings,
     launcher: new FakeMpv().launcher,
     mpvAvailable: true,
-    socketPath: () => join(tmpdir(), `tui-stream-test-${Date.now()}-${Math.random()}.sock`),
+    socketPath: () => join(tmpdir(), `kitsune-test-${Date.now()}-${Math.random()}.sock`),
     saveIntervalMs: 40,
   });
   const shelves = new ShelfLayoutRepo(db);
@@ -83,7 +83,7 @@ function makeServices(seedDb?: (db: import("bun:sqlite").Database) => void, opts
     downloads: new DownloadRepo(db),
     settings,
   });
-  return { search, settings, shelves, details, playback, downloads, images: new ImageService({ fetchFn: async () => new Response(IMG_BYTES), cacheDir: join(tmpdir(), `tui-stream-img-${Date.now()}`) }), home, queueCount: 0, toasts: new ToastService(), providerStates: new ProviderStateRepo(db), providers: [{ id: "lucifer-donghua", label: "lucifer" }], feedCache: new FeedCacheRepo(db), ...(opts?.pickDirectory ? { pickDirectory: opts.pickDirectory } : {}) };
+  return { search, settings, shelves, details, playback, downloads, images: new ImageService({ fetchFn: async () => new Response(IMG_BYTES), cacheDir: join(tmpdir(), `kitsune-img-${Date.now()}`) }), home, queueCount: 0, toasts: new ToastService(), providerStates: new ProviderStateRepo(db), providers: [{ id: "lucifer-donghua", label: "lucifer" }], feedCache: new FeedCacheRepo(db), ...(opts?.pickDirectory ? { pickDirectory: opts.pickDirectory } : {}) };
 }
 
 test("shell shows header tabs and home empty state at 80x24", async () => {
@@ -93,7 +93,7 @@ test("shell shows header tabs and home empty state at 80x24", async () => {
     await new Promise((r) => setTimeout(r, 250)); // HomeService.load() settles (dead fetcher → empty)
     await setup.renderOnce();
     const frame = setup.captureCharFrame();
-    expect(frame).toContain("TUI-STREAM");
+    expect(frame).toContain("KITSUNE");
     expect(frame).not.toContain("ANIME-TUI");
     expect(frame).toContain("Home");
     expect(frame).toContain("Search");
@@ -176,7 +176,7 @@ test("search flow: typing a query then Enter opens details with episode rows", a
       return page(url, fixture("live-search.json"));
     },
   };
-  const path = join(mkdtempSync(join(tmpdir(), "tui-stream-flow-")), "app.db");
+  const path = join(mkdtempSync(join(tmpdir(), "kitsune-flow-")), "app.db");
   const db = openDb(path);
   runMigrations(db);
   const aggregator = new Aggregator(
@@ -201,7 +201,7 @@ test("search flow: typing a query then Enter opens details with episode rows", a
       settings: new SettingsRepo(db),
       launcher: new FakeMpv().launcher,
       mpvAvailable: true,
-      socketPath: () => join(tmpdir(), `tui-stream-flow-${Date.now()}-${Math.random()}.sock`),
+      socketPath: () => join(tmpdir(), `kitsune-flow-${Date.now()}-${Math.random()}.sock`),
       saveIntervalMs: 40,
     }),
     downloads: new DownloadService({
@@ -227,7 +227,7 @@ test("search flow: typing a query then Enter opens details with episode rows", a
         providerId: "lucifer-donghua",
       }),
     }),
-    images: new ImageService({ fetchFn: async () => new Response(IMG_BYTES), cacheDir: join(tmpdir(), `tui-stream-img-flow-${Date.now()}`) }),
+    images: new ImageService({ fetchFn: async () => new Response(IMG_BYTES), cacheDir: join(tmpdir(), `kitsune-img-flow-${Date.now()}`) }),
     queueCount: 0,
     toasts: new ToastService(),
     providerStates: new ProviderStateRepo(db),
@@ -294,7 +294,7 @@ test("EOF does not open an Up Next overlay (queue auto-advance replaced it)", as
       return page(url, fixture("live-search.json"));
     },
   };
-  const path = join(mkdtempSync(join(tmpdir(), "tui-stream-upnext-")), "app.db");
+  const path = join(mkdtempSync(join(tmpdir(), "kitsune-upnext-")), "app.db");
   const db = openDb(path);
   runMigrations(db);
   const aggregator = new Aggregator(
@@ -378,7 +378,7 @@ test("EOF does not open an Up Next overlay (queue auto-advance replaced it)", as
         providerId: "lucifer-donghua",
       }),
     }),
-    images: new ImageService({ fetchFn: async () => new Response(IMG_BYTES), cacheDir: join(tmpdir(), `tui-stream-img-flow-${Date.now()}`) }),
+    images: new ImageService({ fetchFn: async () => new Response(IMG_BYTES), cacheDir: join(tmpdir(), `kitsune-img-flow-${Date.now()}`) }),
     queueCount: 0,
     toasts: new ToastService(),
     providerStates: new ProviderStateRepo(db),
@@ -925,7 +925,7 @@ test("queue tab at 80x24 shows all section headers in-App", async () => {
 });
 
 test("settings download directory enter uses the wired native picker", async () => {
-  const picked = join(mkdtempSync(join(tmpdir(), "tui-stream-pick-")), "picked");
+  const picked = join(mkdtempSync(join(tmpdir(), "kitsune-pick-")), "picked");
   const services = makeServices(undefined, { pickDirectory: async () => picked });
   const setup = await testRender(<App services={services} onQuit={() => {}} />, { width: 80, height: 40 });
   try {
@@ -947,7 +947,7 @@ test("settings download directory enter uses the wired native picker", async () 
 
 test("typing in the settings path editor does not leak App-level keys", async () => {
   const services = makeServices();
-  const start = join(mkdtempSync(join(tmpdir(), "tui-stream-editor-")), "anime");
+  const start = join(mkdtempSync(join(tmpdir(), "kitsune-editor-")), "anime");
   services.settings.set({ downloadDir: start });
   const setup = await testRender(<App services={services} onQuit={() => {}} />, { width: 80, height: 40 });
   try {
@@ -978,7 +978,7 @@ test("typing in the settings path editor does not leak App-level keys", async ()
 
 test("esc in the settings path editor cancels the edit without leaving Settings", async () => {
   const services = makeServices();
-  const start = join(mkdtempSync(join(tmpdir(), "tui-stream-editor-")), "anime");
+  const start = join(mkdtempSync(join(tmpdir(), "kitsune-editor-")), "anime");
   services.settings.set({ downloadDir: start });
   const setup = await testRender(<App services={services} onQuit={() => {}} />, { width: 80, height: 40 });
   try {

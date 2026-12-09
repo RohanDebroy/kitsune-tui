@@ -1,13 +1,32 @@
 import { Database } from "bun:sqlite";
-import { closeSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
 /** Current schema version; bump + add a migration step in runMigrations when tables change. */
 export const SCHEMA_VERSION = 5;
 
-/** Default DB location (spec §4). Env `TUI_STREAM_DB` override is applied by the caller (main). */
-export const DEFAULT_DB_PATH = join(homedir(), ".local", "share", "tui-stream", "app.db");
+/** Default DB location (spec §4). Env `KITSUNE_DB` override is applied by the caller (main). */
+export const DEFAULT_DB_PATH = join(homedir(), ".local", "share", "kitsune", "app.db");
+
+/**
+ * Resolve the default DB path under `homeDir`, migrating the pre-rename
+ * `tui-stream` data directory on first run: when no kitsune DB exists yet but
+ * the legacy one does, the whole directory (db + wal/shm/lock) is moved over
+ * so watch history, queue and downloads state carry across. Best-effort —
+ * failures fall back to the default path.
+ */
+export function resolveDbPath(homeDir: string = homedir()): string {
+  const target = join(homeDir, ".local", "share", "kitsune", "app.db");
+  const legacy = join(homeDir, ".local", "share", "tui-stream", "app.db");
+  try {
+    if (!existsSync(target) && existsSync(legacy)) {
+      mkdirSync(dirname(target), { recursive: true });
+      renameSync(dirname(legacy), dirname(target));
+    }
+  } catch {}
+  return target;
+}
 
 export interface DbLockHandle {
   path: string;
@@ -56,7 +75,7 @@ export function acquireDbLock(dbPath: string): DbLockHandle {
       } catch {}
       if (Number.isInteger(holderPid) && holderPid > 0 && pidAlive(holderPid)) {
         throw new Error(
-          `tui-stream is already running (pid ${holderPid}) — quit the other instance first (lock: ${lockPath})`,
+          `kitsune is already running (pid ${holderPid}) — quit the other instance first (lock: ${lockPath})`,
         );
       }
       try {

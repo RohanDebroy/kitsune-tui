@@ -1,5 +1,5 @@
-import type { Aggregator, AggregatorError } from "@tui-stream/core";
-import type { TitleRepo, TitleRow } from "@tui-stream/storage";
+import type { Aggregator, AggregatorError } from "@kitsune/core";
+import type { TitleRepo, TitleRow } from "@kitsune/storage";
 
 /** Trailing-edge debounce (used at 300ms for search-as-you-type, spec §6). */
 export function debounce<A extends unknown[]>(fn: (...args: A) => void, ms: number): (...args: A) => void {

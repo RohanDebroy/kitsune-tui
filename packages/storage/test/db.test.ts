@@ -20,7 +20,7 @@ const TABLES = [
 ];
 
 function tmpDbPath(): string {
-  const dir = mkdtempSync(join(tmpdir(), "tui-stream-test-"));
+  const dir = mkdtempSync(join(tmpdir(), "kitsune-test-"));
   return join(dir, "a", "b", "app.db"); // nested: openDb must create dirs
 }
 

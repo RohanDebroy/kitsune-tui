@@ -1,4 +1,4 @@
-import type { PlayableRow } from "@tui-stream/storage";
+import type { PlayableRow } from "@kitsune/storage";
 
 export interface NextPlayable {
   playable: PlayableRow;

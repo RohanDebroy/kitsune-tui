@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { ProviderStateRow } from "@tui-stream/storage";
+import type { ProviderStateRow } from "@kitsune/storage";
 import { deriveProviderHealth } from "../src/services/health";
 
 const NOW = Date.parse("2026-12-06T12:00:00Z");

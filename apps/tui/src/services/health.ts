@@ -1,6 +1,6 @@
 /** Provider health derivation from persisted circuit-breaker state (Phase 7, spec §3.2/§8). */
 
-import type { ProviderStateRow } from "@tui-stream/storage";
+import type { ProviderStateRow } from "@kitsune/storage";
 
 export type ProviderHealthStatus = "healthy" | "degraded" | "open";
 

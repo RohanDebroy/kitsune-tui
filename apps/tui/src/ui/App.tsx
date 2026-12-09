@@ -1,7 +1,7 @@
 import { createTextAttributes } from "@opentui/core";
 import { useKeyboard } from "@opentui/react";
 import { useCallback, useEffect, useReducer, useRef, useState, type ReactNode } from "react";
-import type { FeedCacheRepo, ProviderStateRepo, Settings, SettingsRepo, ShelfLayoutRepo } from "@tui-stream/storage";
+import type { FeedCacheRepo, ProviderStateRepo, Settings, SettingsRepo, ShelfLayoutRepo } from "@kitsune/storage";
 import { SearchService } from "../services/search";
 import { DetailsService } from "../services/details";
 import type { HomeService, ShelfCard } from "../services/home";
@@ -10,7 +10,7 @@ import type { DownloadService } from "../services/downloads";
 import { deriveProviderHealth, type ProviderHealthStatus } from "../services/health";
 import type { Toast, ToastService } from "../services/toasts";
 import type { DirectoryPicker } from "../services/picker";
-import type { DownloadRow } from "@tui-stream/storage";
+import type { DownloadRow } from "@kitsune/storage";
 import { protocolForMode, type ImageService } from "../services/images";
 import { keyToAction } from "./keys";
 import { MiniPlayer, PlayerScreen, QueueDrawer, WatchedBanner } from "./player";
@@ -311,7 +311,7 @@ export function App(props: { services: AppServices; onQuit: (mode: "detach" | "s
       <box flexDirection="column" border={["bottom"]} borderStyle="single" borderColor="#1c2735">
         <box flexDirection="row" paddingLeft={1} paddingRight={2} paddingTop={1}>
           <text fg="#ffffff" attributes={createTextAttributes({ bold: true })}>
-            TUI-STREAM
+            KITSUNE
           </text>
           <box flexGrow={1} />
           {showNowPlaying ? <text fg="#9fc2e8">▶ {snap.titleName} EP{snap.episodeLabel} </text> : null}

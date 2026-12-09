@@ -6,7 +6,7 @@ import { openDb, runMigrations, MIGRATION_V1_SQL } from "../src/db";
 import { DownloadRepo } from "../src/downloads";
 
 test("v2 DB upgrades to current (v5) preserving download rows; pid defaults null", () => {
-  const path = join(mkdtempSync(join(tmpdir(), "tui-stream-v3-")), "app.db");
+  const path = join(mkdtempSync(join(tmpdir(), "kitsune-v3-")), "app.db");
   let db = openDb(path);
   db.exec(MIGRATION_V1_SQL);
   db.exec("ALTER TABLE title ADD COLUMN details_fetched_at TEXT");
@@ -31,7 +31,7 @@ test("v2 DB upgrades to current (v5) preserving download rows; pid defaults null
 });
 
 test("fresh DB lands at v5 with pid column", () => {
-  const path = join(mkdtempSync(join(tmpdir(), "tui-stream-v3fresh-")), "app.db");
+  const path = join(mkdtempSync(join(tmpdir(), "kitsune-v3fresh-")), "app.db");
   const db = openDb(path);
   runMigrations(db);
   const cols = db.query<{ name: string }, []>("PRAGMA table_info(downloads)").all().map((c) => c.name);

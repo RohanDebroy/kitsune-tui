@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, statSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import type { Aggregator } from "@tui-stream/core";
+import type { Aggregator } from "@kitsune/core";
 import type {
   DownloadRepo,
   DownloadRow,
@@ -13,7 +13,7 @@ import type {
   ProviderRefRepo,
   SettingsRepo,
   TitleRepo,
-} from "@tui-stream/storage";
+} from "@kitsune/storage";
 import { moveToTrash } from "./trash";
 
 export type RemoveDownloadOutcome =
@@ -185,7 +185,7 @@ export class DownloadService {
           return null;
         }
       });
-    this.#logDir = deps.logDir ?? join(homedir(), ".cache", "tui-stream", "download-logs");
+    this.#logDir = deps.logDir ?? join(homedir(), ".cache", "kitsune", "download-logs");
     this.#pollMs = deps.pollMs ?? 250;
     this.#concurrency = deps.concurrency ?? 2;
     this.#trashFile = deps.trashFile ?? ((p) => moveToTrash(p));

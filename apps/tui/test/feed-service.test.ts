@@ -2,8 +2,8 @@ import { expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Aggregator, Registry, type Provider } from "@tui-stream/core";
-import { openDb, runMigrations, FeedCacheRepo, TitleRepo } from "@tui-stream/storage";
+import { Aggregator, Registry, type Provider } from "@kitsune/core";
+import { openDb, runMigrations, FeedCacheRepo, TitleRepo } from "@kitsune/storage";
 import { FeedService } from "../src/services/feed";
 
 const NOW = Date.parse("2026-12-06T12:00:00.000Z");
@@ -24,7 +24,7 @@ function fakeProvider(over: Partial<Provider>): Provider {
 }
 
 function setup(provider: Provider) {
-  const path = join(mkdtempSync(join(tmpdir(), "tui-stream-feed-")), "app.db");
+  const path = join(mkdtempSync(join(tmpdir(), "kitsune-feed-")), "app.db");
   const db = openDb(path);
   runMigrations(db);
   const titles = new TitleRepo(db);

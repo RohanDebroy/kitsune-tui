@@ -2,10 +2,10 @@ import { expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { openDb, runMigrations, PlayableRepo, PlayQueueRepo, SCHEMA_VERSION, TitleRepo } from "@tui-stream/storage";
+import { openDb, runMigrations, PlayableRepo, PlayQueueRepo, SCHEMA_VERSION, TitleRepo } from "@kitsune/storage";
 
 function seeded() {
-  const dir = mkdtempSync(join(tmpdir(), "tui-stream-pq-"));
+  const dir = mkdtempSync(join(tmpdir(), "kitsune-pq-"));
   const db = openDb(join(dir, "app.db"));
   runMigrations(db);
   const titles = new TitleRepo(db);

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { openDb, runMigrations, ShelfLayoutRepo } from "../src/index";
 
 function freshDb() {
-  const path = join(mkdtempSync(join(tmpdir(), "tui-stream-shelves-")), "app.db");
+  const path = join(mkdtempSync(join(tmpdir(), "kitsune-shelves-")), "app.db");
   const db = openDb(path);
   runMigrations(db);
   return { db, path };

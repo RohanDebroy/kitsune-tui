@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { PlayableRow } from "@tui-stream/storage";
+import type { PlayableRow } from "@kitsune/storage";
 import { chooseNextPlayable } from "../src/services/next-episode";
 
 const row = (id: number, number: number | null, label = String(number ?? id)): PlayableRow => ({

@@ -1,4 +1,4 @@
-import type { Aggregator, AggregatorError, FeedSpec, TitleDTO } from "@tui-stream/core";
+import type { Aggregator, AggregatorError, FeedSpec, TitleDTO } from "@kitsune/core";
 import type {
   DownloadRepo,
   DownloadStatus,
@@ -9,7 +9,7 @@ import type {
   TitleRow,
   PlayableRow,
   WatchedRepo,
-} from "@tui-stream/storage";
+} from "@kitsune/storage";
 
 export const DETAILS_TTL_MS = 5 * 60_000; // 5min per title (user decision 2026-12-06)
 

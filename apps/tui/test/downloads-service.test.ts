@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { Aggregator, Registry, type Provider } from "@tui-stream/core";
+import { Aggregator, Registry, type Provider } from "@kitsune/core";
 import {
   openDb,
   runMigrations,
@@ -11,7 +11,7 @@ import {
   ProviderRefRepo,
   SettingsRepo,
   TitleRepo,
-} from "@tui-stream/storage";
+} from "@kitsune/storage";
 import { DownloadService } from "../src/services/downloads";
 import { FakeDownloader, type FakeBehavior } from "./fake-downloader";
 
@@ -32,7 +32,7 @@ function setup(opts?: {
   trashFile?: (path: string) => Promise<string>;
   onSignal?: (fake: FakeDownloader, pid: number, signal: string) => void;
 }) {
-  const dir = mkdtempSync(join(tmpdir(), "tui-stream-dlsvc-"));
+  const dir = mkdtempSync(join(tmpdir(), "kitsune-dlsvc-"));
   const db = openDb(join(dir, "app.db"));
   runMigrations(db);
   const titles = new TitleRepo(db);
@@ -349,7 +349,7 @@ test("group signalling reaches postprocessor children (real process group)", asy
 // --- removeDownload ---
 
 function fakeTrash() {
-  const root = mkdtempSync(join(tmpdir(), "tui-stream-trash-fake-"));
+  const root = mkdtempSync(join(tmpdir(), "kitsune-trash-fake-"));
   const calls: string[] = [];
   const trashFile = async (p: string) => {
     calls.push(p);

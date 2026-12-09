@@ -2,8 +2,8 @@ import { expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Aggregator, Registry, type Provider, type TitleDTO } from "@tui-stream/core";
-import { openDb, runMigrations, TitleRepo } from "@tui-stream/storage";
+import { Aggregator, Registry, type Provider, type TitleDTO } from "@kitsune/core";
+import { openDb, runMigrations, TitleRepo } from "@kitsune/storage";
 import { SearchService } from "../src/services/search";
 
 const fakeProvider: Provider = {
@@ -19,7 +19,7 @@ const fakeProvider: Provider = {
 };
 
 function makeService() {
-  const path = join(mkdtempSync(join(tmpdir(), "tui-stream-search-")), "app.db");
+  const path = join(mkdtempSync(join(tmpdir(), "kitsune-search-")), "app.db");
   const db = openDb(path);
   runMigrations(db);
   const titles = new TitleRepo(db);
@@ -40,7 +40,7 @@ test("search('great ruler') returns DB rows and upserts titles (second call reus
   expect(service.lastErrors()).toEqual([]);
 });
 
-test("search('   ') returns [] and never calls the aggregator", async () => {  const path = join(mkdtempSync(join(tmpdir(), "tui-stream-search-ws-")), "app.db");
+test("search('   ') returns [] and never calls the aggregator", async () => {  const path = join(mkdtempSync(join(tmpdir(), "kitsune-search-ws-")), "app.db");
   const db = openDb(path);
   runMigrations(db);
   let calls = 0;
@@ -59,7 +59,7 @@ test("search('   ') returns [] and never calls the aggregator", async () => {  c
 });
 
 test("one malformed DTO does not lose the good titles (partial results at the service boundary)", async () => {
-  const path = join(mkdtempSync(join(tmpdir(), "tui-stream-search-baddto-")), "app.db");
+  const path = join(mkdtempSync(join(tmpdir(), "kitsune-search-baddto-")), "app.db");
   const db = openDb(path);
   runMigrations(db);
   const mixedProvider: Provider = {

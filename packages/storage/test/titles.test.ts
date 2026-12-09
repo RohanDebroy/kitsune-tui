@@ -2,12 +2,12 @@ import { expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { TitleDTO } from "@tui-stream/core";
+import type { TitleDTO } from "@kitsune/core";
 import { openDb, runMigrations } from "../src/db";
 import { PlayableRepo, ProviderRefRepo, TitleRepo } from "../src/titles";
 
 function freshRepos() {
-  const path = join(mkdtempSync(join(tmpdir(), "tui-stream-titles-")), "app.db");
+  const path = join(mkdtempSync(join(tmpdir(), "kitsune-titles-")), "app.db");
   const db = openDb(path);
   runMigrations(db);
   return { db, titles: new TitleRepo(db), refs: new ProviderRefRepo(db), playables: new PlayableRepo(db) };

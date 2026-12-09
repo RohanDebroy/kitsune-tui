@@ -1,5 +1,5 @@
 {
-  "name": "@tui-stream/core",
+  "name": "@kitsune/core",
   "version": "0.1.0",
   "type": "module",
   "exports": {
