@@ -1,8 +1,8 @@
 # Kitsune
 
-A fast terminal anime player for Japanese anime and donghua: browse and search, play in **mpv** with a synced play queue, download episodes with a persistent **yt-dlp** queue, and pick up exactly where you left off. Everything — progress, watched state, queue, downloads — lives in one local SQLite database. No account, no telemetry.
+A fast terminal player for donghua (Chinese animation): browse and search, play in **mpv** with a synced play queue, download episodes with a persistent **yt-dlp** queue, and pick up exactly where you left off. Everything — progress, watched state, queue, downloads — lives in one local SQLite database. No account, no telemetry.
 
-Currently sourced from the Lucifer Donghua provider; the provider layer is pluggable, so more sources can be added without touching the UI.
+Currently sourced exclusively from the Lucifer Donghua provider — Japanese anime is not supported yet. The provider layer is pluggable and a Japanese-anime provider is planned, so more sources can be added without touching the UI.
 
 ## Features
 
